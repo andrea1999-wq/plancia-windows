@@ -1,5 +1,5 @@
 //! Claude Code e Codex dentro Plancia: un server MCP su 127.0.0.1 con quattro strumenti. Ogni comando lo approva l'utente.
-use crate::{app::App, i18n, mirror, risk::{classify, hidden, redact}, ssh::s, term::{self, Tab}, tr, vault};
+use crate::{app::App, i18n, mcp, mirror, risk::{classify, hidden, redact}, ssh::s, term::{self, Tab}, tr, vault};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, Response, body::{Bytes, Incoming}, header, service::service_fn};
 use hyper_util::rt::TokioIo;
@@ -15,7 +15,7 @@ pub struct Ai { port: OnceCell<u16>, clients: Mutex<HashMap<String, String>>, li
 const MAX: usize = 16000;
 fn clip(t: &str) -> String { let n = t.chars().count(); if n <= MAX { return t.into() } let c: Vec<char> = t.chars().collect(); format!("{}\n[… tolti {} caratteri …]\n{}", c[..4000].iter().collect::<String>(), n - MAX, c[n - (MAX - 4000)..].iter().collect::<String>()) }
 fn language() -> &'static str { match i18n::get() { "en" => "inglese", "de" => "tedesco", _ => "italiano" } }
-fn instructions() -> String { format!("Sei dentro Plancia, il client SSH dell'utente. Con questi strumenti lavori nelle sue sessioni SSH già aperte.
+fn instructions() -> String { format!("Questi strumenti vengono da Plancia, il client SSH dell'utente, aperto sul suo PC. Con loro lavori nelle sue sessioni SSH già aperte.
 - Rispondi in {}, breve e diretto.
 - Comincia da list_sessions: vedi solo le sessioni per cui l'utente ha acceso l'AI. Se la lista è vuota, chiedigli di accendere l'interruttore AI nella barra della sessione.
 - Per eseguire qualcosa usa SEMPRE propose_command: l'utente legge il comando e lo approva o lo rifiuta. Non collegarti ai server in altri modi (ssh, scp dal terminale locale).
@@ -39,19 +39,24 @@ async fn handle(app: &'static App, q: Request<Incoming>) -> Response<Full<Bytes>
     let h = |k: header::HeaderName| q.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or(""); let given = h(header::AUTHORIZATION).strip_prefix("Bearer ").unwrap_or("");
     let me = app.ai.clients.lock().unwrap().iter().find(|(t, _)| t.len() == given.len() && t.bytes().zip(given.bytes()).fold(0, |a, (x, y)| a | (x ^ y)) == 0).map(|(t, n)| (t.clone(), n.clone()));
     // Una pagina web aperta sul PC non deve poter parlare con questo server.
-    let Some((token, client)) = me.filter(|_| h(header::HOST).strip_prefix("127.0.0.1:").is_some_and(|p| p.parse::<u16>().is_ok()) && !q.headers().contains_key(header::ORIGIN)) else { return reply(401, None) };
+    let Some((token, client)) = me.filter(|_| h(header::HOST).strip_prefix("127.0.0.1:").is_some_and(|p| p.parse::<u16>().is_ok()) && !q.headers().contains_key(header::ORIGIN)) else { return reply(401, None) }; let client = if client == mcp::NAME { mcp::label(q.headers().get("x-plancia-client").and_then(|v| v.to_str().ok()).unwrap_or("")) } else { client };
     if q.uri().path() != "/mcp" { return reply(404, None) } if q.method() != "POST" { return reply(405, None) }
     let Ok(b) = Limited::new(q.into_body(), 1 << 20).collect().await else { return reply(413, None) }; let Ok(m) = serde_json::from_slice::<Value>(&b.to_bytes()) else { return reply(400, None) };
-    let id = m["id"].clone(); if id.is_null() { return reply(202, None) } let a = &m["params"];
-    let r = match s(&m, "method") {
+    if m["id"].is_null() { return reply(202, None) } if let Some(r) = common(&m) { return reply(200, Some(r)) }
+    let a = &m["params"]; let r = tool(app, &token, &client, s(a, "name"), &a["arguments"]).await; let bad = r.is_err(); let mut v = json!({ "content": [{ "type": "text", "text": r.unwrap_or_else(|e| e) }] }); if bad { v["isError"] = json!(true) }
+    reply(200, Some(json!({ "jsonrpc": "2.0", "id": m["id"], "result": v })))
+}
+/// Le risposte uguali per tutti. None = va eseguito uno strumento.
+pub fn common(m: &Value) -> Option<Value> {
+    let a = &m["params"]; let r = match s(m, "method") {
         "initialize" => { let v = s(a, "protocolVersion"); json!({ "protocolVersion": if ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"].contains(&v) { v } else { "2025-11-25" }, "capabilities": { "tools": {} }, "serverInfo": { "name": "plancia", "version": env!("CARGO_PKG_VERSION") }, "instructions": instructions() }) }
         "ping" => json!({}), "tools/list" => json!({ "tools": tools() }),
-        "tools/call" => { let r = tool(app, &token, &client, s(a, "name"), &a["arguments"]).await; let bad = r.is_err(); let mut v = json!({ "content": [{ "type": "text", "text": r.unwrap_or_else(|e| e) }] }); if bad { v["isError"] = json!(true) } v }
-        _ => return reply(200, Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Method not found" } }))),
+        "tools/call" => return None,
+        _ => return Some(json!({ "jsonrpc": "2.0", "id": m["id"], "error": { "code": -32601, "message": "Method not found" } })),
     };
-    reply(200, Some(json!({ "jsonrpc": "2.0", "id": id, "result": r })))
+    Some(json!({ "jsonrpc": "2.0", "id": m["id"], "result": r }))
 }
-async fn port(app: &'static App) -> Result<u16, String> {
+pub async fn port(app: &'static App) -> Result<u16, String> {
     app.ai.port.get_or_try_init(|| async {
         let l = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?; let p = l.local_addr().map_err(|e| e.to_string())?.port();
         tokio::spawn(async move { loop { if let Ok((c, _)) = l.accept().await { tokio::spawn(hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(c), service_fn(move |q| async move { Ok::<_, std::convert::Infallible>(handle(app, q).await) }))); } } }); Ok(p)
@@ -81,7 +86,7 @@ async fn tool(app: &'static App, token: &str, client: &str, name: &str, a: &Valu
             if risk == "pericoloso" && rollback.trim().chars().count() < 8 { return Err("Comando rischioso: proponi prima un backup o uno snapshot, poi ripeti indicando in \"rollback\" come tornare indietro".into()) }
             let id = uuid::Uuid::new_v4().to_string(); let p = json!({ "id": id, "tabId": t.id, "tabName": t.name, "client": client, "command": command, "reason": reason, "rollback": rollback, "risk": risk, "at": vault::now() });
             { let mut l = app.ai.list.lock().unwrap(); if l.iter().filter(|x| x.owner == token && x.step == Step::Waiting).count() >= 5 { return Err("Troppe proposte in attesa: aspetta le decisioni dell'utente".into()) } l.push(Pending { p, owner: token.into(), step: Step::Waiting, result: String::new(), done: watch::channel(false).0 }) }
-            app.audit.add(json!({ "client": client, "host": t.host, "action": "proposta", "command": command, "reason": reason, "risk": risk, "rollback": rollback })); notify(app); wait(app, token, &id).await
+            app.audit.add(json!({ "client": client, "host": t.host, "action": "proposta", "command": command, "reason": reason, "risk": risk, "rollback": rollback })); notify(app); app.call_user(); wait(app, token, &id).await
         }
         "wait_command" => wait(app, token, &arg("proposal_id", 1, 200)?).await, _ => Err("Strumento sconosciuto".into()),
     }
@@ -99,6 +104,9 @@ fn settle(app: &'static App, which: impl Fn(&Pending) -> bool, result: &str) {
     tokio::spawn(async move { tokio::time::sleep(Duration::from_secs(900)).await; app.ai.list.lock().unwrap().retain(|x| !ids.contains(&x.p["id"])) });
 }
 pub fn drop_tab(app: &'static App, tab: &str) { settle(app, |x| x.p["tabId"] == tab && x.step == Step::Waiting, "La sessione è stata chiusa o l'AI è stata spenta per questa sessione") }
+pub fn admit(app: &App, token: String, name: &str) { app.ai.clients.lock().unwrap().insert(token, name.into()); }
+/// Toglie l'accesso a tutti i gettoni con quel nome.
+pub fn forget(app: &'static App, name: &str) { let l: Vec<String> = app.ai.clients.lock().unwrap().iter().filter(|x| x.1 == name).map(|x| x.0.clone()).collect(); for t in l { revoke(app, &t) } }
 fn revoke(app: &'static App, token: &str) { app.ai.clients.lock().unwrap().remove(token); settle(app, |x| x.owner == token && x.step == Step::Waiting, "Finestra AI chiusa") }
 
 pub async fn decide(app: &'static App, id: &str, d: &Value) -> Result<(), String> {

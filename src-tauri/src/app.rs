@@ -12,7 +12,7 @@ pub struct App { pub h: AppHandle, pub dir: PathBuf, pub store: Store, settings:
 
 pub fn defaults() -> Map<String, Value> {
     let shell = if cfg!(windows) { "powershell.exe".into() } else { std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into()) };
-    json!({ "lang": "auto", "syncFile": "", "lockMinutes": 15, "theme": "scuro", "fontSize": 14, "claudeCmd": "claude", "codexCmd": "codex", "aiDir": "", "shell": shell, "backupOnEdit": true, "rdpTabs": false, "monitor": true, "desks": {} }).as_object().unwrap().clone()
+    json!({ "lang": "auto", "syncFile": "", "lockMinutes": 15, "theme": "scuro", "fontSize": 14, "claudeCmd": "claude", "codexCmd": "codex", "aiDir": "", "shell": shell, "backupOnEdit": true, "rdpTabs": false, "monitor": true, "mcp": false, "desks": {} }).as_object().unwrap().clone()
 }
 impl App {
     pub fn new(h: AppHandle, dir: PathBuf) -> Result<Self, String> {
@@ -22,7 +22,7 @@ impl App {
     }
     pub fn settings(&self) -> Value { Value::Object(self.settings.read().unwrap().clone()) }
     pub fn set(&self, f: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> { let mut w = self.settings.write().unwrap(); f(&mut w); write_atomic(&self.dir.join("impostazioni.json"), &serde_json::to_string_pretty(&*w).unwrap()).map_err(|e| e.to_string()) }
-    pub fn apply_lang(&self) { let l = s(&self.settings(), "lang").to_string(); i18n::set(&if l != "auto" { l } else { test("PLANCIA_LANG").or_else(sys_locale::get_locale).unwrap_or_else(|| "en".into()) }) }
+    pub fn apply_lang(&self) { i18n::set(&language(&self.settings())) }
 
     pub fn send(&self, win: &str, event: &str, data: Value) { let _ = self.h.emit_to(win, "plancia", json!([event, data])); }
     pub fn all(&self, event: &str, data: Value) { for w in self.h.webview_windows().into_keys() { self.send(&w, event, data.clone()) } }
@@ -51,8 +51,11 @@ impl App {
     pub fn put(&self, v: Vec<Value>) -> Result<(), String> { self.store.put(v)?; self.push(); Ok(()) }
     pub fn remove(&self, id: &str) -> Result<(), String> { self.store.remove(id)?; self.push(); Ok(()) }
     pub fn lock(&self) { if self.store.status() == "aperto" { self.store.lock(); self.drop_asks(None); self.all("ask-clear", Value::Null); self.push() } }
+    /// Una richiesta aspetta l'utente: lampeggia nella barra, senza rubare la tastiera a quello che sta scrivendo.
+    pub fn call_user(&self) { if let Some(w) = self.h.get_webview_window("main") && !w.is_focused().unwrap_or(true) { let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical)); } }
     pub fn touch(&self) { self.last.store(vault::now(), SeqCst) }
 }
+pub fn language(set: &Value) -> String { let l = s(set, "lang"); if !l.is_empty() && l != "auto" { l.into() } else { test("PLANCIA_LANG").or_else(sys_locale::get_locale).unwrap_or_else(|| "en".into()) } }
 /// Variabili usate solo dalle prove: nel programma distribuito non esistono.
 pub fn test(k: &str) -> Option<String> { if cfg!(debug_assertions) { std::env::var(k).ok() } else { None } }
 pub fn invalid() -> String { tr!("Valore non valido") }

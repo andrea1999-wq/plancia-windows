@@ -63,6 +63,8 @@ export interface Settings {
   rdpTabs?: boolean
   /** Barra e dashboard con lo stato dei server SSH. Assente = accesa. */
   monitor?: boolean
+  /** I programmi AI fuori da Plancia possono collegarsi (`plancia mcp`). */
+  mcp?: boolean
   /** Posizione e schermi dell'ultima volta, per sessione: valgono solo su questo PC. */
   desks?: Record<string, { bounds?: { x: number; y: number; width: number; height: number }; full?: number[] | null }>
 }

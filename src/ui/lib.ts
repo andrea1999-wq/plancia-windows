@@ -35,7 +35,7 @@ export function toast(text: string, bad = false) { const id = ++toastId; set({ t
 export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> { try { return await f() } catch (e: any) { if (e.message !== tr`Annullato`) toast(e.message, true) } }
 
 on('state', (app: AppState) => { document.documentElement.lang = setLang(app.lang); set({ app }) }); on('ask', (q: AskQ) => set({ asks: [...ui.asks, q] })); on('ask-clear', () => set({ asks: [] }))
-on('proposals', (proposals: Proposal[]) => set({ proposals, aiOpen: proposals.length ? true : ui.aiOpen }))
+on('proposals', (proposals: Proposal[]) => set({ proposals, aiOpen: proposals.length ? true : ui.aiOpen, ...proposals.length > ui.proposals.length && ui.modal?.type === 'settings' ? { modal: null } : {} }))
 on('closed', ({ id, message }) => patchTab(id, { state: 'chiusa', message, ai: false, files: false }))
 on('notice', m => toast(m.message, m.bad))
 on('ai-seen', id => patchTab(id, { aiSeen: Date.now() }))

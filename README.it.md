@@ -9,6 +9,7 @@ Client moderno per collegarsi ai server da Windows e Linux, sulla scia di MobaXt
 - **RDP** in una finestra sua, su più schermi, con gli appunti
 - **Dashboard dei server**: processore, memoria, temperature, dischi, rete e servizi dalla connessione SSH già aperta, senza installare niente sul server
 - **Pannello AI**: Claude Code e Codex con il tuo account; vedono solo le sessioni che permetti e ogni comando va approvato
+- **Server MCP**: le stesse sessioni da Claude Code, Claude Desktop, Codex o un altro programma MCP ([come si fa](MCP.md#italiano))
 - **Tunnel, finestre X11, comandi salvati**, anche su più server insieme
 - **Archivio cifrato** (scrypt + AES-256-GCM), sincronizzato fra PC e telefono con una cartella a tua scelta
 - **Aggiornamenti firmati** dal tuo GitLab: nessun servizio cloud, nessun account, nessuna telemetria

@@ -91,6 +91,14 @@ function Updates() {
     {a.state === 'disponibile' && a.notes && <p class="pre muted notes">{a.notes}</p>}
   </>
 }
+/** Collega i programmi AI che stanno fuori da Plancia. */
+function Mcp() {
+  const { app } = useUi(), on = !!app!.settings.mcp, [t, setT] = useState<{ claude: string; codex: string; json: string } | null>(null)
+  useEffect(() => { if (on) void call('mcpSetup').then(setT, () => { }) }, [on])
+  const row = (name: string, how: string, text: string) => <div class="set"><div class="mcp"><b>{name}</b><p>{how}</p><pre>{text}</pre></div><button class="btn" onClick={() => attempt(async () => { await call('copy', text); toast(tr`Copiato`) })}>{tr`Copia`}</button></div>
+  return <><div class="set"><div><b>{tr`Altri programmi (MCP)`}</b><p>{on ? tr`Acceso: collega un programma con uno dei testi qui sotto. Vede solo le sessioni SSH con l'interruttore AI acceso, e ogni comando lo approvi qui.` : tr`Usa Plancia da Claude Code, Claude Desktop, Codex o altri programmi AI aperti su questo PC.`}</p></div><button class={on ? 'btn' : 'btn main'} onClick={() => attempt(() => call('mcpSet', !on))}>{on ? tr`Spegni` : tr`Accendi`}</button></div>
+    {on && t && <>{row('Claude Code', tr`Incolla nel terminale`, t.claude)}{row('Claude Desktop', tr`Aggiungi a ${'claude_desktop_config.json'}`, t.json)}{row('Codex', tr`Aggiungi a ${'~/.codex/config.toml'}`, t.codex)}</>}</>
+}
 export function Settings() {
   const { app } = useUi(), s = app!.settings, save = (p: any) => attempt(() => call('settings', p)), [pw, setPw] = useState(['', '', ''])
   return <Modal title={tr`Impostazioni`} icon="gear" wide>
@@ -104,6 +112,7 @@ export function Settings() {
     <h3>{tr`AI`}</h3>
     <div class="set"><div><b>{tr`Cartella di lavoro`}</b><p>{s.aiDir || tr`Cartella vuota dedicata. Se scegli quella del tuo Second Brain, l'AI legge anche le sue istruzioni.`}</p></div><button class="btn" onClick={() => attempt(() => call('aiDirPick'))}>{tr`Scegli`}</button></div>
     <div class="cols"><Field label={tr`Comando Claude Code`}><input value={s.claudeCmd} onChange={e => save({ claudeCmd: e.currentTarget.value.trim() || 'claude' })} /></Field><Field label={tr`Comando Codex`}><input value={s.codexCmd} onChange={e => save({ codexCmd: e.currentTarget.value.trim() || 'codex' })} /></Field></div>
+    <Mcp />
     <h3>{tr`Aspetto e file`}</h3>
     <div class="cols"><Field label={tr`Lingua`}><select value={s.lang} onChange={e => save({ lang: e.currentTarget.value })}><option value="auto">{tr`Come il sistema`}</option>{LANGS.map(([k, n]) => <option value={k}>{n}</option>)}</select></Field><Field label={tr`Tema`}><select value={s.theme} onChange={e => save({ theme: e.currentTarget.value })}><option value="scuro">{tr`Scuro`}</option><option value="chiaro">{tr`Chiaro`}</option></select></Field><Field label={tr`Carattere del terminale`}><select value={s.fontSize} onChange={e => save({ fontSize: Number(e.currentTarget.value) })}>{[11, 12, 13, 14, 15, 16, 18, 20].map(n => <option value={n}>{n} px</option>)}</select></Field><Field label={tr`Desktop remoti`}><select value={s.rdpTabs ? '1' : ''} onChange={e => save({ rdpTabs: !!e.currentTarget.value })}><option value="">{tr`In una finestra propria`}</option><option value="1">{tr`In una scheda`}</option></select></Field><Field label={tr`Terminale locale`}><input value={s.shell} onChange={e => save({ shell: e.currentTarget.value.trim() })} /></Field></div>
     <label class="check"><input type="checkbox" checked={s.monitor !== false} onChange={e => save({ monitor: e.currentTarget.checked })} />{tr`Mostra sotto al terminale lo stato del server: processore, memoria, temperatura, dischi e rete`}</label>

@@ -9,6 +9,7 @@ A modern remote client for Windows and Linux, in the spirit of MobaXterm, with a
 - **RDP** in its own window, across several monitors, with clipboard
 - **Server dashboard**: CPU, memory, temperatures, disks, network and services over the SSH connection you already have, nothing to install on the server
 - **AI panel**: Claude Code and Codex with your own account; they see only the sessions you allow and every command needs your approval
+- **MCP server**: use the same sessions from Claude Code, Claude Desktop, Codex or any other MCP client ([how](MCP.md))
 - **Tunnels, X11 windows, saved commands**, also on several servers at once
 - **Encrypted vault** (scrypt + AES-256-GCM), synced between PC and phone through a folder of your choice
 - **Signed updates** from your own GitLab: no cloud service, no account, no telemetry

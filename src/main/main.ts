@@ -351,7 +351,7 @@ const api: Record<string, (...a: any[]) => any> = {
   ai: async (id: string, on: boolean) => {
     const t = tabs.get(id); if (!t || t.kind !== 'ssh') return false
     if (on && !t.ai) {
-      if (!await confirm(tr`Accendere l'AI su ${t.name}?`, tr`Claude Code e Codex potranno leggere questo terminale, compreso quello che è già scritto sopra. Il testo letto viene inviato ad Anthropic o OpenAI.\n\nOgni comando dovrai comunque approvarlo tu.`, tr`Accendi AI`)) return false
+      if (!await confirm(tr`Accendere l'AI su ${t.name}?`, tr`L'AI (Claude Code, Codex o un programma collegato con MCP) potrà leggere questo terminale, compreso quello che è già scritto sopra. Il testo letto viene inviato a chi fornisce l'AI, per esempio Anthropic o OpenAI.\n\nOgni comando dovrai comunque approvarlo tu.`, tr`Accendi AI`)) return false
       audit.add({ client: 'utente', host: t.host, action: 'AI accesa' })
     } else if (!on && t.ai) { audit.add({ client: 'utente', host: t.host, action: 'AI spenta' }); ai.dropTab(id) }
     return t.ai = on

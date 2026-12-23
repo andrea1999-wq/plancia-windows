@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Plancia: comandi dell'interfaccia e finestre.
-mod ai; mod app; mod audit; mod clip; mod desk; mod ext; mod files; mod ftp; mod guard; mod i18n; mod lines; mod mirror; mod moba; mod mon; mod rdp; mod risk; mod s3; mod ssh; mod store; mod term; mod trace; mod tunnels; mod update; mod vault; mod vpn; mod vpnconf; mod x11;
+mod ai; mod app; mod audit; mod clip; mod desk; mod ext; mod files; mod ftp; mod guard; mod i18n; mod lines; mod mcp; mod mirror; mod moba; mod mon; mod rdp; mod risk; mod s3; mod ssh; mod store; mod term; mod trace; mod tunnels; mod update; mod vault; mod vpn; mod vpnconf; mod x11;
 use app::{App, Q, defaults, invalid, test};
 use serde_json::{Value, json};
 use tokio_rustls::rustls;
@@ -115,7 +115,7 @@ async fn rdp_start(win: &str, id: &str) -> R {
 // ---------- comandi dell'interfaccia ----------
 async fn opened() -> R { app().touch(); app().push(); heavy(|| { if app().store.sync() { app().push() } audit::seal(app(), true) }).await; tunnels::autostart(app()); tokio::spawn(app().updater.check(app(), true)); OK }
 /// Chiude tunnel e VPN prima di uscire.
-fn quit() { app().tunnels.stop_all(); app().vpns.stop_all(); std::thread::sleep(Duration::from_millis(300)); app().h.exit(0) }
+fn quit() { mcp::stop(app()); app().tunnels.stop_all(); app().vpns.stop_all(); std::thread::sleep(Duration::from_millis(300)); app().h.exit(0) }
 async fn run(win: &str, m: &str, a: &[Value]) -> R {
     let p = app(); let (a0, a1) = (arg(a, 0).to_string(), arg(a, 1).to_string()); let v = a.first().unwrap_or(&Value::Null);
     if m == "testOut" && test("PLANCIA_TEST").is_some() { println!("@@{}", json!([a0, a1])); return OK }
@@ -132,10 +132,15 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "lock" => { p.lock(); Value::Null }
         "password" => { heavy(move || p.store.change_password(&a0, &a1)).await?; Value::Null }
         "answer" => { p.answer(win, &a0, a.get(1).and_then(|x| serde_json::from_value(x.clone()).ok())); Value::Null }
-        "settings" => { let d = defaults(); p.set(|o| for (k, x) in v.as_object().into_iter().flatten() { if k != "syncFile" && k != "desks" && d.get(k).is_some_and(|y| std::mem::discriminant(y) == std::mem::discriminant(x)) { o.insert(k.clone(), x.clone()); } })?; p.apply_lang(); p.push(); Value::Null }
+        "settings" => { let d = defaults(); p.set(|o| for (k, x) in v.as_object().into_iter().flatten() { if k != "syncFile" && k != "desks" && k != "mcp" && d.get(k).is_some_and(|y| std::mem::discriminant(y) == std::mem::discriminant(x)) { o.insert(k.clone(), x.clone()); } })?; p.apply_lang(); p.push(); Value::Null }
         "syncPick" => { if let Some(f) = pick(tr!("Scegli una cartella dentro kDrive"), true, None).await { sync_to(f.join("archivio.plancia").to_string_lossy().into_owned()).await? } Value::Null }
         "syncOff" => { sync_to(String::new()).await?; Value::Null }
         "syncNow" => { heavy(|| p.store.sync()).await; p.push(); Value::Null }
+        "mcpSet" => {
+            let on = a.first() == Some(&json!(true)); if on && !p.confirm(tr!("Aprire Plancia ad altri programmi AI?"), tr!("I programmi di questo PC che colleghi potranno vedere le sessioni SSH con l'interruttore AI acceso e proporre comandi. Ogni comando dovrai comunque approvarlo tu, qui in Plancia."), tr!("Apri"), false).await { return Ok(json!(false)) }
+            p.set(|o| { o.insert("mcp".into(), json!(on)); })?; mcp::apply(p).await?; p.push(); json!(on)
+        }
+        "mcpSetup" => mcp::setup(),
         "aiDirPick" => { if let Some(f) = pick(String::new(), true, None).await { p.set(|o| { o.insert("aiDir".into(), json!(f)); })?; p.push() } Value::Null }
         "sessionSave" => session_save(v)?,
         "sessionMove" => { let mut x = p.store.get_as(&a0, "session").ok_or_else(|| tr!("Sessione non trovata"))?; let (to, from) = (group_path(&a1), s(&x, "folder").to_string()); if to != from { x["folder"] = json!(to); let mut l = vec![x]; l.extend(group_items([to, from])); p.put(l)? } Value::Null }
@@ -186,7 +191,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "multi" => multi(v, &a1, a.get(2) == Some(&json!(true)))?,
         "importMoba" => match pick(tr!("Scegli l'export di MobaXterm"), false, Some(("MobaXterm".into(), &["mxtsessions", "ini", "moba"]))).await { Some(f) => moba::import(p, &f)?, None => Value::Null },
         "ai" => { let on = a.get(1) == Some(&json!(true)); let Some(t) = tab(&a0).filter(|t| t.kind == "ssh") else { return Ok(json!(false)) }; let was = t.ai.load(SeqCst); let log = |x: &str| p.audit.add(json!({ "client": "utente", "host": t.host, "action": x }));
-            if on && !was { if !p.confirm(tr!("Accendere l'AI su {0}?", t.name), tr!("Claude Code e Codex potranno leggere questo terminale, compreso quello che è già scritto sopra. Il testo letto viene inviato ad Anthropic o OpenAI.\n\nOgni comando dovrai comunque approvarlo tu."), tr!("Accendi AI"), false).await { return Ok(json!(false)) } log("AI accesa") } else if !on && was { log("AI spenta"); ai::drop_tab(p, &a0) }
+            if on && !was { if !p.confirm(tr!("Accendere l'AI su {0}?", t.name), tr!("L'AI (Claude Code, Codex o un programma collegato con MCP) potrà leggere questo terminale, compreso quello che è già scritto sopra. Il testo letto viene inviato a chi fornisce l'AI, per esempio Anthropic o OpenAI.\n\nOgni comando dovrai comunque approvarlo tu."), tr!("Accendi AI"), false).await { return Ok(json!(false)) } log("AI accesa") } else if !on && was { log("AI spenta"); ai::drop_tab(p, &a0) }
             t.ai.store(on, SeqCst); json!(on) }
         "decide" => { ai::decide(p, &a0, a.get(1).unwrap_or(&Value::Null)).await?; Value::Null }
         "licenses" => { use tauri::Manager; let f = p.h.path().resource_dir().unwrap_or_default().join("LICENZE.txt"); json!(std::fs::read_to_string(f).map_err(|_| tr!("Il file delle licenze non c'è in questa installazione"))?) }
@@ -271,7 +276,7 @@ fn bring(dir: &Path) {
 }
 #[allow(deprecated)] // ring basta per HTTPS e RDP
 fn main() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::ring::default_provider().install_default(); if std::env::args().nth(1).as_deref() == Some("mcp") { return mcp::bridge() }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|h, _, _| if let Some(w) = h.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }))
         .plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
@@ -289,7 +294,7 @@ fn main() {
                 }
                 WindowEvent::Destroyed => quit(), _ => {}
             });
-            update::outcome(app());
+            update::outcome(app()); tauri::async_runtime::spawn(async { let _ = mcp::apply(app()).await; });
             tauri::async_runtime::spawn(async { let (mut tick, mut looked) = (vault::now(), vault::now()); loop {
                 tokio::time::sleep(Duration::from_secs(5)).await; let a = app(); let t = vault::now();
                 // Un salto nell'orologio vuol dire che il PC è stato sospeso.

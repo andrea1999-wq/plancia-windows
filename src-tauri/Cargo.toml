@@ -1,6 +1,6 @@
 [package]
 name = "plancia"
-version = "0.5.6"
+version = "0.5.7"
 description = "Client SSH, SFTP e desktop remoto"
 edition = "2024"
 publish = false
@@ -25,6 +25,7 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 jiff = "1"
 png = "0.18"
+dirs = "7"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "stream", "socks"] }
 ring = "0.17"
 russh-sftp = "4"
