@@ -21,4 +21,4 @@ Qui non ci sono installer pronti: ognuno compila i suoi, con le proprie chiavi. 
 - La valutazione del rischio dell'AI e l'oscuramento dei segreti aiutano, ma non sono una garanzia: leggi sempre il comando.
 
 ## Licenza
-Il codice si può leggere, compilare e usare gratis, anche per lavoro. Non si può modificare né rivendere. Chi la ospita da sé può cambiare solo l'indirizzo del server, il suo certificato e le chiavi. Vedi [LICENSE](LICENSE).
+Il codice si può leggere, compilare, modificare, condividere e usare gratis, anche per lavoro. Non si può rivendere. Vedi [LICENSE](LICENSE).

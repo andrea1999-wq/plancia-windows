@@ -22,4 +22,4 @@ There are no ready-made installers here: you build your own, with your own keys.
 - The AI risk rating and secret masking help, but they are no guarantee: always read the command.
 
 ## Licence
-Source-available, **not** open source: free to read, build and use, also at work. No modified versions and no reselling. If you host it yourself you may change only the update server address, its certificate and the keys. See [LICENSE](LICENSE).
+Source-available, **not** open source: free to read, build, modify, share and use, also at work. No reselling. See [LICENSE](LICENSE).

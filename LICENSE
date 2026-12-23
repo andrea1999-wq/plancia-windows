@@ -3,16 +3,13 @@ Copyright (c) 2026 andrea1999-wq. All rights reserved.
 
 This is source-available software, not open source.
 
-1. You may read this code, build it and use the result free of charge, also at
-   work, and install your build on your own devices and on those of the people
-   or the company you host it for.
-2. You may not modify Plancia, or distribute modified versions of it.
-3. You may not sell Plancia, alone or as part of something else.
-4. Exception to point 2, for people who host it themselves: you may fill in
-   casa/server.json and casa/server.pem (your update server, its certificate
-   and your public update key), and create and use your own signing keys and
-   tokens in firma/ and android/firma/. Nothing else may be changed.
-5. This notice must stay with every copy.
+1. You may read this code, build it, host it yourself and use it free of
+   charge, also at work.
+2. You may modify it, and share original or modified copies free of charge.
+   Modified copies must say that they have been changed.
+3. You may not sell Plancia, original or modified, alone or as part of
+   something else.
+4. This notice must stay with every copy.
 
 Third-party components keep their own licences, which this text does not
 limit. The app lists them under "About and licences".
@@ -24,10 +21,9 @@ ARISING FROM THE SOFTWARE OR ITS USE.
 -------------------------------------------------------------------------------
 In italiano (in caso di dubbio vale il testo inglese)
 
-Il codice si può leggere, compilare e usare gratis, anche per lavoro, e la
-propria copia si può installare sui propri dispositivi e su quelli delle
-persone o dell'azienda per cui la si ospita. Non si può modificare né
-rivendere. Chi la ospita da sé può cambiare solo casa/server.json e
-casa/server.pem (indirizzo, certificato e chiave pubblica) e usare le proprie
-chiavi in firma/ e android/firma/. I componenti di altri autori restano sotto
-la loro licenza. È fornita così com'è, senza garanzia.
+Il codice si può leggere, compilare, ospitare da sé e usare gratis, anche per
+lavoro. Si può modificare, e le copie, originali o modificate, si possono dare
+ad altri gratis; quelle modificate devono dire che sono state cambiate. Non si
+può rivendere, né da sola né dentro qualcos'altro. Questo testo resta con ogni
+copia. I componenti di altri autori restano sotto la loro licenza. È fornita
+così com'è, senza garanzia.

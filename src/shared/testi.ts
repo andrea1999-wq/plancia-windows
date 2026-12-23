@@ -789,7 +789,7 @@ export const TESTI: Record<string, [string, string]> = {
   "Schede di rete": ["Network cards", "Netzwerkkarten"],
   "Vai al terminale": ["Go to the terminal", "Zum Terminal"],
   "Mostra sotto al terminale lo stato del server: processore, memoria, temperatura, dischi e rete": ["Show the server status below the terminal: processor, memory, temperature, disks and network", "Serverstatus unter dem Terminal anzeigen: Prozessor, Speicher, Temperatur, Datenträger und Netzwerk"],
-  "Si usa gratis, anche per lavoro. Non si può rivendere né modificare. È fornita così com'è, senza garanzia.": ["Free to use, also at work. It may not be resold or modified. Provided as is, without warranty.", "Kostenlos nutzbar, auch beruflich. Weiterverkauf und Veränderung sind nicht erlaubt. Bereitstellung ohne Gewähr."],
+  "Si usa e si modifica gratis, anche per lavoro. Non si può rivendere. È fornita così com'è, senza garanzia.": ["Free to use and modify, also at work. It may not be resold. Provided as is, without warranty.", "Kostenlos nutzbar und veränderbar, auch beruflich. Weiterverkauf ist nicht erlaubt. Bereitstellung ohne Gewähr."],
   "Versione, proprietario e licenze": ["Version, owner and licences", "Version, Eigentümer und Lizenzen"],
   "Informazioni": ["About", "Info"],
   "Versione": ["Version", "Version"],
