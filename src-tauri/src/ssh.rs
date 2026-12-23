@@ -1,0 +1,223 @@
+//! Collegamenti SSH: identità del server, accesso, server ponte.
+use crate::{app::{App, Q}, tr, trace, vpn::{self, Route}, x11::X11};
+use russh::{Channel, ChannelOpenFailure, Preferred, cipher, client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse as Kbd}, kex, keys::{Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, agent::{AgentIdentity, client::AgentClient}, decode_secret_key, PublicKeyOrCertificate}, mac, MethodKind, MethodSet};
+use serde_json::{Value, json};
+use std::{borrow::Cow, sync::{Arc, Mutex}, time::Duration};
+use tokio::time::Instant;
+use tokio::{io::{AsyncRead, AsyncWrite}, net::TcpStream, sync::{mpsc, watch}};
+
+pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+pub type Boxed = Box<dyn Stream>;
+
+pub fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
+
+/// Verifica l'identità del server al primo accesso e la blocca per i successivi (SSH e RDP).
+pub async fn trust(app: &App, win: &str, id: &str, label: &str, fp: &str, what: &str) -> bool {
+    let known = app.store.get(id); let old = known.as_ref().map(|k| s(k, "fingerprint")); if old == Some(fp) { return true }
+    let mut c = what.chars(); let up = c.next().map_or(String::new(), |x| x.to_uppercase().to_string()) + c.as_str();
+    let q = match old {
+        Some(old) => Q { title: tr!("ATTENZIONE: {0} di {1} è cambiata", what, label), danger: true, ok: tr!("Accetta la nuova identità"), text: Some(tr!("Prima: {0}\nAdesso: {1}\n\nÈ normale se il server è stato reinstallato o il certificato rinnovato. Altrimenti qualcuno potrebbe essersi messo in mezzo: annulla e controlla.", old, fp)), ..Q::default() },
+        None => Q { title: tr!("Prima connessione a {0}", label), ok: tr!("Mi fido, continua"), text: Some(tr!("{0}:\n{1}\n\nSe puoi, confrontala con quella del server.", up, fp)), ..Q::default() },
+    };
+    if app.ask(win, q).await.is_none() { return false }
+    if app.store.status() == "aperto" { let _ = app.put(vec![json!({ "id": id, "type": "hostkey", "updatedAt": 0, "fingerprint": fp })]); }
+    true
+}
+
+/// Canali che il server può aprire verso di noi: solo quelli chiesti (finestre X11, tunnel dal server).
+#[derive(Default)]
+pub struct Hooks { pub x11: Mutex<Option<Arc<X11>>>, pub back: Mutex<Option<mpsc::UnboundedSender<Boxed>>> }
+pub struct Client { app: &'static App, win: String, label: String, hooks: Arc<Hooks>, _alive: watch::Sender<()> }
+impl client::Handler for Client {
+    type Error = russh::Error;
+    async fn check_server_key(&mut self, k: &PublicKeyOrCertificate) -> Result<bool, russh::Error> {
+        let PublicKeyOrCertificate::PublicKey { key, .. } = k else { return Ok(false) }; let fp = key.fingerprint(HashAlg::Sha256).to_string();
+        Ok(trust(self.app, &self.win, &format!("hk:{}", self.label), &self.label, &fp, &tr!("la chiave SSH")).await)
+    }
+    async fn server_channel_open_x11(&mut self, c: Channel<client::Msg>, _: &str, _: u32, reply: client::ChannelOpenHandle, _: &mut client::Session) -> Result<(), russh::Error> {
+        let x = self.hooks.x11.lock().unwrap().clone(); match x { Some(x) => { reply.accept().await; tokio::spawn(x.serve(Box::new(c.into_stream()))); } None => reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await } Ok(())
+    }
+    async fn server_channel_open_forwarded_tcpip(&mut self, c: Channel<client::Msg>, _: &str, _: u32, _: &str, _: u32, reply: client::ChannelOpenHandle, _: &mut client::Session) -> Result<(), russh::Error> {
+        let t = self.hooks.back.lock().unwrap().clone(); match t { Some(t) => { reply.accept().await; let _ = t.send(Box::new(c.into_stream())); } None => reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await } Ok(())
+    }
+}
+
+/// Di norma niente SHA-1 né CBC. Con "legacy" si aggiungono in fondo le cifrature degli apparati vecchi.
+fn config(legacy: bool) -> Arc<client::Config> {
+    let mut p = Preferred::DEFAULT; let (mut kx, mut key, mut ci, mut mc) = (p.kex.to_vec(), p.key.to_vec(), p.cipher.to_vec(), p.mac.to_vec());
+    ci.push(cipher::AES_128_GCM); kx.extend([kex::ECDH_SHA2_NISTP256, kex::ECDH_SHA2_NISTP384, kex::ECDH_SHA2_NISTP521]);
+    if legacy {
+        kx.extend([kex::DH_GEX_SHA1, kex::DH_G14_SHA1, kex::DH_G1_SHA1]); ci.extend([cipher::AES_256_CBC, cipher::AES_192_CBC, cipher::AES_128_CBC, cipher::TRIPLE_DES_CBC]); mc.extend([mac::HMAC_SHA1_ETM, mac::HMAC_SHA1]);
+    } else { key.retain(|a| !matches!(a, Algorithm::Rsa { hash: None })) }
+    p.kex = Cow::Owned(kx); p.key = Cow::Owned(key); p.cipher = Cow::Owned(ci); p.mac = Cow::Owned(mc);
+    Arc::new(client::Config { preferred: p, nodelay: true, keepalive_interval: Some(Duration::from_secs(20)), keepalive_max: 4, ..Default::default() })
+}
+
+pub fn explain_io(e: &std::io::Error, label: &str) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        ConnectionRefused => tr!("{0} rifiuta la connessione: servizio spento o porta sbagliata", label),
+        TimedOut | HostUnreachable | NetworkUnreachable => tr!("{0} non risponde: controlla rete o VPN", label),
+        _ if e.raw_os_error().is_none() && e.to_string().contains("lookup") || matches!(e.raw_os_error(), Some(11001..=11004)) => tr!("Nome non trovato: {0}", label),
+        _ => e.to_string(),
+    }
+}
+fn explain(e: russh::Error, label: &str) -> String {
+    match e {
+        russh::Error::IO(e) => explain_io(&e, label),
+        russh::Error::NoCommonAlgo { .. } => tr!("{0} usa solo cifrature superate. Se è un apparato vecchio, attiva \"Permetti cifrature vecchie\" nella sessione", label),
+        russh::Error::UnknownKey => tr!("Identità di {0} non accettata", label),
+        russh::Error::HUP | russh::Error::Disconnect => tr!("Connessione chiusa dal server"),
+        russh::Error::ConnectionTimeout | russh::Error::KeepaliveTimeout | russh::Error::InactivityTimeout => tr!("{0} non risponde: controlla rete o VPN", label),
+        e => e.to_string(),
+    }
+}
+pub async fn tcp(host: &str, port: u16) -> Result<TcpStream, String> { reach(host, port, Duration::from_secs(15)).await.map_err(|e| explain_io(&e, &format!("{host}:{port}"))) }
+async fn reach(host: &str, port: u16, wait: Duration) -> std::io::Result<TcpStream> {
+    let c = tokio::time::timeout(wait, TcpStream::connect((host.trim_matches(['[', ']']), port))).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into())); if let Err(e) = &c { trace::note("rete", &format!("{host}:{port} non raggiunto: {e}")) }
+    let c = c?; let _ = c.set_nodelay(true); Ok(c)
+}
+/// OpenVPN si dice collegata qualche secondo prima che Windows usi davvero indirizzo, rotte e nomi nuovi. Un tentativo partito troppo presto
+/// resta sulla rete sbagliata: in quei secondi se ne fanno di nuovi, sempre più lunghi.
+async fn patient(up: Instant, host: &str, port: u16) -> Result<TcpStream, String> {
+    let mut wait = 2;
+    loop {
+        let e = match reach(host, port, Duration::from_secs(wait)).await { Ok(c) => { trace::note("rete", &format!("{host}:{port} raggiunto {:.1} s dopo l'accensione della VPN", up.elapsed().as_secs_f32())); return Ok(c) } Err(e) => e };
+        // Una porta chiusa risponde subito e resta chiusa: inutile insistere a lungo.
+        if up.elapsed() > if e.kind() == std::io::ErrorKind::ConnectionRefused { SETTLE / 3 } else { SETTLE } { return Err(explain_io(&e, &format!("{host}:{port}"))) }
+        if e.kind() == std::io::ErrorKind::TimedOut { wait = (wait + 2).min(10) } else { vpn::forget_names().await; tokio::time::sleep(Duration::from_millis(700)).await }
+    }
+}
+const SETTLE: Duration = Duration::from_secs(25);
+
+/// Collegamento SSH con i suoi server ponte. `gone` avvisa quando cade; la VPN resta in uso finché vive il collegamento.
+pub struct Link { pub h: Arc<Handle<Client>>, hops: Vec<Arc<Handle<Client>>>, pub hooks: Arc<Hooks>, pub gone: watch::Receiver<()>, _vpn: Option<vpn::Use> }
+impl Drop for Link { fn drop(&mut self) { let l: Vec<_> = std::iter::once(&self.h).chain(self.hops.iter().rev()).cloned().collect(); tauri::async_runtime::spawn(async move { bye(l).await }); } }
+async fn bye(l: Vec<Arc<Handle<Client>>>) { for h in l { let _ = h.disconnect(russh::Disconnect::ByApplication, "", "").await; } }
+/// Accende la VPN della sessione, se ne ha una e se serve davvero.
+pub async fn vpn_for(app: &'static App, win: &str, id: Option<&str>, to: &Value) -> Result<Option<vpn::Use>, String> {
+    let Some(v) = id else { return Ok(None) }; if !app.vpns.up(v) && app.store.get_as(v, "vpn").is_some_and(|x| x["always"] != true) && near(app, to).await { trace::note("vpn", "non serve: il server risponde già"); return Ok(None) } vpn::acquire(app, win, v).await.map(Some)
+}
+/// Il server si raggiunge già senza VPN? Non basta che qualcuno risponda: in un'altra rete lo stesso indirizzo può essere di un estraneo.
+/// Conta solo se l'identità è quella già salvata, e si controlla prima di mandare utente o password. Chi non ha un'identità passa dalla VPN.
+async fn near(app: &'static App, x: &Value) -> bool {
+    let (host, port, ssh) = (s(x, "host"), x["port"].as_u64().unwrap_or(if s(x, "kind") == "rdp" { 3389 } else { 22 }) as u16, matches!(s(x, "kind"), "ssh" | "sftp" | "mosh")); if !ssh && s(x, "kind") != "rdp" { return false }
+    let Some(known) = app.store.get_as(&format!("{}:{host}:{port}", if ssh { "hk" } else { "rdp" }), "hostkey") else { return false };
+    let Ok(Ok(c)) = tokio::time::timeout(Duration::from_millis(1500), tcp(host, port)).await else { return false }; let sock: Boxed = Box::new(c);
+    let look = async { if ssh { let seen = Arc::new(Mutex::new(None)); let _ = client::connect_stream(config(x["legacy"] == true), sock, Look(seen.clone())).await; let f = seen.lock().unwrap().take(); f } else { crate::rdp::identity(sock, host).await } };
+    tokio::time::timeout(Duration::from_secs(4), look).await.ok().flatten().is_some_and(|f| known["fingerprint"] == f)
+}
+/// Guarda la chiave del server e chiude subito.
+struct Look(Arc<Mutex<Option<String>>>);
+impl client::Handler for Look { type Error = russh::Error;
+    async fn check_server_key(&mut self, k: &PublicKeyOrCertificate) -> Result<bool, russh::Error> { if let PublicKeyOrCertificate::PublicKey { key, .. } = k { *self.0.lock().unwrap() = Some(key.fingerprint(HashAlg::Sha256).to_string()) } Ok(false) }
+}
+/// Strada verso un server che non parla SSH: diretta, dentro una VPN o attraverso un server ponte.
+pub struct Way { link: Option<Arc<Link>>, vpn: Option<vpn::Use> }
+impl Way {
+    pub async fn open(app: &'static App, win: &str, x: &Value) -> Result<Way, String> {
+        let link = match x["jumpId"].as_str() { Some(j) => Some(Link::open(app, win, app.store.get_as(j, "session").ok_or_else(|| tr!("Il server ponte non esiste più"))?, x["vpnId"].as_str()).await?), None => None };
+        let vpn = if link.is_none() { vpn_for(app, win, x["vpnId"].as_str(), x).await? } else { None }; opening(x, link.is_some(), vpn.is_some()); Ok(Way { link, vpn })
+    }
+    pub async fn dial(&self, host: &str, port: u16) -> Result<Boxed, String> { match &self.link { Some(l) => l.forward(host, port).await, None => first(&self.vpn, host, port).await } }
+    /// Il server si raggiunge dalla rete di questo PC? Con un ponte o con WireGuard no: lì passa solo TCP aperto da Plancia.
+    pub fn system(&self) -> bool { self.link.is_none() && !matches!(self.vpn.as_ref().map(|v| &*v.route), Some(Route::Proxy(_))) }
+    /// La VPN è accesa da così poco che un errore può dipendere da lei.
+    pub fn fresh(&self) -> bool { self.link.is_none() && matches!(self.vpn.as_ref().map(|v| &*v.route), Some(Route::System(up)) if up.elapsed() < SETTLE) }
+    /// Nessun ponte e nessuna VPN.
+    pub fn plain(&self) -> bool { self.link.is_none() && self.vpn.is_none() }
+}
+fn opening(x: &Value, jump: bool, vpn: bool) { trace::note("sessione", &format!("{} {}:{}{}{}", s(x, "kind"), s(x, "host"), x["port"], if jump { ", da un ponte" } else { "" }, if vpn { ", con VPN" } else { "" })) }
+/// Primo tratto verso un server: diretto oppure dentro la VPN.
+pub async fn first(v: &Option<vpn::Use>, host: &str, port: u16) -> Result<Boxed, String> { match v.as_ref().map(|v| &*v.route) { Some(Route::Proxy(p)) => p.dial(host, port).await, Some(Route::System(up)) if up.elapsed() < SETTLE => Ok(Box::new(patient(*up, host, port).await?)), _ => Ok(Box::new(tcp(host, port).await?)) } }
+impl Link {
+    pub async fn open(app: &'static App, win: &str, session: Value, vpn: Option<&str>) -> Result<Arc<Link>, String> {
+        let own = session["vpnId"].as_str().map(String::from); let mut chain = vec![session];
+        while let Some(j) = chain[0]["jumpId"].as_str().map(String::from) {
+            let next = app.store.get_as(&j, "session").filter(|x| x["kind"] == "ssh").ok_or_else(|| tr!("Il server ponte di \"{0}\" non esiste più", s(&chain[0], "name")))?;
+            if chain.len() > 5 || chain.iter().any(|c| c["id"] == next["id"]) { return Err(tr!("I server ponte formano un giro infinito")) }
+            chain.insert(0, next);
+        }
+        let vpn = vpn_for(app, win, chain[0]["vpnId"].as_str().or(own.as_deref()).or(vpn), &chain[0]).await?; opening(chain.last().unwrap(), chain.len() > 1, vpn.is_some()); let hooks = Arc::new(Hooks::default()); let mut hops: Vec<Arc<Handle<Client>>> = vec![]; let mut gone = None;
+        for hop in &chain {
+            let (host, port) = (s(hop, "host"), hop["port"].as_u64().unwrap_or(22) as u16);
+            let sock: Boxed = match hops.last() { None => first(&vpn, host, port).await?, Some(h) => forward(h, host, port).await? };
+            let (tx, rx) = watch::channel(()); gone = Some(rx); hops.push(Arc::new(connect(app, win, hop, sock, Client { app, win: win.into(), label: format!("{host}:{}", hop["port"]), hooks: hooks.clone(), _alive: tx }).await?));
+        }
+        let h = hops.pop().unwrap(); Ok(Arc::new(Link { h, hops, hooks, gone: gone.unwrap(), _vpn: vpn }))
+    }
+    pub async fn forward(&self, host: &str, port: u16) -> Result<Boxed, String> { forward(&self.h, host, port).await }
+    pub fn has_vpn(&self) -> bool { self._vpn.is_some() }
+    /// Collegato dalla rete di questo PC, senza ponti né WireGuard?
+    pub fn system(&self) -> bool { self.hops.is_empty() && !matches!(self._vpn.as_ref().map(|v| &*v.route), Some(Route::Proxy(_))) }
+    pub async fn close(&self) { bye(std::iter::once(&self.h).chain(self.hops.iter().rev()).cloned().collect()).await }
+}
+async fn forward(h: &Handle<Client>, host: &str, port: u16) -> Result<Boxed, String> {
+    let c = h.channel_open_direct_tcpip(host, port as u32, "127.0.0.1", 0).await.map_err(|e| tr!("Il server non raggiunge {0}:{1} ({2})", host, port, e))?; Ok(Box::new(c.into_stream()))
+}
+
+pub fn load_key(text: &str, phrase: Option<&str>) -> Result<PrivateKey, russh::keys::Error> { decode_secret_key(text, phrase) }
+/// La chiave è protetta da una passphrase?
+pub fn locked(text: &str) -> bool { text.contains("ENCRYPTED") || text.lines().any(|l| l.starts_with("Encryption:") && !l.ends_with("none")) || matches!(load_key(text, None), Err(russh::keys::Error::KeyIsEncrypted)) }
+
+async fn connect(app: &'static App, win: &str, c: &Value, sock: Boxed, handler: Client) -> Result<Handle<Client>, String> {
+    let (host, legacy) = (s(c, "host"), c["legacy"] == true); let label = format!("{host}:{}", c["port"]); let cancelled = || tr!("Annullato");
+    let mut user = s(c, "user").to_string();
+    if user.is_empty() { user = app.ask(win, Q { title: tr!("Utente per {0}", s(c, "name")), fields: vec![(tr!("Utente"), false)], ok: tr!("Continua"), ..Q::default() }).await.and_then(|a| a.into_iter().next()).filter(|u| !u.is_empty()).ok_or_else(cancelled)? }
+    let fail = |e| explain(e, &label);
+    let mut h = client::connect_stream(config(legacy), sock, handler).await.map_err(fail)?;
+    let mut left: Option<MethodSet> = None;
+    macro_rules! done { ($r:expr) => { match $r { AuthResult::Success => return Ok(h), AuthResult::Failure { remaining_methods, .. } => left = Some(remaining_methods) } } }
+    let hash = match h.best_supported_rsa_hash().await { Ok(Some(Some(x))) => Some(x), _ if legacy => None, _ => Some(HashAlg::Sha256) };
+    match s(c, "auth") {
+        "key" => {
+            let k = app.store.get_as(s(c, "keyId"), "key").ok_or_else(|| tr!("La chiave SSH scelta non esiste più: modificala nella sessione"))?; let (text, name) = (s(&k, "privateKey"), s(&k, "name")); let mut phrase = k["passphrase"].as_str().map(String::from);
+            if phrase.is_none() && locked(text) { phrase = Some(app.ask(win, Q { title: tr!("Passphrase della chiave {0}", name), fields: vec![(tr!("Passphrase"), true)], ok: tr!("Sblocca"), ..Q::default() }).await.and_then(|a| a.into_iter().next()).ok_or_else(cancelled)?) }
+            let key = load_key(text, phrase.as_deref()).map_err(|e| tr!("Chiave \"{0}\" non leggibile: {1}", name, e))?;
+            done!(h.authenticate_publickey(&user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await.map_err(fail)?)
+        }
+        "agent" => {
+            #[cfg(unix)] let agent = AgentClient::connect_env().await;
+            #[cfg(windows)] let agent = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await;
+            let mut agent = agent.map_err(|_| tr!("Agente SSH non attivo"))?;
+            for i in agent.request_identities().await.map_err(|e| e.to_string())? { let AgentIdentity::PublicKey { key, .. } = i else { continue }; let ha = if key.algorithm().is_rsa() { hash } else { None }; if let Ok(r) = h.authenticate_publickey_with(&user, key, ha, &mut agent).await { done!(r) } }
+        }
+        _ => {}
+    }
+    if left.is_none() { done!(h.authenticate_none(&user).await.map_err(fail)?) }
+    let saved = c["password"].as_str(); let (mut password, mut kbd_saved) = (saved.map(String::from), false);
+    for tries in 1..=4 {
+        let l = left.clone().unwrap_or_else(MethodSet::empty); let (pw, kbd) = (l.contains(&MethodKind::Password), l.contains(&MethodKind::KeyboardInteractive));
+        if pw && let Some(p) = password.take() { done!(h.authenticate_password(&user, p).await.map_err(fail)?); continue }
+        // Dopo una chiave accettata a metà (2FA) o senza "password" si passa alle domande del server.
+        if kbd && (!pw || tries > 1 && s(c, "auth") != "password") {
+            let mut r = h.authenticate_keyboard_interactive_start(&user, None).await.map_err(fail)?;
+            loop { match r {
+                Kbd::Success => return Ok(h), Kbd::Failure { remaining_methods, .. } => { left = Some(remaining_methods); break }
+                Kbd::InfoRequest { name, instructions, prompts } => {
+                    let secret = |t: &str| { let t = t.to_lowercase(); t.contains("pass") || t.contains("kennwort") };
+                    let a = if prompts.is_empty() { vec![] } else if prompts.len() == 1 && !kbd_saved && saved.is_some() && secret(&prompts[0].prompt) { kbd_saved = true; vec![saved.unwrap().to_string()] }
+                    else { app.ask(win, Q { title: if name.is_empty() { tr!("Accesso a {0}", host) } else { name }, text: Some(instructions).filter(|x| !x.is_empty()), fields: prompts.iter().map(|p| (p.prompt.trim_end().trim_end_matches(':').to_string(), !p.echo)).collect(), ok: tr!("Accedi"), ..Q::default() }).await.ok_or_else(cancelled)? };
+                    r = h.authenticate_keyboard_interactive_respond(a).await.map_err(fail)?
+                }
+            } }
+            continue
+        }
+        if !pw { break }
+        let p = app.ask(win, Q { title: tr!("Password per {0}@{1}", user, host), fields: vec![(tr!("Password"), true)], ok: tr!("Accedi"), ..Q::default() }).await.and_then(|a| a.into_iter().next()).ok_or_else(cancelled)?;
+        done!(h.authenticate_password(&user, p).await.map_err(fail)?)
+    }
+    let _ = h.disconnect(russh::Disconnect::NoMoreAuthMethodsAvailable, "", "").await;
+    Err(tr!("Accesso rifiutato da {0}: controlla utente, password o chiave", label))
+}
+
+#[cfg(test)]
+mod attesa { use super::*;
+    #[tokio::test] async fn primo_tentativo_troppo_presto() {
+        let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); let p = free();
+        tokio::spawn(async move { tokio::time::sleep(Duration::from_secs(2)).await; let l = tokio::net::TcpListener::bind(("127.0.0.1", p)).await.unwrap(); let _c = l.accept().await; tokio::time::sleep(Duration::from_secs(9)).await });
+        assert!(tcp("127.0.0.1", p).await.is_err()); let up = Instant::now(); assert!(patient(up, "127.0.0.1", p).await.is_ok()); assert!(up.elapsed() > Duration::from_secs(1));
+        let up = Instant::now() - SETTLE; let t = Instant::now(); assert!(patient(up, "127.0.0.1", free()).await.is_err()); assert!(t.elapsed() < Duration::from_secs(1));
+    }
+}

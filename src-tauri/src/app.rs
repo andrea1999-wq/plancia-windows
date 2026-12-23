@@ -1,0 +1,58 @@
+//! Stato unico del programma, domande all'utente e impostazioni.
+use crate::{ai::Ai, audit::Audit, desk::Desks, files::Drops, i18n, rdp::Bridge, ssh::s, store::{Store, write_atomic}, term::Tab, tr, tunnels::Tunnels, update::Updater, vault, vpn::{self, Vpns}, x11};
+use serde_json::{Map, Value, json};
+use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, RwLock, atomic::{AtomicBool, AtomicI64, Ordering::SeqCst}}};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::oneshot;
+
+#[derive(Default)]
+pub struct Q { pub title: String, pub text: Option<String>, pub danger: bool, pub fields: Vec<(String, bool)>, pub ok: String }
+type Pending = HashMap<String, (oneshot::Sender<Option<Vec<String>>>, String)>;
+pub struct App { pub h: AppHandle, pub dir: PathBuf, pub store: Store, settings: RwLock<Map<String, Value>>, asks: Mutex<Pending>, pub tabs: Mutex<HashMap<String, Arc<Tab>>>, pub rdp: Bridge, pub last: AtomicI64, pub tunnels: Tunnels, pub vpns: Vpns, pub ai: Ai, pub audit: Audit, pub drops: Drops, pub desks: Desks, pub updater: Updater, soon: AtomicBool }
+
+pub fn defaults() -> Map<String, Value> {
+    let shell = if cfg!(windows) { "powershell.exe".into() } else { std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into()) };
+    json!({ "lang": "auto", "syncFile": "", "lockMinutes": 15, "theme": "scuro", "fontSize": 14, "claudeCmd": "claude", "codexCmd": "codex", "aiDir": "", "shell": shell, "backupOnEdit": true, "rdpTabs": false, "monitor": true, "desks": {} }).as_object().unwrap().clone()
+}
+impl App {
+    pub fn new(h: AppHandle, dir: PathBuf) -> Result<Self, String> {
+        vpn::clean(&dir); let audit = Audit::new(&dir); let store = Store::new(&dir).map_err(|e| e.to_string())?; let mut set = defaults();
+        if let Some(Value::Object(o)) = std::fs::read_to_string(dir.join("impostazioni.json")).ok().and_then(|t| serde_json::from_str(&t).ok()) { set.extend(o) }
+        store.set_sync_file(set["syncFile"].as_str().unwrap_or("")); let a = Self { h, dir, store, settings: RwLock::new(set), asks: Default::default(), tabs: Default::default(), rdp: Default::default(), last: vault::now().into(), tunnels: Default::default(), vpns: Default::default(), ai: Default::default(), audit, drops: Default::default(), desks: Default::default(), updater: Default::default(), soon: false.into() }; a.apply_lang(); Ok(a)
+    }
+    pub fn settings(&self) -> Value { Value::Object(self.settings.read().unwrap().clone()) }
+    pub fn set(&self, f: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> { let mut w = self.settings.write().unwrap(); f(&mut w); write_atomic(&self.dir.join("impostazioni.json"), &serde_json::to_string_pretty(&*w).unwrap()).map_err(|e| e.to_string()) }
+    pub fn apply_lang(&self) { let l = s(&self.settings(), "lang").to_string(); i18n::set(&if l != "auto" { l } else { test("PLANCIA_LANG").or_else(sys_locale::get_locale).unwrap_or_else(|| "en".into()) }) }
+
+    pub fn send(&self, win: &str, event: &str, data: Value) { let _ = self.h.emit_to(win, "plancia", json!([event, data])); }
+    pub fn all(&self, event: &str, data: Value) { for w in self.h.webview_windows().into_keys() { self.send(&w, event, data.clone()) } }
+    pub fn window_of(&self, session: &str) -> String { let w = format!("desk-{session}"); if self.h.get_webview_window(&w).is_some() { w } else { "main".into() } }
+
+    /// La domanda appare nella finestra che l'ha provocata; se quella si chiude, vale come annullata.
+    pub async fn ask(&self, win: &str, q: Q) -> Option<Vec<String>> {
+        let id = uuid::Uuid::new_v4().to_string(); let (tx, rx) = oneshot::channel(); self.asks.lock().unwrap().insert(id.clone(), (tx, win.into()));
+        let mut v = json!({ "id": id, "title": q.title, "ok": q.ok, "danger": q.danger }); if let Some(t) = q.text { v["text"] = json!(t) } if !q.fields.is_empty() { v["fields"] = q.fields.into_iter().map(|(l, x)| json!({ "label": l, "secret": x })).collect() }
+        self.send(win, "ask", v); rx.await.ok().flatten()
+    }
+    pub async fn confirm(&self, title: String, text: String, ok: String, danger: bool) -> bool { self.ask("main", Q { title, text: Some(text), ok, danger, ..Q::default() }).await.is_some() }
+    pub fn answer(&self, win: &str, id: &str, v: Option<Vec<String>>) { let mut a = self.asks.lock().unwrap(); if a.get(id).is_some_and(|x| x.1 == win) { let _ = a.remove(id).unwrap().0.send(v); } }
+    pub fn drop_asks(&self, win: Option<&str>) { self.asks.lock().unwrap().retain(|_, x| win.is_some_and(|w| w != x.1)) }
+
+    pub fn snapshot(&self) -> Value {
+        let l = |k| self.store.items(k); let desks: Vec<String> = self.h.webview_windows().into_keys().filter_map(|k| k.strip_prefix("desk-").map(String::from)).collect();
+        let sessions: Vec<Value> = l("session").into_iter().map(|mut x| { let p = x.as_object_mut().unwrap().shift_remove("password").is_some(); x["hasPassword"] = json!(p); x }).collect();
+        json!({ "status": self.store.status(), "sync": self.store.sync_state(), "groups": l("gruppo").iter().map(|g| g["path"].clone()).collect::<Vec<_>>(), "settings": self.settings(), "platform": if cfg!(windows) { "win32" } else { "linux" }, "lang": i18n::get(), "version": env!("CARGO_PKG_VERSION"),
+            "sessions": sessions, "keys": l("key").iter().map(|k| json!({ "id": k["id"], "name": k["name"] })).collect::<Vec<_>>(), "tunnels": l("tunnel").into_iter().map(|mut t| { t["live"] = self.tunnels.state(s(&t, "id")); t }).collect::<Vec<_>>(), "snippets": l("snippet"), "x11": x11::available(), "openvpn": vpn::program().is_some(),
+            "vpns": l("vpn").into_iter().map(|mut v| { let o = v.as_object_mut().unwrap(); o.shift_remove("config"); let p = o.shift_remove("password").is_some(); v["hasPassword"] = json!(p); v["live"] = self.vpns.state(s(&v, "id")); v }).collect::<Vec<_>>(), "desks": desks, "update": if self.store.status() == "aperto" { self.updater.state() } else { json!({ "state": "spento" }) } })
+    }
+    pub fn push(&self) { self.all("state", self.snapshot()) }
+    /// Come push, ma raggruppa i cambi ravvicinati (tunnel e VPN ne fanno molti).
+    pub fn push_soon(&'static self) { if !self.soon.swap(true, SeqCst) { tauri::async_runtime::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(80)).await; self.soon.store(false, SeqCst); self.push() }); } }
+    pub fn put(&self, v: Vec<Value>) -> Result<(), String> { self.store.put(v)?; self.push(); Ok(()) }
+    pub fn remove(&self, id: &str) -> Result<(), String> { self.store.remove(id)?; self.push(); Ok(()) }
+    pub fn lock(&self) { if self.store.status() == "aperto" { self.store.lock(); self.drop_asks(None); self.all("ask-clear", Value::Null); self.push() } }
+    pub fn touch(&self) { self.last.store(vault::now(), SeqCst) }
+}
+/// Variabili usate solo dalle prove: nel programma distribuito non esistono.
+pub fn test(k: &str) -> Option<String> { if cfg!(debug_assertions) { std::env::var(k).ok() } else { None } }
+pub fn invalid() -> String { tr!("Valore non valido") }

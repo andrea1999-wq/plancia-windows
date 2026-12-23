@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-test
+uscita
+build/node
+build/wireproxy
+android/uscita
+android/strumenti
+android/firma
+build/strumenti
+firma
+*.p12
+*.pfx
+build/linux
+src-tauri/target
+src-tauri/gen
+dist-rust

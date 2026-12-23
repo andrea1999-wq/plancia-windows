@@ -1,0 +1,193 @@
+//! VPN integrate: si accendono quando servono e si spengono quando nessuno le usa più.
+use crate::{app::{App, Q, test}, ssh::{Boxed, s}, tr, trace, vault, vpnconf::{self, Wg}};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use serde_json::{Value, json};
+use std::{collections::{HashMap, VecDeque}, net::IpAddr, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
+use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}, process::Command, sync::{OnceCell, watch}, time::{Instant, sleep, sleep_until, timeout}};
+use tokio_util::sync::CancellationToken;
+
+pub enum Route { /// La rete è raggiungibile da tutto il PC (OpenVPN).
+    System(Instant), Proxy(Box<Proxy>) }
+#[derive(Default)] struct Slot { cell: OnceCell<Arc<Route>>, stop: CancellationToken, manual: AtomicBool }
+struct Live { state: &'static str, message: Option<String>, uses: usize, slot: Option<Arc<Slot>> }
+#[derive(Default)] pub struct Vpns(Mutex<HashMap<String, Live>>);
+pub struct Use { app: &'static App, id: String, pub route: Arc<Route> }
+struct Count(&'static App, String);
+impl Drop for Count { fn drop(&mut self) { if !self.1.is_empty() { release(self.0, &self.1) } } }
+impl Drop for Use { fn drop(&mut self) { release(self.app, &self.id) } }
+fn cancelled() -> String { tr!("Annullato") }
+
+impl Vpns {
+    fn at<T>(&self, id: &str, f: impl FnOnce(&mut Live) -> T) -> T { f(self.0.lock().unwrap().entry(id.into()).or_insert(Live { state: "spenta", message: None, uses: 0, slot: None })) }
+    pub fn state(&self, id: &str) -> Value { self.at(id, |l| { let mut v = json!({ "state": l.state, "uses": l.uses }); if let Some(m) = &l.message { v["message"] = json!(m) } v }) }
+    pub fn up(&self, id: &str) -> bool { self.at(id, |l| l.state == "accesa") }
+    pub fn stop(&self, app: &'static App, id: &str) { self.at(id, |l| { if let Some(x) = l.slot.take() { x.stop.cancel() } l.state = "spenta"; l.message = None }); app.push_soon() }
+    pub fn stop_all(&self) { for l in self.0.lock().unwrap().values_mut() { if let Some(x) = l.slot.take() { x.stop.cancel() } } }
+}
+/// Cambia lo stato solo se nel frattempo la VPN non è stata spenta o riaccesa.
+fn mark(app: &'static App, id: &str, slot: &Arc<Slot>, state: &'static str, message: Option<String>, over: bool) { app.vpns.at(id, |l| if l.slot.as_ref().is_some_and(|x| Arc::ptr_eq(x, slot)) { trace::note("vpn", &format!("{state} {}", message.as_deref().unwrap_or(""))); l.state = state; l.message = message; if over { l.slot = None } }); app.push_soon() }
+fn release(app: &'static App, id: &str) {
+    let Some(slot) = app.vpns.at(id, |l| { l.uses -= 1; if l.uses == 0 { l.slot.clone() } else { None } }) else { return app.push_soon() }; app.push_soon(); if slot.manual.load(SeqCst) { return } let id = id.to_string();
+    tauri::async_runtime::spawn(async move { sleep(Duration::from_secs(30)).await; if app.vpns.at(&id, |l| l.uses == 0 && !slot.manual.load(SeqCst) && l.slot.as_ref().is_some_and(|x| Arc::ptr_eq(x, &slot))) { app.vpns.stop(app, &id) } });
+}
+pub async fn acquire(app: &'static App, win: &str, id: &str) -> Result<Use, String> { app.vpns.at(id, |l| l.uses += 1); let mut c = Count(app, id.into()); let route = engine(app, win, id, false).await?; c.1.clear(); app.push_soon(); Ok(Use { app, id: id.into(), route }) }
+pub async fn start(app: &'static App, id: &str) -> Result<(), String> { engine(app, "main", id, true).await.map(|_| ()) }
+async fn engine(app: &'static App, win: &str, id: &str, manual: bool) -> Result<Arc<Route>, String> {
+    let v = app.store.get_as(id, "vpn").ok_or_else(|| tr!("La VPN scelta non esiste più: modificala nella sessione"))?; let slot = app.vpns.at(id, |l| l.slot.get_or_insert_default().clone()); if manual { slot.manual.store(true, SeqCst) }
+    let r = slot.cell.get_or_try_init(|| async {
+        mark(app, id, &slot, "apre", None, false); let (over, ended) = watch::channel(None);
+        let up = async { if v["kind"] == "wireguard" { wireguard(app, &v, &slot.stop, over).await } else { openvpn(app, win, &v, &slot.stop, over).await } }; let r = tokio::select! { r = up => r, () = slot.stop.cancelled() => Err(cancelled()) }?;
+        mark(app, id, &slot, "accesa", None, false); let (slot, id, mut ended) = (slot.clone(), id.to_string(), ended);
+        tokio::spawn(async move { let m: Option<String> = ended.wait_for(Option::is_some).await.ok().and_then(|x| x.clone()); let m = m.filter(|x| !x.is_empty()); mark(app, &id, &slot, if m.is_some() { "errore" } else { "spenta" }, m, true) }); Ok(Arc::new(r))
+    }).await.cloned();
+    r.map_err(|e: String| { if e == cancelled() { mark(app, id, &slot, "spenta", None, true); e } else { mark(app, id, &slot, "errore", Some(e.clone()), true); tr!("VPN {0}: {1}", s(&v, "name"), e) } })
+}
+type Over = watch::Sender<Option<String>>;
+async fn free_port() -> Result<u16, String> { TcpListener::bind("127.0.0.1:0").await.and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| e.to_string()) }
+
+// ---------- file e processi lasciati indietro ----------
+struct Temp(PathBuf);
+impl Drop for Temp { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
+fn temp(app: &App, text: &str) -> Result<Temp, String> { let t = Temp(app.dir.join(format!("vpn-{}.conf", vault::hex::<6>()))); crate::store::write_private(&t.0, text.as_bytes()).map_err(|e| e.to_string())?; Ok(t) }
+fn note(app: &App, pid: u32) -> Temp { let t = Temp(app.dir.join(format!("vpn-{pid}.pid"))); let _ = std::fs::write(&t.0, ""); t }
+fn kill(pid: u32) { let _ = if cfg!(windows) { quiet("taskkill").args(["/F", "/PID", &pid.to_string()]).status() } else { quiet("kill").arg(pid.to_string()).status() }; }
+/// Windows ricorda per un po' i nomi non trovati prima che la VPN fosse accesa.
+pub async fn forget_names() { if cfg!(windows) { let _ = tokio::task::spawn_blocking(|| quiet("ipconfig").arg("/flushdns").status()).await; } }
+fn quiet(p: &str) -> std::process::Command { let mut c = std::process::Command::new(p); c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()); #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); } c }
+/// Dopo una chiusura brusca: via i file e i processi VPN rimasti.
+pub fn clean(dir: &Path) {
+    for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let n = f.file_name().to_string_lossy().into_owned(); let hex = |t: &str| t.len() == 12 && t.bytes().all(|c| c.is_ascii_hexdigit());
+        if n.strip_prefix("x11-").is_some_and(hex) || n.strip_prefix("vpn-").and_then(|x| x.strip_suffix(".conf").or(x.strip_suffix(".gestione"))).is_some_and(hex) || n.starts_with("claude-mcp-") && n.ends_with(".json") { let _ = std::fs::remove_file(f.path()); }
+        let Some(pid) = n.strip_prefix("vpn-").and_then(|x| x.strip_suffix(".pid")).and_then(|x| x.parse::<u32>().ok()) else { continue }; let _ = std::fs::remove_file(f.path());
+        let name = if cfg!(windows) { quiet("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).stdout(Stdio::piped()).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase()).unwrap_or_default() } else { std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default() };
+        if name.contains("wireproxy") || name.contains("openvpn") { kill(pid) }
+    }
+}
+
+// ---------- WireGuard ----------
+pub struct Proxy { wg: Wg, port: u16, info: u16, user: String, password: String }
+fn wireproxy() -> PathBuf {
+    let n = if cfg!(windows) { "wireproxy.exe" } else { "wireproxy" }; if let Some(p) = test("WIREPROXY") { return p.into() } if cfg!(debug_assertions) { return Path::new(env!("CARGO_MANIFEST_DIR")).join("../build/wireproxy").join(n) }
+    use tauri::Manager; crate::app().h.path().resource_dir().unwrap_or_default().join(n)
+}
+async fn wireguard(app: &'static App, v: &Value, stop: &CancellationToken, over: Over) -> Result<Route, String> {
+    let wg = vpnconf::parse_wg(s(v, "config"))?; let p = Proxy { wg, port: free_port().await?, info: free_port().await?, user: vault::hex::<9>(), password: vault::hex::<24>() }; let conf = temp(app, &vpnconf::wireproxy(&p.wg, p.port, &p.user, &p.password))?;
+    let mut c = Command::new(wireproxy()); c.arg("-c").arg(&conf.0).args(["-i", &format!("127.0.0.1:{}", p.info)]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true); #[cfg(windows)] c.creation_flags(0x0800_0000);
+    let mut kid = c.spawn().map_err(|e| tr!("wireproxy non parte ({0})", e))?; let mark = kid.id().map(|i| note(app, i)); let log = Arc::new(Mutex::new(String::new())); let (mut err, l) = (kid.stderr.take().unwrap(), log.clone());
+    tokio::spawn(async move { let mut b = [0; 4096]; while let Ok(n) = err.read(&mut b).await { if n == 0 { break } let mut l = l.lock().unwrap(); if l.len() < 65536 { l.push_str(&String::from_utf8_lossy(&b[..n])) } } });
+    let mut up = false; for _ in 0..100 { if TcpStream::connect(("127.0.0.1", p.port)).await.is_ok() { up = true; break } if let Ok(Some(_)) = kid.try_wait() { sleep(Duration::from_millis(100)).await; let l = log.lock().unwrap().to_lowercase(); return Err(if l.contains("lookup") || l.contains("no such host") { tr!("nome del server non trovato") } else { tr!("configurazione rifiutata") }) } sleep(Duration::from_millis(100)).await }
+    if !up { return Err(tr!("non parte")) } drop(conf); let stop = stop.clone();
+    tokio::spawn(async move { let _mark = mark; tokio::select! { _ = kid.wait() => { over.send_replace(Some(tr!("si è chiusa da sola"))); } () = stop.cancelled() => { let _ = kid.kill().await; over.send_replace(Some(String::new())); } } });
+    Ok(Route::Proxy(Box::new(p)))
+}
+impl Proxy {
+    async fn linked(&self) -> bool { let f = async { let mut c = TcpStream::connect(("127.0.0.1", self.info)).await.ok()?; c.write_all(b"GET /metrics HTTP/1.0\r\nHost: localhost\r\n\r\n").await.ok()?; let mut t = String::new(); c.read_to_string(&mut t).await.ok()?; Some(t.split("last_handshake_time_sec=").skip(1).any(|x| x.starts_with(|c: char| ('1'..='9').contains(&c)))) }; timeout(Duration::from_secs(2), f).await.ok().flatten().unwrap_or(false) }
+    pub async fn dial(&self, host: &str, port: u16) -> Result<Boxed, String> {
+        let mut to = host.trim_matches(['[', ']']).to_string();
+        // Senza DNS nel profilo i nomi si risolvono dal PC.
+        if to.parse::<IpAddr>().is_err() && self.wg.dns.is_empty() { to = tokio::net::lookup_host((&*to, port)).await.ok().and_then(|mut l| l.next()).map(|a| a.ip().to_string()).ok_or_else(|| tr!("Nome non trovato: {0}", host))? }
+        match timeout(Duration::from_secs(20), socks(self, &to, port)).await { Ok(Ok(c)) => Ok(Box::new(c)), _ => Err(if self.linked().await { tr!("{0}:{1} non risponde attraverso la VPN", host, port) } else { tr!("La VPN non si collega: controlla che il server WireGuard sia raggiungibile e che il profilo sia ancora valido") }) }
+    }
+}
+/// Cliente SOCKS5 con utente e password: restituisce il canale già collegato a destinazione.
+async fn socks(p: &Proxy, host: &str, port: u16) -> std::io::Result<TcpStream> {
+    let no = || std::io::Error::from(std::io::ErrorKind::ConnectionRefused); let mut c = TcpStream::connect(("127.0.0.1", p.port)).await?; c.set_nodelay(true)?; c.write_all(&[5, 1, 2]).await?; let mut r = [0; 2]; c.read_exact(&mut r).await?; if r != [5, 2] { return Err(no()) }
+    let mut m = vec![1, p.user.len() as u8]; m.extend(p.user.bytes()); m.push(p.password.len() as u8); m.extend(p.password.bytes()); c.write_all(&m).await?; c.read_exact(&mut r).await?; if r[1] != 0 { return Err(no()) }
+    let mut m = vec![5, 1, 0]; match host.parse::<IpAddr>() { Ok(IpAddr::V4(a)) => { m.push(1); m.extend(a.octets()) } Ok(IpAddr::V6(a)) => { m.push(4); m.extend(a.octets()) } Err(_) => { if host.len() > 255 { return Err(no()) } m.extend([3, host.len() as u8]); m.extend(host.bytes()) } } m.extend(port.to_be_bytes()); c.write_all(&m).await?;
+    let mut h = [0; 4]; c.read_exact(&mut h).await?; if h[1] != 0 { return Err(no()) } let n = match h[3] { 1 => 6, 4 => 18, _ => c.read_u8().await? as usize + 2 }; c.read_exact(&mut vec![0; n]).await?; Ok(c)
+}
+
+// ---------- OpenVPN ----------
+pub fn program() -> Option<PathBuf> { if cfg!(windows) { let f = PathBuf::from(std::env::var_os("ProgramFiles").unwrap_or_else(|| r"C:\Program Files".into())).join("OpenVPN").join("bin").join("openvpn.exe"); f.is_file().then_some(f) } else { ["/usr/sbin/openvpn", "/usr/bin/openvpn", "/usr/local/sbin/openvpn"].iter().map(PathBuf::from).find(|f| f.is_file()) } }
+struct Running { ended: watch::Receiver<Option<String>>, pid: Option<u32>, _files: Option<Temp> }
+/// Risposta attesa dal comando in corso: (comando, si può ripetere, scadenza).
+type Turn = Option<(String, bool, Instant)>;
+struct Mgmt { k: TcpStream, buf: Vec<u8>, line: VecDeque<String>, turn: Turn, proc: Running, over: String, _mark: Option<Temp>, stop: CancellationToken }
+fn quote(t: &str) -> Result<String, String> { if t.contains(['\r', '\n']) { return Err(tr!("Password con caratteri non validi")) } Ok(format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))) }
+
+async fn openvpn(app: &'static App, win: &str, v: &Value, stop: &CancellationToken, over: Over) -> Result<Route, String> {
+    if program().is_none() && test("PLANCIA_OPENVPN").is_none() { return Err(tr!("manca il programma OpenVPN: installalo dalla finestra VPN")) }
+    let (port, secret, conf) = (free_port().await?, vault::hex::<24>(), temp(app, s(v, "config"))?); let mut args: Vec<String> = ["--config", &conf.0.to_string_lossy(), "--script-security", "1", "--auth-retry", "interact", "--management", "127.0.0.1", &port.to_string(), "stdin", "--management-query-passwords", "--management-hold", "--management-signal", "--verb", "3"].iter().map(|x| x.to_string()).collect();
+    if v["split"] == true { args.extend(["--pull-filter", "ignore", "redirect-gateway"].map(String::from)) }
+    let direct = test("PLANCIA_OPENVPN"); let quick = cfg!(windows) || direct.is_some(); let mut proc = launch(app, &conf.0, args, &format!("{secret}\n"), direct).await?; let mut k = None;
+    for _ in 0..if quick { 100 } else { 1800 } { if let Ok(c) = TcpStream::connect(("127.0.0.1", port)).await { k = Some(c); break } if let Some(m) = proc.ended.borrow().clone() { return Err(if m.is_empty() { tr!("OpenVPN rifiuta il profilo") } else { m }) } sleep(Duration::from_millis(100)).await }
+    let Some(k) = k else { if let Some(p) = proc.pid { kill(p) } return Err(tr!("OpenVPN non risponde")) }; drop(conf); proc._files = None;
+    let mut m = Mgmt { k, buf: vec![], line: VecDeque::new(), turn: None, proc, over: String::new(), _mark: None, stop: stop.clone() };
+    if let Err(e) = m.drive(app, win, v, &secret, false).await { tokio::spawn(async move { m.end().await }); return Err(e) }
+    let (w, v) = (win.to_string(), v.clone()); tokio::spawn(async move { let r = m.drive(app, &w, &v, &secret, true).await.err().unwrap_or_default(); m.end().await; over.send_replace(Some(if r == cancelled() { String::new() } else { r })) }); Ok(Route::System(Instant::now()))
+}
+impl Mgmt {
+    /// Un comando alla volta, aspettando la risposta: su Windows due righe di fila a volte arrivano a OpenVPN come la prima ripetuta. Senza risposta si ripete una volta.
+    async fn write(&mut self, c: String, again: bool) { let _ = self.k.write_all(format!("{c}\n").as_bytes()).await; self.turn = Some((c, again, Instant::now() + Duration::from_millis(1500))) }
+    async fn next(&mut self) { if self.turn.is_none() && let Some(c) = self.line.pop_front() { self.write(c, true).await } }
+    async fn say(&mut self, c: &str) { self.line.push_back(c.into()); self.next().await }
+    async fn reply(&mut self, l: &str) { let Some((c, ..)) = &self.turn else { return }; let what = ["username", "password"].into_iter().find(|w| c.starts_with(&format!("{w} "))); if l.starts_with("SUCCESS:") && what.is_some_and(|w| !l.contains(&format!("{w} entered"))) { return } self.turn = None; self.next().await }
+    async fn end(&mut self) { let _ = self.k.write_all(b"signal SIGTERM\n").await; let mut b = [0; 1024]; let closed = timeout(Duration::from_secs(3), async { while self.k.read(&mut b).await.unwrap_or(0) > 0 {} }).await.is_ok(); if !closed && let Some(p) = self.proc.pid { kill(p) } }
+    /// Segue OpenVPN fino al collegamento (`up` = false) o fino alla fine (`up` = true).
+    async fn drive(&mut self, app: &'static App, win: &str, v: &Value, secret: &str, up: bool) -> Result<(), String> {
+        let patience = Duration::from_secs(45); let mut slow = Instant::now() + patience; let mut challenge: Option<(String, String, String)> = None; let alone = || tr!("si è chiusa da sola"); let denied = || tr!("utente o password errati");
+        loop {
+            let far = Instant::now() + Duration::from_secs(86400); let due = self.turn.as_ref().map_or(far, |t| t.2); let mut chunk = [0; 4096];
+            let n = tokio::select! { n = self.k.read(&mut chunk) => n.unwrap_or(0), () = sleep_until(due) => { let (c, again, _) = self.turn.take().unwrap(); if again { self.write(c, false).await } else { self.next().await } continue } () = sleep_until(if up { far } else { slow }) => return Err(tr!("il server OpenVPN non risponde")), () = self.stop.cancelled() => return Err(cancelled()) };
+            if n == 0 { let said = timeout(Duration::from_secs(1), self.proc.ended.wait_for(Option::is_some)).await.ok().and_then(|r| r.ok().and_then(|x| x.clone())).unwrap_or_default(); return Err([std::mem::take(&mut self.over), said].into_iter().find(|x| !x.is_empty()).unwrap_or_else(alone)) }
+            self.buf.extend(&chunk[..n]); if self.buf.starts_with(b"ENTER PASSWORD:") { self.buf.drain(..15); for c in [secret, "state on", "log on", "pid", "hold release"] { self.say(c).await } }
+            while let Some(i) = self.buf.iter().position(|&b| b == b'\n') {
+                let l = String::from_utf8_lossy(&self.buf.drain(..=i).collect::<Vec<_>>()).trim().to_string(); if l.starts_with("SUCCESS:") || l.starts_with("ERROR:") { self.reply(&l).await }
+                if let Some(p) = l.strip_prefix("SUCCESS: pid=") { if let Ok(p) = p.trim().parse() { self._mark = Some(note(app, p)) } } else if l.starts_with(">HOLD:") { self.say("hold release").await } else if let Some(m) = l.strip_prefix(">LOG:") { trace::note("openvpn", m.splitn(3, ',').nth(2).unwrap_or("")) } else if let Some(m) = l.strip_prefix(">FATAL:") { return Err(m.chars().take(200).collect()) }
+                else if let Some(p) = l.strip_prefix(">PASSWORD:") {
+                    if p.starts_with("Verification Failed") { match crv(p) { Some(c) => { challenge = Some(c); continue } None => return Err(if p.contains("Private Key") { tr!("password della chiave errata") } else { denied() }) } }
+                    // Mentre l'utente scrive non si conta il tempo.
+                    if let Some(need) = Need::parse(p) { for c in answer(app, win, v, need, challenge.take()).await? { self.say(&c).await } slow = Instant::now() + patience }
+                }
+                else if let Some(t) = l.strip_prefix(">STATE:") {
+                    trace::note("openvpn", &format!("stato {}", t.split_once(',').map_or(t, |x| x.1)));
+                    let f: Vec<&str> = t.split(',').collect(); let (st, why) = (f.get(1).copied().unwrap_or(""), f.get(2).copied().unwrap_or("")); let auth = why.to_lowercase().contains("auth");
+                    match st { "CONNECTED" if why == "ERROR" => return Err(tr!("collegata, ma il PC non ha accettato le rotte")), "CONNECTED" if !up => return Ok(()), "EXITING" if auth && self.over.is_empty() => self.over = denied(), "RECONNECTING" if auth && challenge.is_none() => return Err(denied()), _ => {} }
+                }
+            }
+        }
+    }
+}
+struct Need { what: String, login: bool, sc: Option<String> }
+impl Need { fn parse(l: &str) -> Option<Self> { let (what, r) = l.strip_prefix("Need '")?.split_once("' ")?; let login = r.starts_with("username/password"); if !login && !r.starts_with("password") { return None } Some(Self { what: what.into(), login, sc: r.split_once(" SC:").and_then(|x| x.1.split_once(',')).map(|x| x.1.to_string()) }) } }
+/// Seconda domanda del server (es. codice): (utente, stato, testo).
+fn crv(l: &str) -> Option<(String, String, String)> { let mut p = l.split_once("CRV1:")?.1.splitn(4, ':'); let (_, state, user, text) = (p.next()?, p.next()?, p.next()?, p.next()?); Some((String::from_utf8(B64.decode(user).ok()?).ok()?, state.into(), text.trim_end_matches([']', '\'']).into())) }
+async fn answer(app: &'static App, win: &str, v: &Value, n: Need, c: Option<(String, String, String)>) -> Result<Vec<String>, String> {
+    let (name, w) = (s(v, "name"), quote(&n.what)?); let ask = |title: String, text: Option<String>, fields: Vec<(String, bool)>, ok: String| async move { app.ask(win, Q { title, text, fields, ok, danger: false }).await.map(|a| a.into_iter()).ok_or_else(cancelled) };
+    if !n.login { let a = ask(tr!("VPN {0}: password della chiave", name), None, vec![(tr!("Password"), true)], tr!("Continua")).await?.next().unwrap_or_default(); return Ok(vec![format!("password {w} {}", quote(&a)?)]) }
+    let pair = |u: &str, p: &str| -> Result<Vec<String>, String> { Ok(vec![format!("username {w} {}", quote(u)?), format!("password {w} {}", quote(p)?)]) };
+    if let Some((user, state, text)) = c { let a = ask(format!("VPN {name}"), Some(text), vec![(tr!("Risposta"), false)], tr!("Continua")).await?.next().unwrap_or_default(); return pair(&user, &format!("CRV1::{state}::{a}")) }
+    let (user, password) = (v["user"].as_str().filter(|x| !x.is_empty()), v["password"].as_str().filter(|x| !x.is_empty())); let mut f = vec![]; if user.is_none() { f.push((tr!("Utente"), false)) } if password.is_none() { f.push((tr!("Password"), true)) } if let Some(t) = &n.sc { f.push((t.clone(), false)) }
+    let mut a = if f.is_empty() { vec![].into_iter() } else { ask(tr!("Accesso alla VPN {0}", name), None, f, tr!("Collegati")).await? }; let mut pick = |x: Option<&str>| x.map_or_else(|| a.next().unwrap_or_default(), String::from); let (u, p) = (pick(user), pick(password));
+    let p = if n.sc.is_some() { format!("SCRV1:{}:{}", B64.encode(&p), B64.encode(pick(None))) } else { p }; pair(&u, &p)
+}
+
+/// Linux: OpenVPN chiede i permessi con la finestra di sistema (pkexec). Senza terminale non legge la password di gestione da stdin: passa da un file che sparisce appena è partito.
+#[cfg(not(windows))]
+async fn launch(_: &App, conf: &Path, args: Vec<String>, stdin: &str, direct: Option<String>) -> Result<Running, String> {
+    let f = Temp(conf.with_extension("gestione")); crate::store::write_private(&f.0, stdin.as_bytes()).map_err(|e| e.to_string())?; let p = program().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut c = match &direct { Some(p) => Command::new(p), None => { let mut c = Command::new("pkexec"); c.arg(p); c } }; c.args(["--ignore-unknown-option", "ip-win32", "dhcp-renew", "dhcp-release", "register-dns", "block-outside-dns", "windows-driver"]).args(args.into_iter().map(|a| if a == "stdin" { f.0.to_string_lossy().into_owned() } else { a })).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut kid = c.spawn().map_err(|_| tr!("manca pkexec: serve per dare a OpenVPN i permessi di amministratore"))?; let (tx, ended) = watch::channel(None); let pid = direct.and(kid.id()); // con pkexec il processo è di root: si chiude con il comando di gestione, non da qui
+    tokio::spawn(async move { let c = kid.wait().await.ok().and_then(|s| s.code()).unwrap_or(1); let _ = tx.send(Some(match c { 0 => String::new(), 126 => cancelled(), 127 => tr!("permesso di amministratore non concesso"), _ => tr!("OpenVPN si è fermato: controlla il profilo") })); }); Ok(Running { ended, pid, _files: Some(f) })
+}
+/// Il servizio avvia OpenVPN a nome dell'utente: con il livello che tokio usa di suo (solo identificazione) si ferma a "SetEntriesInAcl".
+#[cfg(windows)] const SECURITY_IMPERSONATION: u32 = 0x0002_0000;
+/// Windows: fa partire OpenVPN dal suo servizio. Plancia non ha bisogno dei diritti di amministratore.
+#[cfg(windows)]
+async fn launch(_: &App, conf: &Path, args: Vec<String>, stdin: &str, _: Option<String>) -> Result<Running, String> {
+    let q = |a: &String| if a.chars().all(|c| c.is_ascii_alphanumeric() || "_.:\\-".contains(c)) { a.clone() } else { format!("\"{a}\"") }; let mut pipe = tokio::net::windows::named_pipe::ClientOptions::new().security_qos_flags(SECURITY_IMPERSONATION).open(r"\\.\pipe\openvpn\service").map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { tr!("il servizio \"OpenVPN Interactive Service\" non è attivo") } else { tr!("servizio OpenVPN: {0}", e) })?;
+    let text = [conf.parent().unwrap().to_string_lossy().into_owned(), args.iter().map(q).collect::<Vec<_>>().join(" "), stdin.into()].join("\0") + "\0"; pipe.write_all(&text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>()).await.map_err(|e| e.to_string())?;
+    let mut b = vec![0; 8192]; let n = timeout(Duration::from_secs(15), pipe.read(&mut b)).await.map_err(|_| tr!("il servizio OpenVPN non risponde"))?.map_err(|e| e.to_string())?; let t = String::from_utf16_lossy(&b[..n].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()).trim_end_matches('\0').to_string();
+    let l: Vec<&str> = t.split('\n').collect(); let num = |i: usize| l.get(i).and_then(|x| u32::from_str_radix(x.trim().trim_start_matches("0x"), 16).ok());
+    if num(0) != Some(0) { return Err(if t.contains("OpenVPN Administrators") || t.to_lowercase().contains("admin approval") { tr!("il tuo utente Windows non può usare profili suoi: aggiungilo al gruppo \"OpenVPN Administrators\", poi esci e rientra in Windows") } else { tr!("servizio OpenVPN: {0}", l[1..].join(" ")) }) }
+    let (tx, ended) = watch::channel(None); tokio::spawn(async move { let mut b = [0; 1024]; let n = pipe.read(&mut b).await.unwrap_or(0); let _ = tx.send(Some(if n > 0 { tr!("OpenVPN si è fermato: controlla il profilo") } else { String::new() })); }); Ok(Running { ended, pid: num(1), _files: None })
+}
+
+#[cfg(test)]
+mod tests { use super::*;
+    #[test] fn richieste() {
+        let n = Need::parse("Need 'Auth' username/password SC:1,Codice, prego").unwrap(); assert_eq!((&*n.what, n.login, n.sc.as_deref()), ("Auth", true, Some("Codice, prego"))); let n = Need::parse("Need 'Private Key' password").unwrap(); assert!(!n.login && n.sc.is_none());
+        assert_eq!(crv("Verification Failed: 'Auth' ['CRV1:R,E:abc:bWFyaW8=:Scrivi: il codice']"), Some(("mario".into(), "abc".into(), "Scrivi: il codice".into()))); assert_eq!(crv("Verification Failed: 'Auth'"), None); assert_eq!(quote("a\"\\").unwrap(), "\"a\\\"\\\\\""); assert!(quote("a\nb").is_err())
+    }
+}

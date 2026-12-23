@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "targets": [
+      "deb",
+      "appimage"
+    ],
+    "resources": {
+      "../build/linux/wireproxy/wireproxy": "wireproxy",
+      "../dist-rust/LICENZE.txt": "LICENZE.txt"
+    },
+    "linux": {
+      "deb": {
+        "recommends": [
+          "openvpn",
+          "xauth"
+        ],
+        "section": "net"
+      }
+    }
+  }
+}

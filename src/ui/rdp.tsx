@@ -1,0 +1,68 @@
+import '@devolutions/iron-remote-desktop'
+import type { UserInteraction } from '@devolutions/iron-remote-desktop'
+import { Backend, credentialsCallback, desktopScaleFactor, displayControl, init, keyboardLayout, monitorLayout } from '@devolutions/iron-remote-desktop-rdp'
+import { createPortal } from 'preact/compat'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { Bar, type Desk } from './desk'
+import { nativeClipboard } from './clip'
+import { call, on, patchTab, TabUi, useUi } from './lib'
+import { rdpKind } from '../shared/rdperr'
+import { tr } from '../shared/i18n'
+
+let ready: Promise<void> | undefined
+const LAYOUTS: Record<string, number> = { it: 0x410, de: 0x407, en: 0x409, fr: 0x40c, es: 0x40a }
+
+
+export function RdpView({ tab, visible, full, refit, desk }: { tab: TabUi; visible: boolean; full: boolean; refit: () => void; desk?: Desk }) {
+  const host = useRef<HTMLDivElement>(null), u = useRef<UserInteraction | undefined>(undefined), live = useRef(false), adapt = useRef(() => { }), [stuck, setStuck] = useState(false), [real, setReal] = useState('')
+  const { app } = useUi(), session = app!.sessions.find(s => s.id === tab.sessionId), fixed = useRef(session?.size); fixed.current = session?.size; const shownRef = useRef(visible); shownRef.current = visible; const multi = useRef(desk?.layout); multi.current = desk?.layout
+  useEffect(() => {
+    let gone = false, detail = '', timer = 0
+    const fail = (m: string) => { live.current = false; if (!gone) patchTab(tab.id, { state: 'chiusa', message: m }) }
+    const off = on('rdp-error', m => { if (m.id === tab.sessionId) detail = m.message })
+    const box = host.current!, zoom = () => Math.min(window.devicePixelRatio || 1, 2), scale = () => fixed.current ? 100 : Math.max(100, Math.round(zoom() * 100))
+    const dims = () => { const f = fixed.current?.split('x').map(Number); return f ? { width: f[0], height: f[1] } : { width: Math.max(640, Math.floor(box.getBoundingClientRect().width * zoom() + .01)) & ~3, height: Math.max(480, Math.floor(box.getBoundingClientRect().height * zoom() + .01)) & ~1 } }
+    nativeClipboard(tab.sessionId!)
+    const el = document.createElement('iron-remote-desktop') as any, canvas = () => (el.shadowRoot ?? el).querySelector('canvas') as HTMLCanvasElement | null
+    /** Un punto del desktop remoto = un punto dello schermo quando le misure coincidono, altrimenti riempie il riquadro in proporzione. */
+    const layout = () => {
+      const c = canvas(); if (!c || !box.clientWidth) return
+      const z = zoom(), r = box.getBoundingClientRect(), W = r.width * z, H = r.height * z, exact = (!fixed.current || multi.current) && Math.abs(W - c.width) < 8 && Math.abs(H - c.height) < 8, k = exact ? 1 : Math.min(W / c.width, H / c.height), w = c.width * k, h = c.height * k
+      Object.assign(el.style, { position: 'absolute', width: `${w / z}px`, height: `${h / z}px`, left: `${Math.max(0, Math.floor((W - w) / 2)) / z}px`, top: `${Math.max(0, Math.floor((H - h) / 2)) / z}px` })
+      u.current?.setScale(1 /* Fit */); if (live.current) setReal(`${c.width} × ${c.height}`)
+    }
+    // Il server può ignorare la richiesta mentre sta ancora entrando: si ripete, poi si propone di ricollegarsi.
+    const ask = (left: number) => {
+      clearTimeout(timer); const c = canvas(); if (gone || !live.current || !c || !box.clientWidth) return; if (multi.current) { setStuck(false); return layout() }
+      const d = dims(), was = `${c.width}x${c.height}`, want = `${d.width}x${d.height}`; if (was === want ) { setStuck(false); return layout() }
+      if (!left) { setStuck(true); return layout() }
+      try { u.current?.resize(d.width, d.height, scale()) } catch { /* server senza ridimensionamento */ } layout()
+      timer = window.setTimeout(() => { const n = canvas(); if (n && `${n.width}x${n.height}` !== was) { setStuck(false); layout() } else ask(left - 1) }, 1500)
+    }
+    adapt.current = () => { layout(); clearTimeout(timer); timer = window.setTimeout(() => ask(4), 300) }
+    el.setAttribute('scale', 'fit'); el.setAttribute('flexcenter', 'true'); el.setAttribute('verbose', 'false')
+    const seen = new MutationObserver(layout)
+    el.addEventListener('ready', async (e: any) => {
+      const ui: UserInteraction = u.current = e.detail.irgUserInteraction; seen.observe(canvas()!, { attributes: true, attributeFilter: ['width', 'height'] })
+      try {
+        const c = await call('rdp', tab.sessionId)
+        if (gone) return
+        const cfg = ui.configBuilder().withDestination(c.host).withProxyAddress(c.url).withAuthToken(c.token).withDesktopSize(dims())
+          .withExtension(credentialsCallback(() => ({ username: c.user, password: c.password, domain: c.domain || undefined })))
+          .withExtension(displayControl(true)).withExtension(desktopScaleFactor(scale())).withExtension(keyboardLayout(LAYOUTS[navigator.language.slice(0, 2)] ?? 0)); if (multi.current) cfg.withExtension(monitorLayout(multi.current))
+        ui.setEnableClipboard(true)
+        const s = await ui.connect(cfg.build()); if (gone) return ui.shutdown()
+        live.current = true; ui.setVisibility(true); patchTab(tab.id, { state: 'aperta' }); adapt.current()
+        setTimeout(() => { if (!gone && shownRef.current && document.activeElement === document.body) canvas()?.focus({ preventScroll: true }) }, 250) // prima è ancora nascosto
+        const end = await s.run(); fail(end.reason() || tr`Sessione terminata`)
+      } catch (x: any) { const k = typeof x?.kind === 'function' ? x.kind() : -1; if (typeof x?.backtrace === 'function') console.warn('RDP', k, x.backtrace()); void call('note', `RDP ${tab.title}: ${k} ${detail} ${typeof x?.backtrace === 'function' ? x.backtrace() : x?.message}`).catch(() => { }); fail(detail || rdpKind(k) || (typeof x?.backtrace === 'function' ? tr`Connessione RDP non riuscita` : x?.message) || tr`Connessione RDP non riuscita`) }
+    })
+    ;(ready ??= init('WARN')).then(() => { if (!gone) { el.module = Backend; box.append(el) } }, e => fail(tr`Modulo RDP non caricato: ${e.message}`))
+    const ro = new ResizeObserver(() => adapt.current()); ro.observe(box)
+    return () => { gone = true; off(); ro.disconnect(); seen.disconnect(); clearTimeout(timer); try { u.current?.shutdown() } catch { /* già chiusa */ } el.remove() }
+  }, [])
+  useEffect(() => { if (live.current) u.current?.setVisibility(visible) }, [visible])
+  useEffect(() => adapt.current(), [session?.size])
+  const bar = <Bar tab={tab} full={full} stuck={stuck} real={real} session={session} ui={() => u.current} refit={refit} desk={desk} />
+  return <div class="rdp"><div class="rdp-box" ref={host} />{desk ? (full ? tab.state === 'aperta' && bar : createPortal(bar, document.getElementById('desk-bar')!)) : tab.state === 'aperta' && bar}</div>
+}

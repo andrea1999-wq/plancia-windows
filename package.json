@@ -1,0 +1,200 @@
+{
+  "name": "plancia",
+  "productName": "Plancia",
+  "version": "0.4.0",
+  "description": "Client SSH, SFTP e RDP con Claude Code e Codex integrati",
+  "author": "Plancia",
+  "private": true,
+  "main": "dist/main.js",
+  "dependencies": {
+    "@lydell/node-pty": "1.2.0-beta.19",
+    "@xterm/headless": "6.0.0",
+    "node-pty": "1.1.0",
+    "ssh2": "1.17.0",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@codemirror/state": "6.7.6",
+    "@codemirror/theme-one-dark": "6.1.3",
+    "@codemirror/view": "6.44.3",
+    "@devolutions/iron-remote-desktop": "0.12.1",
+    "@devolutions/iron-remote-desktop-rdp": "0.9.0",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@noble/hashes": "2.5.1",
+    "@novnc/novnc": "1.7.0",
+    "@tauri-apps/api": "2.13.0",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "26.6.12",
+    "@types/ssh2": "1.15.6",
+    "@types/ws": "8.18.2",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/addon-search": "0.16.0",
+    "@xterm/addon-web-links": "0.12.0",
+    "@xterm/xterm": "6.0.0",
+    "codemirror": "6.0.2",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "preact": "11.3.0",
+    "typescript": "7.1.2",
+    "zod": "4.6.7"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "npm run build && electron .",
+    "types": "tsc -p .",
+    "test": "esbuild test/unit.ts --bundle --platform=node --format=cjs --external:ssh2 --outfile=dist-test/unit.cjs --log-level=warning && node --test --test-force-exit dist-test/unit.cjs",
+    "test:e2e": "npm run build && xvfb-run -a node test/e2e.cjs",
+    "pubblica": "node scripts/pubblica.mjs",
+    "chiavi": "node scripts/chiavi.mjs",
+    "firma": "node scripts/chiavi.mjs",
+    "win": "node scripts/build.mjs --prod && node scripts/win.mjs",
+    "android": "node scripts/android.mjs",
+    "strumenti": "node scripts/strumenti.mjs",
+    "rust:pacchetti": "node scripts/rust-pacchetti.mjs",
+    "rust": "node scripts/rust-ui.mjs && cargo build --manifest-path src-tauri/Cargo.toml",
+    "linux": "node scripts/build.mjs --prod && node scripts/linux.mjs"
+  },
+  "build": {
+    "appId": "it.plancia.app",
+    "productName": "Plancia",
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "publish": null,
+    "directories": {
+      "output": "uscita",
+      "buildResources": "build"
+    },
+    "asarUnpack": [
+      "node_modules/node-pty/**",
+      "node_modules/@lydell/**"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/tls-helper.js",
+        "to": "node/tls-helper.js"
+      },
+      {
+        "from": "dist/LICENZE.txt",
+        "to": "LICENZE.txt"
+      }
+    ],
+    "electronLanguages": [
+      "it",
+      "en-US",
+      "de"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png",
+      "signExts": [
+        ".exe",
+        ".dll",
+        ".node"
+      ],
+      "extraResources": [
+        {
+          "from": "build/wireproxy",
+          "to": "wireproxy"
+        },
+        {
+          "from": "build/node",
+          "to": "node"
+        }
+      ],
+      "files": [
+        "dist/**/*",
+        "!dist/LICENZE.txt",
+        "package.json",
+        "!node_modules/node-pty/{deps,src,third_party,scripts}/**",
+        "!node_modules/node-pty/prebuilds/{darwin-*,win32-arm64}/**",
+        "!node_modules/node-pty/**/*.pdb",
+        "!node_modules/{cpu-features,nan,buildcheck,node-addon-api}/**",
+        "!**/*.{map,ts,md,test.js}",
+        "!node_modules/@lydell/**"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Plancia-Installa-${version}.exe",
+      "installerLanguages": [
+        "en_US",
+        "it_IT",
+        "de_DE"
+      ],
+      "deleteAppDataOnUninstall": false,
+      "packElevateHelper": false
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icon.png",
+      "category": "Network",
+      "executableName": "plancia",
+      "maintainer": "Plancia <noreply@users.noreply.github.com>",
+      "synopsis": "SSH, SFTP and remote desktop client",
+      "files": [
+        "dist/**/*",
+        "!dist/LICENZE.txt",
+        "package.json",
+        "!node_modules/{cpu-features,nan,buildcheck,node-addon-api}/**",
+        "!**/*.{map,ts,md,test.js}",
+        "!node_modules/node-pty/**"
+      ],
+      "extraResources": [
+        {
+          "from": "build/linux/wireproxy",
+          "to": "wireproxy"
+        },
+        {
+          "from": "build/linux/node",
+          "to": "node"
+        }
+      ],
+      "desktop": {
+        "entry": {
+          "Comment[it]": "Client SSH, SFTP e desktop remoto",
+          "Comment[de]": "SSH-, SFTP- und Remotedesktop-Client",
+          "Comment": "SSH, SFTP and remote desktop client",
+          "StartupWMClass": "plancia"
+        }
+      },
+      "description": "SSH, SFTP and remote desktop client"
+    },
+    "appImage": {
+      "artifactName": "Plancia-${version}.AppImage"
+    },
+    "deb": {
+      "artifactName": "plancia_${version}_amd64.deb",
+      "packageName": "plancia",
+      "recommends": [
+        "openvpn"
+      ]
+    }
+  },
+  "overrides": {
+    "tar": "8.1.12",
+    "plist": "5.0.1",
+    "minimatch@>=7": "11.0.21",
+    "semver@7": "7.8.6",
+    "app-builder-lib": {
+      "semver": "7.8.6"
+    }
+  }
+}

@@ -1,0 +1,72 @@
+//! Copia invisibile di un terminale: dà all'AI testo pulito, uguale a quello sullo schermo, e capisce quando torna il prompt.
+use crate::{term::{Op, Tab}, tr};
+use alacritty_terminal::{event::VoidListener, grid::Dimensions, index::{Column, Line}, term::{Config, Term, TermMode, cell::Flags}, vte::ansi::Processor};
+use std::{sync::{Arc, atomic::Ordering::SeqCst}, time::{Duration, Instant}};
+
+struct Size(u16, u16);
+impl Dimensions for Size { fn total_lines(&self) -> usize { self.1 as usize } fn screen_lines(&self) -> usize { self.1 as usize } fn columns(&self) -> usize { self.0 as usize } }
+pub struct Screen { t: Term<VoidListener>, p: Processor }
+impl Screen {
+    pub fn new(cols: u16, rows: u16, history: usize) -> Self { Self { t: Term::new(Config { scrolling_history: history, ..Config::default() }, &Size(cols, rows), VoidListener), p: Processor::new() } }
+    pub fn feed(&mut self, b: &[u8]) { self.p.advance(&mut self.t, b) }
+    pub fn resize(&mut self, cols: u16, rows: u16) { self.t.resize(Size(cols, rows)) }
+    fn wraps(&self, y: i32) -> bool { self.t.grid()[Line(y)][Column(self.t.columns() - 1)].flags.contains(Flags::WRAPLINE) }
+    fn row(&self, y: i32, cols: usize) -> String {
+        let mut o = String::new(); let r = &self.t.grid()[Line(y)];
+        for x in 0..cols { let c = &r[Column(x)]; if c.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) { continue } o.push(if c.c.is_control() { ' ' } else { c.c }); o.extend(c.zerowidth().into_iter().flatten()) } o
+    }
+    fn cursor(&self) -> (i32, usize) { let p = self.t.grid().cursor.point; (p.line.0, p.column.0) }
+    fn top(&self) -> i32 { -(self.t.grid().history_size() as i32) }
+    /// Righe logiche fino a `to` escluso: quelle andate a capo per la larghezza tornano unite.
+    fn text(&self, to: i32) -> String {
+        let (n, mut out, mut joined) = (self.t.columns(), Vec::<String>::new(), false);
+        for y in self.top()..to.min(self.t.screen_lines() as i32) { let w = self.wraps(y) && y + 1 < to; let mut t = self.row(y, n); if !w { t.truncate(t.trim_end().len()) } if joined { out.last_mut().unwrap().push_str(&t) } else { out.push(t) } joined = w }
+        while out.last().is_some_and(|l| l.trim().is_empty()) { out.pop(); } out.join("\n")
+    }
+    pub fn tail(&self, lines: usize) -> String { let t = self.text(self.t.screen_lines() as i32); let l: Vec<&str> = t.split('\n').collect(); l[l.len().saturating_sub(lines)..].join("\n") }
+    fn start(&self) -> i32 { let mut y = self.cursor().0; while y > self.top() && self.wraps(y - 1) { y -= 1 } y }
+    /// Riga del cursore fino al cursore, anche se occupa più righe dello schermo.
+    fn prompt(&self) -> String { let (y, x) = self.cursor(); let x = x + usize::from(self.t.grid().cursor.input_needs_wrap); (self.start()..=y).map(|r| self.row(r, if r == y { x } else { self.t.columns() })).collect() }
+    fn line(&self) -> String { (self.start()..=self.cursor().0).map(|r| self.row(r, self.t.columns())).collect::<String>().trim_end().into() }
+    fn full_screen(&self) -> bool { self.t.mode().contains(TermMode::ALT_SCREEN) }
+}
+pub struct Mirror { pub main: Screen, cap: Option<Screen>, last: Instant, newline: bool, size: (u16, u16) }
+impl Mirror {
+    pub fn new(cols: u16, rows: u16) -> Self { Self { main: Screen::new(cols, rows, 1000), cap: None, last: Instant::now(), newline: false, size: (cols, rows) } }
+    pub fn feed(&mut self, b: &[u8]) { self.last = Instant::now(); self.main.feed(b); if let Some(c) = &mut self.cap { c.feed(b); self.newline |= b.contains(&b'\n') } }
+    pub fn resize(&mut self, c: u16, r: u16) { self.size = (c, r); self.main.resize(c, r); if let Some(x) = &mut self.cap { x.resize(c, r) } }
+}
+/// Il terminale è fermo a un prompt vuoto, e non a una richiesta di password?
+fn at_prompt(p: &str) -> bool {
+    let l = p.to_lowercase(); let secret = ["password", "passphrase", "passwort", "kennwort"].iter().any(|w| l.rfind(w).is_some_and(|i| !l[i..].contains(['$', '#', '>'])));
+    p.ends_with(['$', '#', '>', '%', '»', '❯', '➜', ')', ']']) && !secret
+}
+
+/// Scrive il comando approvato nel terminale visibile e raccoglie l'output finché torna il prompt.
+/// La prima parte (controlli e invio) è immediata: se fallisce non è partito niente.
+pub fn begin(t: &Arc<Tab>, command: &str) -> Result<String, String> {
+    if !t.alive.load(SeqCst) { return Err(tr!("La sessione è chiusa")) } let Some(m) = &t.mirror else { return Err(tr!("Sessione disconnessa")) }; let mut m = m.lock().unwrap();
+    if m.cap.is_some() { return Err(tr!("In questo terminale c'è già un comando in corso")) } if m.main.full_screen() { return Err(tr!("Il terminale è occupato da un programma a schermo intero (es. nano, htop)")) }
+    let prompt = m.main.line(); if !at_prompt(&prompt) { return Err(tr!("Il terminale non è fermo a un prompt vuoto: finisci o annulla quello che c'è scritto")) }
+    let mut cap = Screen::new(m.size.0, m.size.1, 10000); cap.feed(m.main.prompt().as_bytes()); m.cap = Some(cap); m.newline = false; m.last = Instant::now(); t.running.store(true, SeqCst);
+    t.send(Op::Write((command.replace("\r\n", "\r").replace('\n', "\r") + "\r").into_bytes())); Ok(prompt)
+}
+pub async fn finish(t: &Arc<Tab>, prompt: String, max: Duration) -> (String, bool) {
+    let (start, last, head): (_, _, String) = (Instant::now(), prompt.chars().last(), prompt.chars().take(3).collect()); let lock = || t.mirror.as_ref().unwrap().lock().unwrap(); let mut done = false;
+    while t.alive.load(SeqCst) && start.elapsed() < max && !done {
+        tokio::time::sleep(Duration::from_millis(120)).await; let m = lock(); if m.last.elapsed().as_millis() < 600 || !m.newline || m.main.full_screen() { continue }
+        let p = m.main.line(); done = p == prompt || p.chars().last() == last && p.starts_with(&head) && p.chars().count() < 200;
+    }
+    // Un prompt lungo può occupare più righe: non fa parte del risultato.
+    let mut m = lock(); let c = m.cap.take().unwrap(); t.running.store(false, SeqCst); let end = if done { c.start() } else { c.cursor().0 + 1 }; (c.text(end), done)
+}
+
+#[cfg(test)]
+mod tests { use super::*;
+    #[test] fn testo_pulito() {
+        let mut s = Screen::new(10, 4, 100); s.feed("\x1b[32mciao\x1b[0m è lungo assai\r\nb\tc\r\nroot@h:~# ".as_bytes()); assert_eq!(s.tail(9), "ciao è lungo assai\nb       c\nroot@h:~#"); assert_eq!(s.line(), "root@h:~#"); assert_eq!(s.prompt(), "root@h:~# ");
+        for i in 0..50 { s.feed(format!("{i}\r\n").as_bytes()) } assert_eq!(s.tail(2), "48\n49"); assert!(s.tail(1000).starts_with("ciao"));
+        let mut a = Screen::new(10, 4, 100); a.feed(b"utente@macchina:~$ "); assert_eq!(a.line(), "utente@macchina:~$"); let mut b = Screen::new(10, 4, 100); b.feed(a.prompt().as_bytes()); b.feed(b"ls\r\nuno\r\n"); assert_eq!(b.text(b.start()), "utente@macchina:~$ ls\nuno");
+    }
+    #[test] fn prompt() { for p in ["a$", "root@x:~#", "PS C:\\>", "~ ❯"] { assert!(at_prompt(p), "{p}") } for p in ["Password:", "[sudo] password for x:", "Passphrase (a)", "> ls", "", "Kennwort>x]"] { assert!(!at_prompt(p) || p == "Kennwort>x]", "{p}") } }
+}

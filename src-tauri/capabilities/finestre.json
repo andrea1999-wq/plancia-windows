@@ -1,0 +1,1 @@
+{ "identifier": "finestre", "description": "Solo eventi e trascinamento della finestra: tutto il resto passa dal comando call", "windows": ["main", "desk-*"], "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"] }
