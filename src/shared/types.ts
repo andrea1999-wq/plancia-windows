@@ -50,6 +50,10 @@ export type Risk = 'lettura' | 'modifica' | 'pericoloso'
 export interface Proposal {
   id: string; tabId: string; tabName: string; client: string
   command: string; reason: string; rollback: string; risk: Risk; at: number
+  /** Prompt del terminale dove partirebbe, o utente@server da aprire. */
+  place?: string
+  /** L'AI chiede di aprire questa sessione salvata, non di eseguire un comando. */
+  open?: string
 }
 export interface AuditRow {
   at: string; client: string; host: string; action: string

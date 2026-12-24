@@ -16,6 +16,9 @@ A modern remote client for Windows and Linux, in the spirit of MobaXterm, with a
 
 There are no ready-made installers here: you build your own, with your own keys. The [guide](SELFHOSTING.md) takes you through it.
 
+## Security
+How Plancia protects your servers, and how to report a problem: [SECURITY.md](SECURITY.md).
+
 ## Good to know
 - Code comments and script messages are in Italian.
 - On Windows the installer is signed with your own certificate, so SmartScreen warns on first start.

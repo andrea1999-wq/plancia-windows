@@ -3,14 +3,14 @@ use crate::{ai, app::App, files::{Remote, Sftp}, ftp::Ftp, mirror::Mirror, s3::S
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use russh::ChannelMsg;
 use serde_json::{Value, json};
-use std::{io::{Read, Write}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
+use std::{io::{Read, Write}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicI64, Ordering::SeqCst}}, time::Duration};
 use tokio::sync::{OnceCell, mpsc};
 
 pub enum Op { Write(Vec<u8>), Resize(u16, u16), Close }
 /// Una scheda aperta. Lo specchio c'è solo per le sessioni che l'AI può leggere.
-pub struct Tab { pub id: String, pub name: String, pub host: String, pub kind: &'static str, pub alive: AtomicBool, pub ai: AtomicBool, pub running: AtomicBool, pub mirror: Option<Mutex<Mirror>>, tx: mpsc::UnboundedSender<Op>, pub link: Option<Arc<Link>>, pub files: OnceCell<Arc<dyn Remote>>, pub mons: crate::mon::Mons }
+pub struct Tab { pub id: String, pub name: String, pub host: String, pub kind: &'static str, pub alive: AtomicBool, pub ai: AtomicBool, /** Ultima volta che l'AI l'ha usata. */ pub used: AtomicI64, pub running: AtomicBool, pub mirror: Option<Mutex<Mirror>>, tx: mpsc::UnboundedSender<Op>, pub link: Option<Arc<Link>>, pub files: OnceCell<Arc<dyn Remote>>, pub mons: crate::mon::Mons }
 impl Tab {
-    pub fn new(id: String, name: &str, host: &str, kind: &'static str, tx: mpsc::UnboundedSender<Op>) -> Self { Self { id, name: name.into(), host: host.into(), kind, alive: true.into(), ai: false.into(), running: false.into(), mirror: None, tx, link: None, files: OnceCell::new(), mons: Default::default() } }
+    pub fn new(id: String, name: &str, host: &str, kind: &'static str, tx: mpsc::UnboundedSender<Op>) -> Self { Self { id, name: name.into(), host: host.into(), kind, alive: true.into(), ai: false.into(), used: 0.into(), running: false.into(), mirror: None, tx, link: None, files: OnceCell::new(), mons: Default::default() } }
     pub fn send(&self, o: Op) { if !self.alive.load(SeqCst) { return } if let (Op::Resize(c, r), Some(m)) = (&o, &self.mirror) { m.lock().unwrap().resize(*c, *r) } let _ = self.tx.send(o); }
     fn feed(&self, b: &[u8]) { if let Some(m) = &self.mirror { m.lock().unwrap().feed(b) } }
     /// Il canale dei file si apre alla prima richiesta.
@@ -46,7 +46,7 @@ pub async fn open_ssh(app: &'static App, id: String, session: &str, cols: u16, r
     if x["x11"] == true && x11::available() { let d = X11::new(app, x["x11Clipboard"] == true); ch.request_x11(true, false, x11::NAME, d.cookie(), 0).await.map_err(err)?; *link.hooks.x11.lock().unwrap() = Some(d) }
     ch.request_pty(false, "xterm-256color", cols as u32, rows as u32, 0, 0, &[]).await.map_err(err)?; ch.request_shell(false).await.map_err(err)?;
     let (tx, mut ops) = mpsc::unbounded_channel(); let (mut r, w) = ch.split(); let user = s(&x, "user"); let (refused, mut ask) = (tr!("{0} non permette le finestre grafiche: serve X11Forwarding acceso e xauth installato sul server", s(&x, "name")), x["x11"] == true);
-    let tab = add(app, Tab { mirror: Some(Mutex::new(Mirror::new(cols, rows))), link: Some(link.clone()), ..Tab::new(id, s(&x, "name"), &format!("{}@{}", if user.is_empty() { "?" } else { user }, s(&x, "host")), "ssh", tx) });
+    let tab = add(app, Tab { mirror: Some(Mutex::new(Mirror::new(cols, rows))), link: Some(link.clone()), ..Tab::new(id, s(&x, "name"), &format!("{}@{}", if user.is_empty() { "?" } else { user }, s(&x, "host")), "ssh", tx) }); ai::opened(app, &tab);
     tokio::spawn(async move { while let Some(o) = ops.recv().await { if match o { Op::Write(d) => w.data_bytes(d).await, Op::Resize(c, r) => w.window_change(c as u32, r as u32, 0, 0).await, Op::Close => Err(russh::Error::Disconnect) }.is_err() { break } } let _ = w.close().await; });
     tokio::spawn(async move {
         let (out, rx) = mpsc::channel(64);

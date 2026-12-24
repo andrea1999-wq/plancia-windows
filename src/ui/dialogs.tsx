@@ -4,7 +4,7 @@ import { oneDark } from '@codemirror/theme-one-dark'
 import { basicSetup, EditorView } from 'codemirror'
 import { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { classify } from '../shared/risk'
+import { classify, exposes } from '../shared/risk'
 import { addTab, AskQ, attempt, AuditRow, call, groupsOf, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, toast, ui, useUi } from './lib'
 import { Icon, Logo } from './icons'
 import { available, type Kind, kindOf, target } from './kinds'
@@ -174,16 +174,24 @@ export function Palette() {
 }
 
 export function ProposalCard({ p }: { p: Proposal }) {
-  const [cmd, setCmd] = useState(p.command), [edit, setEdit] = useState(false), [bak, setBak] = useState(false), [note, setNote] = useState<string | null>(null), [busy, setBusy] = useState(false)
-  const risk = classify(cmd), send = async (d: any) => { setBusy(true); await attempt(() => call('decide', p.id, d)); setBusy(false) }
-  return <div class={'prop ' + risk}>
-    <div class="prop-top"><span class={'risk ' + risk}>{RISK()[risk]}</span><span class="grow">{p.client} {tr`su`} <b>{p.tabName}</b></span></div>
+  const [cmd, setCmd] = useState(p.command), [edit, setEdit] = useState(false), [bak, setBak] = useState(false), [note, setNote] = useState<string | null>(null), [busy, setBusy] = useState(false), [armed, setArmed] = useState(false)
+  // Se l'elenco si muove mentre stai cliccando, il clic non deve approvare la proposta sbagliata.
+  const all = useUi().proposals.map(x => x.id + x.place).join(); useEffect(() => { setArmed(false); const t = setTimeout(() => setArmed(true), 800); return () => clearTimeout(t) }, [all])
+  const deny = <>{note !== null && <input class="note" autoFocus placeholder={tr`Perché no? (facoltativo, Invio per rifiutare)`} value={note} onInput={e => setNote(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') void send({ approve: false, note }) }} />}</>, no = <button class="btn" disabled={busy} onClick={() => note === null ? setNote('') : send({ approve: false, note })}>{tr`Rifiuta`}</button>
+  const leaks = exposes(cmd), risk = classify(cmd), send = async (d: any) => { setBusy(true); await attempt(() => call('decide', p.id, { ...d, place: p.place })); setBusy(false) }
+  if (p.open) return <div class="prop"><div class="prop-top"><span class="risk modifica">{tr`Apre un server`}</span><span class="grow">{p.client}</span></div><p>{p.reason}</p><pre>{p.tabName}{'\n'}{p.place}</pre>
+    <p class="back">{tr`Si apre una scheda nuova con l'AI accesa: leggerà quello che ci compare. Ogni comando lo approvi comunque tu.`}</p>{deny}<div class="prop-act">{no}<span class="grow" /><button class="btn main" disabled={busy || !armed} onClick={() => send({ approve: true })}>{tr`Apri per l'AI`}</button></div></div>
+  const look = leaks && risk === 'lettura' ? 'modifica' : risk
+  return <div class={'prop ' + look}>
+    <div class="prop-top"><span class={'risk ' + look}>{leaks && risk !== 'pericoloso' ? tr`Può mostrare segreti` : RISK()[risk]}</span><span class="grow">{p.client} {tr`su`} <b>{p.tabName}</b></span></div>
     <p>{p.reason}</p>
     {edit ? <textarea autoFocus rows={Math.min(8, cmd.split('\n').length + 1)} value={cmd} spellcheck={false} onInput={e => { setCmd(e.currentTarget.value); setBak(false) }} /> : <pre>{cmd}</pre>}
+    <p class="back"><b>{tr`Parte qui:`}</b> <code>{p.place || '?'}</code></p>
+    {leaks && <p class="err">{tr`Può mostrare password o chiavi: l'uscita va a chi fornisce l'AI. Plancia nasconde solo i segreti che riconosce.`}</p>}
     {p.rollback && <p class="back"><b>{tr`Per tornare indietro:`}</b> {p.rollback}</p>}
     {risk === 'pericoloso' && <label class="check"><input type="checkbox" checked={bak} onChange={e => setBak(e.currentTarget.checked)} />{tr`Ho un backup o uno snapshot`}</label>}
-    {note !== null && <input class="note" autoFocus placeholder={tr`Perché no? (facoltativo, Invio per rifiutare)`} value={note} onInput={e => setNote(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') void send({ approve: false, note }) }} />}
-    <div class="prop-act"><button class="btn" disabled={busy} onClick={() => note === null ? setNote('') : send({ approve: false, note })}>{tr`Rifiuta`}</button>{!edit && <button class="btn" disabled={busy} onClick={() => setEdit(true)}>{tr`Modifica`}</button>}<span class="grow" /><button class={'btn ' + (risk === 'pericoloso' ? 'red' : 'main')} disabled={busy || !cmd.trim() || (risk === 'pericoloso' && !bak)} onClick={() => send({ approve: true, command: cmd, backup: bak })}>{tr`Esegui`}</button></div>
+    {deny}
+    <div class="prop-act">{no}{!edit && <button class="btn" disabled={busy} onClick={() => setEdit(true)}>{tr`Modifica`}</button>}<span class="grow" /><button class={'btn ' + (risk === 'pericoloso' ? 'red' : 'main')} disabled={busy || !armed || !cmd.trim() || (risk === 'pericoloso' && !bak)} onClick={() => send({ approve: true, command: cmd, backup: bak })}>{tr`Esegui`}</button></div>
   </div>
 }
 

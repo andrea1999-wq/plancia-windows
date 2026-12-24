@@ -121,7 +121,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
     if m == "testOut" && test("PLANCIA_TEST").is_some() { println!("@@{}", json!([a0, a1])); return OK }
     match m {
         "note" => { trace::note("finestra", &a0); return OK }
-        "logExport" => { let Some(f) = save_as(trace::name(), p.h.path().download_dir().ok()).await else { return Ok(json!(false)) }; let t = heavy(|| trace::collect(app())).await; std::fs::write(&f, t).map_err(|e| e.to_string())?; if test("PLANCIA_TEST").is_none() { let _ = p.h.opener().reveal_item_in_dir(f); } return Ok(json!(true)) }
+        "logExport" => { let Some(f) = save_as(trace::name(), p.h.path().download_dir().ok()).await else { return Ok(json!(false)) }; let t = heavy(|| trace::collect(app())).await; store::write_private(&f, t.as_bytes()).map_err(|e| e.to_string())?; if test("PLANCIA_TEST").is_none() { let _ = p.h.opener().reveal_item_in_dir(f); } return Ok(json!(true)) }
         "state" => return Ok(p.snapshot()), "activity" => { p.touch(); return OK }
         "create" => { heavy(move || p.store.create(&a0)).await?; return opened().await }
         "unlock" => { heavy(move || p.store.unlock(&a0)).await?; return opened().await }
@@ -138,7 +138,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "syncNow" => { heavy(|| p.store.sync()).await; p.push(); Value::Null }
         "mcpSet" => {
             let on = a.first() == Some(&json!(true)); if on && !p.confirm(tr!("Aprire Plancia ad altri programmi AI?"), tr!("I programmi di questo PC che colleghi potranno vedere le sessioni SSH con l'interruttore AI acceso e proporre comandi. Ogni comando dovrai comunque approvarlo tu, qui in Plancia."), tr!("Apri"), false).await { return Ok(json!(false)) }
-            p.set(|o| { o.insert("mcp".into(), json!(on)); })?; mcp::apply(p).await?; p.push(); json!(on)
+            p.set(|o| { o.insert("mcp".into(), json!(on)); })?; mcp::apply(p).await?; p.audit.add(json!({ "client": "utente", "host": "", "action": if on { "MCP acceso" } else { "MCP spento" } })); p.push(); json!(on)
         }
         "mcpSetup" => mcp::setup(),
         "aiDirPick" => { if let Some(f) = pick(String::new(), true, None).await { p.set(|o| { o.insert("aiDir".into(), json!(f)); })?; p.push() } Value::Null }
@@ -153,7 +153,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "snippetSave" => { let command = text(&v["command"], 8000)?.replace("\r\n", "\n").replace('\r', "\n"); if command.is_empty() { return Err(tr!("Scrivi il comando")) } if hidden(&command) { return Err(tr!("Il comando contiene caratteri invisibili")) }
             let id = p.store.get_as(s(v, "id"), "snippet").map_or_else(new_id, |o| s(&o, "id").into()); let name = text(&v["name"], 500)?; let name = if name.is_empty() { command.lines().next().unwrap().chars().take(60).collect() } else { name }; p.put(vec![json!({ "id": id, "type": "snippet", "updatedAt": 0, "name": name, "folder": text(&v["folder"], 500)?, "command": command })])?; json!(id) }
         "snippetDelete" => { p.remove(&a0)?; Value::Null }
-        "openSsh" => { let (c, r) = size(a, 2); term::open_ssh(p, a0, &a1, c, r).await?; Value::Null }
+        "openSsh" => { let (c, r) = size(a, 2); term::open_ssh(p, a0.clone(), &a1, c, r).await.inspect_err(|e| ai::not_opened(p, &a0, e))?; Value::Null }
         // Stato del server: la seconda voce chiede anche i processi (dashboard aperta).
         "monStart" => { if let Some(t) = tab(&a0) { if t.kind == "ssh" { mon::start(p, &t, if a.get(1) == Some(&json!(true)) { mon::What::Detail } else { mon::What::Base }) } } Value::Null }
         "monStop" => { if let Some(t) = tab(&a0) { t.mons.stop(if a.get(1) == Some(&json!(true)) { mon::What::Detail } else { mon::What::Base }) } Value::Null }
@@ -161,7 +161,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "openAgent" => { let (c, r) = size(a, 2); ai::open(p, a0, &a1, c, r).await?; Value::Null }
         "write" => { if let Some(t) = tab(&a0) { t.send(Op::Write(a1.into_bytes())) } Value::Null }
         "resize" => { let (c, r) = size(a, 1); if let Some(t) = tab(&a0) { t.send(Op::Resize(c, r)) } Value::Null }
-        "close" => { let t = p.tabs.lock().unwrap().remove(&a0); if let Some(t) = t { ai::drop_tab(p, &a0); t.close().await } Value::Null }
+        "close" => { ai::not_opened(p, &a0, "scheda chiusa"); let t = p.tabs.lock().unwrap().remove(&a0); if let Some(t) = t { ai::drop_tab(p, &a0); t.close().await } Value::Null }
         "openSession" => { let (c, r) = size(a, 2); lines::open(p, a0, &a1, c, r).await?; Value::Null } "openFiles" => { term::open_files(p, a0, &a1).await?; Value::Null } "openExternal" => { ext::open(p, &a0).await?; Value::Null }
         "serialPorts" => json!(heavy(lines::ports).await), "wslList" => json!(lines::distros().await),
         "rdp" => rdp_start(win, &a0).await?,
@@ -192,11 +192,11 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "importMoba" => match pick(tr!("Scegli l'export di MobaXterm"), false, Some(("MobaXterm".into(), &["mxtsessions", "ini", "moba"]))).await { Some(f) => moba::import(p, &f)?, None => Value::Null },
         "ai" => { let on = a.get(1) == Some(&json!(true)); let Some(t) = tab(&a0).filter(|t| t.kind == "ssh") else { return Ok(json!(false)) }; let was = t.ai.load(SeqCst); let log = |x: &str| p.audit.add(json!({ "client": "utente", "host": t.host, "action": x }));
             if on && !was { if !p.confirm(tr!("Accendere l'AI su {0}?", t.name), tr!("L'AI (Claude Code, Codex o un programma collegato con MCP) potrà leggere questo terminale, compreso quello che è già scritto sopra. Il testo letto viene inviato a chi fornisce l'AI, per esempio Anthropic o OpenAI.\n\nOgni comando dovrai comunque approvarlo tu."), tr!("Accendi AI"), false).await { return Ok(json!(false)) } log("AI accesa") } else if !on && was { log("AI spenta"); ai::drop_tab(p, &a0) }
-            t.ai.store(on, SeqCst); json!(on) }
+            t.used.store(vault::now(), SeqCst); t.ai.store(on, SeqCst); json!(on) }
         "decide" => { ai::decide(p, &a0, a.get(1).unwrap_or(&Value::Null)).await?; Value::Null }
         "licenses" => { use tauri::Manager; let f = p.h.path().resource_dir().unwrap_or_default().join("LICENZE.txt"); json!(std::fs::read_to_string(f).map_err(|_| tr!("Il file delle licenze non c'è in questa installazione"))?) }
         "audit" => { let mut l = p.audit.rows(); l.reverse(); l.truncate(1000); json!({ "rows": l, "broken": p.audit.verify() }) }
-        "auditExport" => { let Some(f) = save_as(format!("registro-ai-{}.csv", store::day(vault::now())), None).await else { return Ok(json!(false)) }; std::fs::write(f, p.audit.csv()).map_err(|e| e.to_string())?; json!(true) }
+        "auditExport" => { let Some(f) = save_as(format!("registro-ai-{}.csv", store::day(vault::now())), None).await else { return Ok(json!(false)) }; store::write_private(&f, p.audit.csv().as_bytes()).map_err(|e| e.to_string())?; json!(true) }
         _ if m.starts_with("sftp") => sftp(&m[4..], &a0, &a1, a).await?,
         "testImport" if test("PLANCIA_TEST").is_some() => moba::import(p, Path::new(&a0))?, "testVpn" if test("PLANCIA_TEST").is_some() => vpn_import(Path::new(&a0))?,
         "testSync" if test("PLANCIA_TEST").is_some() => { sync_to(a0).await?; Value::Null }
@@ -274,8 +274,17 @@ fn bring(dir: &Path) {
     if dir.join("archivio.plancia").exists() || test("PLANCIA_DATA").is_some() { return } let Some(base) = dir.parent() else { return };
     for n in ["Plancia", "plancia"] { let f = base.join(n).join("archivio.plancia"); if f.is_file() { let _ = std::fs::copy(f, dir.join("archivio.plancia")); return } }
 }
+/// La finestra mostra solo l'interfaccia di Plancia: un link trascinato sopra o una pagina esterna non si aprono mai qui dentro, dove si potrebbero dare comandi.
+pub fn at_home(u: &tauri::Url) -> bool { u.scheme() == "tauri" || matches!(u.scheme(), "http" | "https") && u.host_str() == Some("tauri.localhost") || u.as_str() == "about:blank" }
+/// Se Plancia va in errore, il sistema non deve salvare su disco la sua memoria: con l'archivio aperto contiene password e chiavi.
+fn no_dumps() {
+    // SAFETY: chiamate di sistema senza puntatori conservati; un rifiuto lascia le cose come stanno.
+    #[cfg(target_os = "linux")] unsafe { let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 }; if libc::getrlimit(libc::RLIMIT_CORE, &mut l) == 0 { l.rlim_cur = 0; libc::setrlimit(libc::RLIMIT_CORE, &l); } }
+    #[cfg(windows)] unsafe { windows_sys::Win32::System::ErrorReporting::WerSetFlags(windows_sys::Win32::System::ErrorReporting::WER_FAULT_REPORTING_FLAG_NOHEAP); }
+}
 #[allow(deprecated)] // ring basta per HTTPS e RDP
 fn main() {
+    no_dumps();
     let _ = rustls::crypto::ring::default_provider().install_default(); if std::env::args().nth(1).as_deref() == Some("mcp") { return mcp::bridge() }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|h, _, _| if let Some(w) = h.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }))
@@ -284,7 +293,7 @@ fn main() {
         .setup(|t| {
             let dir = match test("PLANCIA_DATA") { Some(d) => d.into(), None => t.path().app_config_dir()? }; std::fs::create_dir_all(&dir)?; trace::start(&dir); bring(&dir);
             let _ = APP.set(App::new(t.handle().clone(), dir)?);
-            let w = WebviewWindowBuilder::new(t, "main", WebviewUrl::App("index.html".into())).title("Plancia").inner_size(1440., 900.).min_inner_size(820., 520.).disable_drag_drop_handler().build()?;
+            let w = WebviewWindowBuilder::new(t, "main", WebviewUrl::App("index.html".into())).title("Plancia").inner_size(1440., 900.).min_inner_size(820., 520.).disable_drag_drop_handler().on_navigation(at_home).build()?;
             let me = w.clone();
             w.on_window_event(move |e| match e {
                 WindowEvent::CloseRequested { api, .. } => {
@@ -298,7 +307,7 @@ fn main() {
             tauri::async_runtime::spawn(async { let (mut tick, mut looked) = (vault::now(), vault::now()); loop {
                 tokio::time::sleep(Duration::from_secs(5)).await; let a = app(); let t = vault::now();
                 // Un salto nell'orologio vuol dire che il PC è stato sospeso.
-                if t - tick > 60_000 || heavy(guard::locked).await { a.lock() } tick = t; if t - looked > 6 * 3_600_000 && a.store.status() == "aperto" { looked = t; tokio::spawn(a.updater.check(a, true)); }
+                if t - tick > 60_000 || heavy(guard::locked).await { a.lock() } tick = t; ai::rest(a); if t - looked > 6 * 3_600_000 && a.store.status() == "aperto" { looked = t; tokio::spawn(a.updater.check(a, true)); }
                 let min = a.settings()["lockMinutes"].as_f64().unwrap_or(15.); if min > 0. && (vault::now() - a.last.load(SeqCst)) as f64 > min * 60000. { a.lock() }
                 if heavy(|| { audit::seal(app(), false); app().store.sync() }).await { a.push() }
             } });
@@ -311,6 +320,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests { use super::*;
+    #[test] fn solo_la_propria_pagina() { let u = |t: &str| at_home(&tauri::Url::parse(t).unwrap()); assert!(u("tauri://localhost/index.html") && u("http://tauri.localhost/index.html#desktop=1")); for t in ["https://male.it/", "http://tauri.localhost.male.it/", "file:///etc/passwd", "data:text/html,x", "http://127.0.0.1:8006/"] { assert!(!u(t), "{t}") } }
     #[test] fn piccole_regole() {
         assert_eq!(group_path(" Lavoro / Italia/ "), "Lavoro/Italia"); assert!(inside("a/b", "a") && inside("a", "a") && !inside("ab", "a")); assert_eq!(good_size(&json!("1920x1080")), json!("1920x1080")); assert!(good_size(&json!("0x10")).is_null());
         assert_eq!(port(&json!("22")), Some(22)); assert_eq!(port(&json!(70000)), None); assert!(bad_host("a b") && bad_host("") && !bad_host("srv"));

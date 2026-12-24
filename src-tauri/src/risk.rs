@@ -24,10 +24,22 @@ pub fn classify(command: &str) -> &'static str {
 }
 /// Caratteri che potrebbero nascondere a chi approva quello che parte davvero.
 pub fn hidden(t: &str) -> bool { t.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n') || matches!(c as u32, 0xad | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x2069 | 0xfeff)) }
+/// Il terminale interattivo sostituisce !x (e ^a^b a inizio riga) con pezzi della cronologia: partirebbe altro rispetto a quello che si legge.
+pub fn recalls(t: &str) -> bool {
+    let (c, mut quote, mut first): (Vec<char>, bool, bool) = (t.chars().collect(), false, true); let mut i = 0; let mut double = false;
+    while i < c.len() {
+        match c[i] {
+            '\n' => { first = true; i += 1; continue } '^' if first && !quote => return true, '\'' if !double => quote = !quote, '"' if !quote => double = !double, '\\' if !quote => i += 1,
+            '!' if !quote && !(i > 0 && matches!(c[i - 1], '$' | '[' | '{')) && c.get(i + 1).is_some_and(|n| !n.is_whitespace() && !matches!(n, '=' | '(' | '"')) => return true, _ => {}
+        }
+        first = false; i += 1
+    } false
+}
 /// Toglie i segreti più riconoscibili prima di dare il testo all'AI. Non può trovarli tutti.
 pub fn redact(t: &str) -> String { R.secrets.iter().fold(t.to_string(), |t, (r, to)| r.try_replacen(&t, 0, to.as_str()).map_or_else(|_| "[testo non controllabile]".into(), |x| x.into_owned())) }
 
 #[cfg(test)]
 mod tests { use super::*;
+    #[test] fn cronologia() { for c in ["echo ciao!rm", "!!", "ls; !cur", "echo \"a !x\"", "^ls^rm", "ls\n^a^b"] { assert!(recalls(c), "{c}") } for c in ["[ ! -f x ]", "a != b", "echo 'x!y'", "echo \"ciao!\"", "echo ok!", "wait $!; ls", "ls [!a]*", "echo a\\!b", "grep ^a x", "find . ! -name x"] { assert!(!recalls(c), "{c}") } }
     #[test] fn come_la_versione_electron() { let l = rules().esempi; assert!(l.len() > 100); for (c, risk, h, red) in l { assert_eq!((classify(&c), hidden(&c), redact(&c)), (&*risk, h, red), "{c:?}") } }
 }

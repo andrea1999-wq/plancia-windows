@@ -36,6 +36,8 @@ impl Mirror {
     pub fn feed(&mut self, b: &[u8]) { self.last = Instant::now(); self.main.feed(b); if let Some(c) = &mut self.cap { c.feed(b); self.newline |= b.contains(&b'\n') } }
     pub fn resize(&mut self, c: u16, r: u16) { self.size = (c, r); self.main.resize(c, r); if let Some(x) = &mut self.cap { x.resize(c, r) } }
 }
+/// La riga su cui partirebbe un comando, da mostrare a chi approva: dice utente e macchina veri, anche dopo un su o un ssh dentro la sessione.
+pub fn place(t: &Tab) -> String { t.mirror.as_ref().map_or_else(String::new, |m| m.lock().unwrap().main.line()).chars().filter(|c| !crate::risk::hidden(&c.to_string())).take(160).collect() }
 /// Il terminale è fermo a un prompt vuoto, e non a una richiesta di password?
 fn at_prompt(p: &str) -> bool {
     let l = p.to_lowercase(); let secret = ["password", "passphrase", "passwort", "kennwort"].iter().any(|w| l.rfind(w).is_some_and(|i| !l[i..].contains(['$', '#', '>'])));
@@ -45,6 +47,8 @@ fn at_prompt(p: &str) -> bool {
 /// Scrive il comando approvato nel terminale visibile e raccoglie l'output finché torna il prompt.
 /// La prima parte (controlli e invio) è immediata: se fallisce non è partito niente.
 pub fn begin(t: &Arc<Tab>, command: &str) -> Result<String, String> {
+    // Una tabulazione nel terminale completa i nomi: partirebbe un comando diverso da quello letto.
+    if command.contains('\t') { return Err(tr!("Il comando contiene tabulazioni: sostituiscile con spazi")) }
     if !t.alive.load(SeqCst) { return Err(tr!("La sessione è chiusa")) } let Some(m) = &t.mirror else { return Err(tr!("Sessione disconnessa")) }; let mut m = m.lock().unwrap();
     if m.cap.is_some() { return Err(tr!("In questo terminale c'è già un comando in corso")) } if m.main.full_screen() { return Err(tr!("Il terminale è occupato da un programma a schermo intero (es. nano, htop)")) }
     let prompt = m.main.line(); if !at_prompt(&prompt) { return Err(tr!("Il terminale non è fermo a un prompt vuoto: finisci o annulla quello che c'è scritto")) }

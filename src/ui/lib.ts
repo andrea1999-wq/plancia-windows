@@ -38,6 +38,8 @@ on('state', (app: AppState) => { document.documentElement.lang = setLang(app.lan
 on('proposals', (proposals: Proposal[]) => set({ proposals, aiOpen: proposals.length ? true : ui.aiOpen, ...proposals.length > ui.proposals.length && ui.modal?.type === 'settings' ? { modal: null } : {} }))
 on('closed', ({ id, message }) => patchTab(id, { state: 'chiusa', message, ai: false, files: false }))
 on('notice', m => toast(m.message, m.bad))
+on('ai', ({ id, on: ai }) => patchTab(id, { ai }))
+on('ai-open', ({ session, tab }) => { const s = ui.app?.sessions.find(x => x.id === session); if (s) addTab({ id: tab, kind: s.kind, sessionId: s.id, title: s.name, sub: target(s) }); else void call('close', tab) })
 on('ai-seen', id => patchTab(id, { aiSeen: Date.now() }))
 export function patchTab(id: string, p: Partial<TabUi>) { set({ tabs: ui.tabs.map(t => t.id === id ? { ...t, ...p } : t) }) }
 
@@ -46,8 +48,8 @@ export function openSession(s: PublicSession) {
   if (as === 'desk' && !ui.app!.settings.rdpTabs) { set({ modal: null }); return void attempt(() => call('deskOpen', s.id)) }
   addTab({ kind: s.kind, sessionId: s.id, title: s.name, sub: target(s) })
 }
-export function addTab(t: Pick<TabUi, 'kind' | 'title' | 'sub'> & { sessionId?: string; what?: string }) {
-  const tab: TabUi = { ...t, id: crypto.randomUUID(), group: ui.focus, state: 'apre', ai: false, files: false, run: 0 }
+export function addTab(t: Pick<TabUi, 'kind' | 'title' | 'sub'> & { id?: string; sessionId?: string; what?: string }) {
+  const tab: TabUi = { id: crypto.randomUUID(), ...t, group: ui.focus, state: 'apre', ai: false, files: false, run: 0 }
   const active = [...ui.active]; active[ui.focus] = tab.id; set({ tabs: [...ui.tabs, tab], active, modal: null })
 }
 export function closeTab(id: string) {

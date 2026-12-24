@@ -16,6 +16,9 @@ Client moderno per collegarsi ai server da Windows e Linux, sulla scia di MobaXt
 
 Qui non ci sono installer pronti: ognuno compila i suoi, con le proprie chiavi. La [guida](SELFHOSTING.it.md) spiega come.
 
+## Sicurezza
+Come Plancia protegge i tuoi server e come segnalare un problema: [SECURITY.md](SECURITY.md#italiano).
+
 ## Da sapere
 - Su Windows l'installer è firmato con il tuo certificato, quindi SmartScreen avvisa al primo avvio.
 - L'app Android va solo su telefoni ARM a 64 bit.

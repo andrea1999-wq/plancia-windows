@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashMap, time::{SystemTime, UNIX_EPOCH}};
 use unicode_normalization::UnicodeNormalization;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Kdf { pub name: String, #[serde(rename = "N")] pub n: u32, pub r: u32, pub p: u32, pub salt: String }
@@ -14,6 +15,7 @@ pub struct Kdf { pub name: String, #[serde(rename = "N")] pub n: u32, pub r: u32
 pub struct Envelope { app: String, v: u32, pub kdf: Kdf, iv: String, data: String }
 #[derive(Clone)]
 pub struct Unlocked { key: [u8; 32], pub kdf: Kdf }
+impl Drop for Unlocked { fn drop(&mut self) { self.key.zeroize() } }
 #[derive(Debug, PartialEq)]
 pub enum Fail { Password, Other(String) }
 impl From<Fail> for String { fn from(f: Fail) -> String { match f { Fail::Password => tr!("Password principale errata"), Fail::Other(m) => m } } }
@@ -32,7 +34,7 @@ pub fn derive(password: &str, k: &Kdf) -> Result<Unlocked, Fail> {
     let bad = || Fail::Other(tr!("Parametri di cifratura non validi"));
     // Un file manomesso non deve poter indebolire la chiave né esaurire la memoria.
     if k.name != "scrypt" || !(65536..=1048576).contains(&k.n) || !k.n.is_power_of_two() || k.r != 8 || !(1..=4).contains(&k.p) { return Err(bad()) }
-    let mut key = [0; 32]; let pw: String = password.nfkc().collect();
+    let mut key = [0; 32]; let pw: Zeroizing<String> = Zeroizing::new(password.nfkc().collect());
     scrypt::scrypt(pw.as_bytes(), &B64.decode(&k.salt).map_err(|_| bad())?, &scrypt::Params::new(k.n.ilog2() as u8, k.r, k.p, 32).map_err(|_| bad())?, &mut key).map_err(|_| bad())?;
     Ok(Unlocked { key, kdf: k.clone() })
 }
@@ -42,14 +44,23 @@ pub fn parse(text: &str) -> Result<Envelope, Fail> {
     serde_json::from_value::<Envelope>(v).ok().filter(|e| e.app == "plancia").ok_or_else(|| Fail::Other(tr!("Il file non è un archivio Plancia")))
 }
 pub fn seal(items: &Doc, u: &Unlocked) -> String {
-    let iv = random::<12>(); let plain = json!({ "items": items }).to_string();
+    let iv = random::<12>(); let plain = Zeroizing::new(json!({ "items": items }).to_string());
     let data = Aes256Gcm::new(&u.key.into()).encrypt(Nonce::from_slice(&iv), Payload { msg: plain.as_bytes(), aad: aad(&u.kdf).as_bytes() }).expect("cifratura");
     serde_json::to_string(&Envelope { app: "plancia".into(), v: 1, kdf: u.kdf.clone(), iv: B64.encode(iv), data: B64.encode(data) }).unwrap()
 }
 pub fn unseal(e: &Envelope, u: &Unlocked) -> Result<Doc, Fail> {
     let (iv, data) = (B64.decode(&e.iv).unwrap_or_default(), B64.decode(&e.data).unwrap_or_default()); if iv.len() != 12 { return Err(Fail::Password) }
-    let plain = Aes256Gcm::new(&u.key.into()).decrypt(Nonce::from_slice(&iv), Payload { msg: &data, aad: aad(&e.kdf).as_bytes() }).map_err(|_| Fail::Password)?;
+    let plain = Aes256Gcm::new(&u.key.into()).decrypt(Nonce::from_slice(&iv), Payload { msg: &data, aad: aad(&e.kdf).as_bytes() }).map(Zeroizing::new).map_err(|_| Fail::Password)?;
     match serde_json::from_slice::<Value>(&plain) { Ok(Value::Object(mut o)) if o["items"].is_array() => Ok(serde_json::from_value(o["items"].take()).unwrap()), _ => Err(Fail::Other(tr!("Contenuto dell'archivio non valido"))) }
+}
+
+/// Sovrascrive i testi prima di liberarli: dopo il blocco non devono restare in memoria.
+pub fn wipe(v: &mut Value) { match v { Value::String(t) => t.zeroize(), Value::Array(l) => l.iter_mut().for_each(wipe), Value::Object(o) => o.values_mut().for_each(wipe), _ => {} } }
+/// Password che chiunque proverebbe per prime: poche lettere diverse, sequenze, parole ovvie con numeri attorno.
+pub fn weak(pw: &str) -> bool {
+    let t = pw.to_lowercase(); let c: Vec<u32> = t.chars().map(|c| c as u32).collect(); if c.iter().collect::<std::collections::HashSet<_>>().len() < 5 { return true }
+    let steps = c.windows(2).filter(|w| w[0].abs_diff(w[1]) <= 1).count(); if steps * 4 >= (c.len() - 1) * 3 { return true }
+    let word = t.trim_matches(|c: char| !c.is_alphabetic()); ["password", "passwort", "passw0rd", "plancia", "qwerty", "qwertz", "qwertyuiop", "qwertzuiop", "asdfghjkl", "administrator", "amministratore", "benvenuto", "willkommen", "welcome"].contains(&word) || ["1q2w3e4r5t", "qwerty1234", "1234qwer"].iter().any(|x| t.starts_with(x))
 }
 
 pub fn id(i: &Value) -> &str { i["id"].as_str().unwrap_or("") }

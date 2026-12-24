@@ -29,7 +29,7 @@ fn get(id: &str) -> Result<WebviewWindow, String> { crate::app().h.get_webview_w
 
 pub fn open(a: &'static App, id: &str) -> Result<(), String> {
     let x = a.store.get_as(id, "session").filter(|x| ["rdp", "vnc"].contains(&s(x, "kind"))).ok_or_else(|| tr!("Sessione non trovata"))?; let label = format!("desk-{id}"); if let Some(w) = a.h.get_webview_window(&label) { let _ = w.unminimize(); let _ = w.set_focus(); return Ok(()) }
-    let b = WebviewWindowBuilder::new(&a.h, &label, WebviewUrl::App(format!("index.html#desktop={id}").into())).title(format!("{} – Plancia", s(&x, "name"))).inner_size(1300., 820.).min_inner_size(640., 420.).decorations(false).disable_drag_drop_handler();
+    let b = WebviewWindowBuilder::new(&a.h, &label, WebviewUrl::App(format!("index.html#desktop={id}").into())).title(format!("{} – Plancia", s(&x, "name"))).inner_size(1300., 820.).min_inner_size(640., 420.).decorations(false).disable_drag_drop_handler().on_navigation(crate::at_home);
     // Su Windows WebView2 chiederebbe il permesso degli appunti alla prima connessione.
     #[cfg(windows)] let b = b.enable_clipboard_access();
     let w = b.build().map_err(|e| e.to_string())?;

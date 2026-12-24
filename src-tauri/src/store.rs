@@ -2,8 +2,9 @@
 use crate::{tr, vault::{self, Fail, Unlocked, alive, at, id}};
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::{Path, PathBuf}, sync::Mutex, time::UNIX_EPOCH};
+use zeroize::Zeroizing;
 
-struct Open { u: Unlocked, password: String }
+struct Open { u: Unlocked, password: Zeroizing<String> }
 #[derive(Default)]
 struct Inner { doc: Vec<Value>, open: Option<Open>, sync_file: String, seen: String, synced: Option<Vec<Value>>, sync: Value }
 pub struct Store { pub file: PathBuf, backups: PathBuf, i: Mutex<Inner> }
@@ -25,6 +26,7 @@ pub fn day(ms: i64) -> String {
     format!("{:04}-{:02}-{:02}", yoe + era * 400 + (m <= 2) as i64, m, doy - (153 * mp + 2) / 5 + 1)
 }
 fn stamp(f: &str) -> String { fs::metadata(f).ok().and_then(|m| Some(format!("{}:{}", m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos(), m.len()))).unwrap_or_default() }
+fn good(pw: &str) -> Result<(), Fail> { if pw.chars().count() < 10 { Err(Fail::Other(tr!("Usa almeno 10 caratteri"))) } else if vault::weak(pw) { Err(Fail::Other(tr!("Troppo facile da indovinare: usa una frase o più parole"))) } else { Ok(()) } }
 fn io(e: std::io::Error) -> Fail { Fail::Other(e.to_string()) }
 
 impl Inner {
@@ -44,6 +46,14 @@ impl Inner {
         let e = vault::parse(&fs::read_to_string(f).map_err(io)?)?; let o = self.unlocked()?;
         // Creato da un altro dispositivo con un altro "sale": la password è la stessa, la chiave no.
         if e.kdf == o.u.kdf { vault::unseal(&e, &o.u) } else { vault::unseal(&e, &vault::derive(&o.password, &e.kdf)?) }
+    }
+    /// Dopo un cambio di password anche le copie di prima passano a quella nuova: chi conosceva la vecchia non deve poterle aprire. Quelle che non si aprono non si toccano.
+    fn rekey(&self, s: &Store, was: &Open) {
+        let Ok(new) = self.unlocked() else { return };
+        for f in fs::read_dir(&s.backups).into_iter().flatten().flatten().map(|e| e.path()).chain([s.file.with_file_name("archivio.prima-dell-aggiornamento.plancia")]).filter(|p| p.extension().is_some_and(|x| x == "plancia")) {
+            let doc = || -> Result<Vec<Value>, Fail> { let e = vault::parse(&fs::read_to_string(&f).map_err(io)?)?; if e.kdf == was.u.kdf { vault::unseal(&e, &was.u) } else { vault::unseal(&e, &vault::derive(&was.password, &e.kdf)?) } };
+            if let Ok(d) = doc() { let _ = write_atomic(&f, &vault::seal(&d, &new.u)); }
+        }
     }
     fn write_sync(&mut self) -> Result<(), Fail> {
         if self.sync_file.is_empty() { return Ok(()) }
@@ -76,22 +86,22 @@ impl Store {
     pub fn sync_state(&self) -> Value { self.l().sync.clone() }
     pub fn set_sync_file(&self, f: &str) { let mut i = self.l(); i.sync_file = f.into(); i.seen.clear(); i.synced = None }
 
-    fn open(&self, password: &str, u: Unlocked, doc: Vec<Value>) { let mut i = self.l(); i.open = Some(Open { u, password: password.into() }); i.doc = doc; i.seen.clear(); i.synced = None }
+    fn open(&self, password: &str, u: Unlocked, doc: Vec<Value>) { let mut i = self.l(); i.open = Some(Open { u, password: Zeroizing::new(password.into()) }); i.doc = doc; i.seen.clear(); i.synced = None }
     fn fresh(&self) -> Result<(), Fail> { if self.status() == "nuovo" { Ok(()) } else { Err(Fail::Other(tr!("Esiste già un archivio su questo PC"))) } }
     pub fn create(&self, pw: &str) -> Result<(), Fail> {
-        self.fresh()?; if pw.chars().count() < 10 { return Err(Fail::Other(tr!("Usa almeno 10 caratteri"))) }
+        self.fresh()?; good(pw)?;
         self.open(pw, vault::derive(pw, &vault::new_kdf())?, vec![]); self.l().save(self)
     }
     /// Primo avvio su un altro PC: parte dal file già presente su kDrive.
     pub fn adopt(&self, file: &Path, pw: &str) -> Result<(), Fail> { self.fresh()?; self.load(file, pw)?; self.l().save(self) }
     pub fn unlock(&self, pw: &str) -> Result<(), Fail> { self.load(&self.file, pw) }
     fn load(&self, f: &Path, pw: &str) -> Result<(), Fail> { let e = vault::parse(&fs::read_to_string(f).map_err(io)?)?; let u = vault::derive(pw, &e.kdf)?; let d = vault::unseal(&e, &u)?; self.open(pw, u, d); Ok(()) }
-    pub fn lock(&self) { let mut i = self.l(); i.open = None; i.doc.clear(); i.synced = None }
+    pub fn lock(&self) { let mut i = self.l(); i.open = None; i.doc.iter_mut().for_each(vault::wipe); i.doc.clear(); if let Some(mut l) = i.synced.take() { l.iter_mut().for_each(vault::wipe) } }
     pub fn change_password(&self, old: &str, new: &str) -> Result<(), Fail> {
-        if self.l().open.as_ref().is_none_or(|o| o.password != old) { return Err(Fail::Password) }
-        if new.chars().count() < 10 { return Err(Fail::Other(tr!("Usa almeno 10 caratteri"))) }
-        self.sync(); let u = vault::derive(new, &vault::new_kdf())?; let mut i = self.l(); let was = i.open.replace(Open { u, password: new.into() });
-        let r = i.save(self).and_then(|()| i.write_sync()); if r.is_err() { i.open = was; i.save(self)? } r
+        if self.l().open.as_ref().is_none_or(|o| *o.password != old) { return Err(Fail::Password) }
+        good(new)?;
+        self.sync(); let u = vault::derive(new, &vault::new_kdf())?; let mut i = self.l(); let was = i.open.replace(Open { u, password: Zeroizing::new(new.into()) });
+        let r = i.save(self).and_then(|()| i.write_sync()); if r.is_err() { i.open = was; i.save(self)? } else if let Some(w) = &was { i.rekey(self, w) } r
     }
 
     pub fn items(&self, kind: &str) -> Vec<Value> { self.l().doc.iter().filter(|i| i["type"] == kind && alive(i)).cloned().collect() }
@@ -130,6 +140,13 @@ mod tests {
         fs::copy(&f, d.join("archivio (conflitto PC).plancia")).unwrap(); a.sync(); assert_eq!(fs::read_dir(&d).unwrap().count(), 1);
         assert_eq!(b.unlock("sbagliata-sbagliata"), Err(Fail::Password)); a.change_password("password-di-prova", "un'altra password").unwrap(); b.sync(); assert_eq!(b.sync_state()["state"], "password");
         a.lock(); assert_eq!(a.status(), "bloccato"); assert!(a.items("session").is_empty()); a.unlock("un'altra password").unwrap(); assert_eq!(a.items("session").len(), 1)
+    }
+    #[test]
+    fn password_nuova_anche_per_le_copie() {
+        let d = dir("copie"); let a = Store::new(&d).unwrap(); for p in ["corta", "1234567890", "aaaaaaaaaaaa", "Password2026!", "abcdefghijkl", "qwertyuiop12"] { assert!(a.create(p).is_err(), "{p}") } a.create("cavallo blu tranquillo").unwrap();
+        a.put(vec![json!({ "id": "1", "type": "session", "name": "uno" })]).unwrap(); let copy = d.join("backup/archivio-2026-01-01.plancia"); fs::copy(&a.file, &copy).unwrap(); let odd = d.join("backup/conflitto-rotto.plancia"); fs::write(&odd, "x").unwrap();
+        a.change_password("cavallo blu tranquillo", "tavolo verde rumoroso").unwrap(); let e = vault::parse(&fs::read_to_string(&copy).unwrap()).unwrap();
+        assert!(vault::unseal(&e, &vault::derive("cavallo blu tranquillo", &e.kdf).unwrap()).is_err()); assert_eq!(vault::unseal(&e, &vault::derive("tavolo verde rumoroso", &e.kdf).unwrap()).unwrap()[0]["name"], "uno"); assert_eq!(fs::read_to_string(odd).unwrap(), "x"); fs::remove_dir_all(d).unwrap()
     }
     /// Archivi scritti dalla versione Electron: li crea test/scambio.mjs, che poi rilegge quello scritto qui.
     #[test]

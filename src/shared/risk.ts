@@ -13,7 +13,11 @@ export const DANGER: RegExp[] = [
 ]
 export const READ = /^(ls|ll|cat|head|tail|grep|egrep|zgrep|rg|df|du|free|uptime|uname|whoami|id|pwd|ps|stat|file|wc|sort|cut|tr|column|nl|echo|printf|which|type|dmesg|journalctl|lsblk|blkid|lscpu|lspci|lsusb|lsof|ss|netstat|ping|traceroute|dig|nslookup|host|last|w|who|find|jq|pveversion|sensors|date|pvesm (status|list)|smartctl|pct (list|config|status|listsnapshot)|qm (list|config|status|listsnapshot)|docker (ps|logs|images|inspect|stats|info|version)|docker compose (ps|logs|config)|systemctl (status|list-units|list-timers|is-active|is-enabled|cat|show)|zpool (status|list)|zfs list|git (status|log|diff|show)|apt list|apt-cache|dpkg -l|crontab -l|Get-\w+)(?=\s|$)|^(ip (-\w+ )*(a|addr|address|r|route|link|neigh)( show.*)?|env|hostname|hostnamectl( status)?|uniq( -\w+)*)$/
 /** Opzioni che trasformano un programma "di lettura" in uno che scrive. */
-export const WRITES = /\s(-exec\w*|-ok\w*|-delete|-fprint\w*|-fls|--output\S*|--vacuum\S*|--rotate|--flush|--clear|--set\S*)(?=\s|$)|^sort\b.*\s-\w*o|^dmesg\b.*\s-\w*[cCDEn]|^date\b.*\s-\w*s|^date\s+\d|^smartctl\b.*\s-\w*[sotX]|^blkid\b.*\s-\w*g|^ss\b.*\s-\w*K/
+export const WRITES = /\s(-exec\w*|-ok\w*|-delete|-fprint\w*|-fls|--output\S*|--vacuum\S*|--rotate|--flush|--clear|--set\S*)(?=\s|$)|^sort\b.*\s-\w*o|^dmesg\b.*\s-\w*[cCDEn]|^date\b.*\s-\w*s|^date\s+\d|^smartctl\b.*\s-\w*[sotX]|^blkid\b.*\s-\w*g|^ss\b.*\s-\w*K|\s--(pre|compress-program|ext-diff|textconv)\b|^(dig|host|nslookup|ping|traceroute)\b.*\$|^Get-.*[({]|![^\s=("']/
+
+/** Comandi che di solito mostrano password o chiavi: anche se leggono soltanto, l'uscita va a chi fornisce l'AI. */
+const EXPOSES = /\bid_(rsa|dsa|ecdsa|ed25519)\b(?!\.pub)|\/etc\/(g?shadow|sudoers|krb5\.keytab|wireguard|openvpn|pve\/priv)|\.(pem|key|p12|pfx|jks|kdbx|ovpn)\b|\.env\b|\.(aws|kube|docker|gnupg)\/|\.(netrc|pgpass|git-credentials|\w*_history)\b|\bmy\.cnf\b|wp-config|\/proc\/\S*environ|(^|[|;&\n]\s*)(sudo\s+)?(env|printenv|export|set|history)\s*($|[|;&\n])|\bprintenv\s|\bdocker\s+inspect\b|\bcompose\b.*\bconfig\b|passw|secret|credential|token|kennwort/i
+export const exposes = (command: string) => EXPOSES.test(command)
 
 export function classify(command: string): Risk {
   const c = command.trim()

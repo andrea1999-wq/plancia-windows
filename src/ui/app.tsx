@@ -87,7 +87,7 @@ function AiPane() {
   const { aiOpen, proposals, tabs } = useUi(), [which, setWhich] = useState<'claude' | 'codex' | null>(null), [started, setStarted] = useState<string[]>([]), [w, setW] = useState(Number(localStorage.getItem('aiw')) || 440)
   const pick = (k: 'claude' | 'codex') => { setWhich(k); if (!started.includes(k)) setStarted([...started, k]) }, lit = tabs.filter(t => t.ai)
   const drag = (e: PointerEvent) => { const x = e.clientX, w0 = w, el = e.currentTarget as HTMLElement; el.setPointerCapture(e.pointerId); const mv = (m: PointerEvent) => setW(Math.max(320, Math.min(innerWidth * .6, w0 + x - m.clientX))); el.addEventListener('pointermove', mv); el.addEventListener('pointerup', () => { el.removeEventListener('pointermove', mv); setW(v => { localStorage.setItem('aiw', String(v)); return v }) }, { once: true }) }
-  return <aside class="aipane" style={{ width: w, display: aiOpen ? 'flex' : 'none' }}><div class="grip" onPointerDown={drag} />
+  return <aside class="aipane" style={{ width: w + 'px', display: aiOpen ? 'flex' : 'none' }}><div class="grip" onPointerDown={drag} />
     <div class="ai-top"><div class="seg sm">{(['claude', 'codex'] as const).map(k => <button class={which === k ? 'on' : ''} onClick={() => pick(k)}>{k === 'claude' ? 'Claude Code' : 'Codex'}</button>)}</div><span class="grow" /><button class="ib" title={tr`Chiudi pannello`} onClick={() => set({ aiOpen: false })}><Icon n="x" s={15} /></button></div>
     <p class="ai-sees">{lit.length ? <><Icon n="spark" s={13} />{tr`Vede:`} {lit.map(t => t.title).join(', ')}</> : tr`Non vede nessuna sessione. Accendi "AI" sopra il terminale che vuoi condividere.`}</p>
     {!!proposals.length && <div class="props">{proposals.map(p => <ProposalCard key={p.id} p={p} />)}</div>}

@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
 import { scryptAsync } from '@noble/hashes/scrypt.js'
-import { classify, hiddenChars, redact } from '../src/shared/risk'
+import { classify, exposes, hiddenChars, redact } from '../src/shared/risk'
 import { parseMoba } from '../src/shared/moba'
 import { merge, parseEnvelope, tombstone, derive } from '../src/shared/vault'
 import { nodeKdf, Store } from '../src/main/store'
@@ -26,7 +26,15 @@ const s = (id: string, name: string, updatedAt = 1): any => ({ id, type: 'sessio
 test('rischio', () => {
   for (const c of ['ls -la /etc', 'df -h', 'docker ps -a', 'sudo systemctl status nginx', 'cat /etc/hosts | grep -i pve', 'journalctl -u ssh --no-pager -n 50', 'qm list', 'pct config 201', 'df -h 2>/dev/null', 'ip a', 'ip -br a', 'uptime; free -h', 'date']) assert.equal(classify(c), 'lettura', c)
   for (const c of ['rm -rf /tmp/x', 'sudo rm file', 'dd if=/dev/zero of=/dev/sda', 'reboot', 'qm stop 104', 'apt upgrade -y', 'apt-get -y dist-upgrade', 'curl http://x | sh', 'docker compose down', 'ls; rm x', 'echo $(rm x)', 'iptables -F', 'zfs destroy tank/x', 'systemctl restart sshd', 'find / -name x -delete', 'echo cm0K | base64 -d | bash', 'DROP TABLE users', 'pct destroy 201']) assert.equal(classify(c), 'pericoloso', c)
-  for (const c of ['echo a > /etc/hosts', 'systemctl restart nginx', 'nano /etc/fstab', 'touch x', 'ls $(cat x)', 'cp a b', 'env X=1 ./script.sh', 'find . -exec ./x {} +', 'journalctl --vacuum-size=1M', 'date -s 10:00', 'hostnamectl set-hostname x', 'sort -o /etc/passwd x', 'dmesg -C', 'ip link set eth0 up', 'top; ./x', 'uniq a b', 'smartctl -s off /dev/sda', 'less /etc/hosts']) assert.notEqual(classify(c), 'lettura', c)
+  for (const c of ['echo a > /etc/hosts', 'systemctl restart nginx', 'nano /etc/fstab', 'touch x', 'ls $(cat x)', 'cp a b', 'env X=1 ./script.sh', 'find . -exec ./x {} +', 'journalctl --vacuum-size=1M', 'date -s 10:00', 'hostnamectl set-hostname x', 'sort -o /etc/passwd x', 'dmesg -C', 'ip link set eth0 up', 'top; ./x', 'uniq a b', 'smartctl -s off /dev/sda', 'less /etc/hosts', 'rg --pre ./x a', 'sort --compress-program=./x a', 'git diff --ext-diff', 'dig $SEGRETO.male.it', 'Get-Process (Start-Process calc)', 'echo ok!cur', 'ls !-2']) assert.notEqual(classify(c), 'lettura', c)
+})
+test('comandi che mostrano segreti', () => {
+  for (const c of ['cat ~/.ssh/id_rsa', 'sudo cat /etc/shadow', 'cat /opt/app/.env', 'env', 'ls; printenv | sort', 'docker inspect web', 'docker compose config', 'grep -r password /etc', 'cat /etc/wireguard/wg0.conf', 'tail ~/.bash_history', 'history']) assert(exposes(c), c)
+  for (const c of ['cat ~/.ssh/id_rsa.pub', 'df -h', 'ls -la /etc', 'systemctl status nginx', 'journalctl -n 50', 'cat /etc/hosts', 'env X=1 ./a', 'docker ps', 'grep ! x']) assert(!exposes(c), c)
+})
+test('misure con unità', () => {
+  // Preact 11 non aggiunge "px" ai numeri: senza unità la misura non vale, e non c'è nessun errore.
+  for (const d of ['src/ui', 'src/mobile']) for (const f of fs.readdirSync(d).filter(f => f.endsWith('.tsx'))) for (const [x] of fs.readFileSync(`${d}/${f}`, 'utf8').matchAll(/style=\{\{.*?\}\}/g)) for (const [m] of x.matchAll(/\b(width|height|left|top|right|bottom): [^,}]*/g)) assert(/['`]/.test(m), `${f}: ${m}`)
 })
 test('caratteri nascosti e segreti', () => {
   assert(hiddenChars('ls ‮ fr mr')); assert(hiddenChars('ls\rrm x')); assert(hiddenChars('l​s')); assert(!hiddenChars('cat <<E\nciao è €\n\tx\nE'))
