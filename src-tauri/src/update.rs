@@ -75,9 +75,17 @@ impl Updater {
     }
     pub async fn install(&self, a: &'static App) -> Result<(), String> {
         let kind = installed().ok_or_else(|| tr!("Questa copia non si aggiorna da sola: scarica la versione nuova dalla pagina di Plancia"))?; let f = self.found.lock().unwrap().clone().ok_or_else(|| tr!("Nessun aggiornamento da installare"))?; if self.busy.swap(true, SeqCst) { return Err(tr!("Nessun aggiornamento da installare")) }
-        let note = a.dir.join("aggiornamento-atteso"); let r = async { let file = self.download(a, &f).await?; let _ = std::fs::copy(a.dir.join("archivio.plancia"), a.dir.join("archivio.prima-dell-aggiornamento.plancia")); std::fs::write(&note, &f.version).map_err(|e| e.to_string())?; apply(kind, file).await }.await; self.busy.store(false, SeqCst);
+        let note = a.dir.join("aggiornamento-atteso"); let r = async { let file = self.download(a, &f).await?; keep(&a.dir)?; std::fs::write(&note, &f.version).map_err(|e| e.to_string())?;
+            // L'installer di Windows chiude Plancia da sé: le VPN vanno spente prima.
+            if kind == Kind::Exe { a.vpns.stop_all(); a.vpns.quiet().await } apply(kind, file).await }.await; self.busy.store(false, SeqCst);
         if let Err(e) = &r { let _ = std::fs::remove_file(&note); let mut v = ready(&f); v["message"] = json!(e); self.set(a, v) } r
     }
+}
+/// Copia dell'archivio da cui tornare indietro, riletta e confrontata. Senza copia non si installa niente.
+fn keep(dir: &Path) -> Result<(), String> {
+    let (from, to, tmp) = (dir.join("archivio.plancia"), dir.join("archivio.prima-dell-aggiornamento.plancia"), dir.join("archivio.prima-dell-aggiornamento.tmp")); if !from.exists() { return Ok(()) }
+    let r = || -> std::io::Result<()> { let now = std::fs::read(&from)?; { use std::io::Write; let mut f = crate::store::open_private(&tmp, false)?; f.write_all(&now)?; f.sync_all()?; } if std::fs::read(&tmp)? != now { return Err(std::io::Error::other(tr!("la copia è diversa dall'originale"))) } std::fs::rename(&tmp, &to) };
+    r().map_err(|e| { let _ = std::fs::remove_file(&tmp); tr!("Aggiornamento fermato: non riesco a fare la copia dell'archivio ({0})", e) })
 }
 fn ready(f: &Found) -> Value { json!({ "state": "disponibile", "version": f.version, "notes": f.notes }) }
 /// Windows: installer in silenzio, che poi riapre Plancia. Linux: si sostituisce il file, o si installa il pacchetto con la password di amministratore.
@@ -88,8 +96,8 @@ async fn apply(kind: Kind, file: PathBuf) -> Result<(), String> {
         Kind::Deb => { let c = tokio::process::Command::new("pkexec").args(["/usr/bin/dpkg", "-i"]).arg(&file).status().await.map_err(|e| e.to_string())?.code().unwrap_or(1); if c == 126 { return Err(tr!("Annullato")) } if c != 0 { return Err(tr!("Installazione non riuscita (codice {0})", c)) } again(Path::new("/usr/bin/plancia")) }
     } Ok(())
 }
-/// Riapre Plancia dopo che questa copia si è chiusa.
-fn again(p: &Path) { let _ = std::process::Command::new("/bin/sh").args(["-c", "sleep 2; exec \"$0\""]).arg(p).spawn(); }
+/// Riapre Plancia dopo che questa copia si è chiusa: spegnere una VPN può richiedere qualche secondo.
+fn again(p: &Path) { let _ = std::process::Command::new("/bin/sh").args(["-c", "n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 150 ]; do sleep 0.1; n=$((n+1)); done; sleep 1; exec \"$0\""]).arg(p).arg(std::process::id().to_string()).spawn(); }
 /// Dopo il riavvio: esito, e via il file scaricato.
 pub fn outcome(a: &'static App) {
     let f = a.dir.join("aggiornamento-atteso"); let v = std::fs::read_to_string(&f).ok(); let _ = std::fs::remove_file(f); let me = env!("CARGO_PKG_VERSION");
@@ -98,6 +106,10 @@ pub fn outcome(a: &'static App) {
 
 #[cfg(test)]
 mod tests { use super::*; use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test] fn copia_prima_di_installare() {
+        let d = std::env::temp_dir().join(format!("plancia-copia-{}", uuid::Uuid::new_v4())); std::fs::create_dir_all(&d).unwrap(); let to = d.join("archivio.prima-dell-aggiornamento.plancia"); assert!(keep(&d).is_ok() && !to.exists());
+        std::fs::write(d.join("archivio.plancia"), "uno").unwrap(); keep(&d).unwrap(); assert_eq!(std::fs::read(&to).unwrap(), b"uno"); std::fs::remove_file(&to).unwrap(); std::fs::create_dir(&to).unwrap(); std::fs::write(to.join("x"), "").unwrap(); assert!(keep(&d).is_err()); std::fs::remove_dir_all(d).unwrap()
+    }
     #[test] fn versioni_e_firma() {
         assert!(newer("0.5.0", "0.5.0-prova.1") && newer("0.10.0", "0.9.9") && !newer("0.4.0", "0.4.0") && !newer("x", "0.1.0") && !newer("0.4.9", "0.5.0-prova.1"));
         let k = Ed25519KeyPair::from_seed_unchecked(&[5; 32]).unwrap(); let mut der = vec![0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0]; der.extend(k.public_key().as_ref()); let key = B64.encode(der);

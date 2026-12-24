@@ -22,7 +22,7 @@ export function RdpView({ tab, visible, full, refit, desk }: { tab: TabUi; visib
     const off = on('rdp-error', m => { if (m.id === tab.sessionId) detail = m.message })
     const box = host.current!, zoom = () => Math.min(window.devicePixelRatio || 1, 2), scale = () => fixed.current ? 100 : Math.max(100, Math.round(zoom() * 100))
     const dims = () => { const f = fixed.current?.split('x').map(Number); return f ? { width: f[0], height: f[1] } : { width: Math.max(640, Math.floor(box.getBoundingClientRect().width * zoom() + .01)) & ~3, height: Math.max(480, Math.floor(box.getBoundingClientRect().height * zoom() + .01)) & ~1 } }
-    nativeClipboard(tab.sessionId!)
+    const share = !session?.noClip; if (share) nativeClipboard(tab.sessionId!)
     const el = document.createElement('iron-remote-desktop') as any, canvas = () => (el.shadowRoot ?? el).querySelector('canvas') as HTMLCanvasElement | null
     /** Un punto del desktop remoto = un punto dello schermo quando le misure coincidono, altrimenti riempie il riquadro in proporzione. */
     const layout = () => {
@@ -50,7 +50,7 @@ export function RdpView({ tab, visible, full, refit, desk }: { tab: TabUi; visib
         const cfg = ui.configBuilder().withDestination(c.host).withProxyAddress(c.url).withAuthToken(c.token).withDesktopSize(dims())
           .withExtension(credentialsCallback(() => ({ username: c.user, password: c.password, domain: c.domain || undefined })))
           .withExtension(displayControl(true)).withExtension(desktopScaleFactor(scale())).withExtension(keyboardLayout(LAYOUTS[navigator.language.slice(0, 2)] ?? 0)); if (multi.current) cfg.withExtension(monitorLayout(multi.current))
-        ui.setEnableClipboard(true)
+        ui.setEnableClipboard(share)
         const s = await ui.connect(cfg.build()); if (gone) return ui.shutdown()
         live.current = true; ui.setVisibility(true); patchTab(tab.id, { state: 'aperta' }); adapt.current()
         setTimeout(() => { if (!gone && shownRef.current && document.activeElement === document.body) canvas()?.focus({ preventScroll: true }) }, 250) // prima è ancora nascosto

@@ -1,13 +1,13 @@
 //! FTP e FTPS per il pannello File. Ogni operazione prende un collegamento libero o ne apre uno: durante un trasferimento si continua a navigare.
-use crate::{app::App, files::{Cap, Dst, Entry, Remote, Src, base, copy, epoch, missing, month}, rdp::{print, tls, tls_config}, ssh::{Boxed, Way, s, trust}, tr};
+use crate::{app::App, files::{Cap, Dst, Entry, Remote, Src, base, copy, epoch, missing, month, partial, swap}, ident, rdp::{print, tls, tls_config}, ssh::{Boxed, Way, s, trust}, tr};
 use async_trait::async_trait;
 use serde_json::Value;
-use std::{sync::Mutex, sync::{Arc, atomic::{AtomicBool, Ordering::SeqCst}}, time::{Duration, Instant}};
+use std::{sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::SeqCst}}, time::{Duration, Instant}};
 use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, time::timeout};
 use tokio_rustls::rustls::ClientConfig;
 
 type E<T> = Result<T, String>;
-pub struct Ftp { host: String, port: u16, user: String, password: String, implicit: bool, tls: Option<Arc<ClientConfig>>, print: String, way: Way, idle: Mutex<Vec<(Ctl, Instant)>>, latin: Arc<AtomicBool> }
+pub struct Ftp { host: String, port: u16, user: String, password: String, implicit: bool, tls: Option<Arc<ClientConfig>>, print: String, way: Way, idle: Mutex<Vec<(Ctl, Instant)>>, latin: Arc<AtomicBool>, /** Il server sa rinominare? Si prova una volta sola. */ moves: OnceLock<bool> }
 /// Un collegamento di comando. `busy` = manca ancora una risposta: non si può riusare.
 struct Ctl { io: BufReader<Boxed>, busy: bool, mlst: bool, unix: bool, latin: Arc<AtomicBool> }
 struct Reply { code: u16, text: String }
@@ -35,14 +35,14 @@ impl Ctl {
 impl Ftp {
     pub async fn open(app: &'static App, x: &Value) -> E<Self> {
         let (host, port, mode) = (s(x, "host").to_string(), x["port"].as_u64().unwrap_or(21) as u16, s(x, "tls")); let (user, password) = crate::login(app, x, true).await?;
-        let mut f = Self { host, port, user, password, implicit: mode == "implicit", tls: (mode != "none").then(|| tls_config(true)), print: String::new(), way: Way::open(app, "main", x).await?, idle: Mutex::default(), latin: Arc::default() };
+        let mut f = Self { host, port, user, password, implicit: mode == "implicit", tls: (mode != "none").then(|| tls_config(true)), print: String::new(), way: Way::open(app, "main", x).await?, idle: Mutex::default(), latin: Arc::default(), moves: OnceLock::new() };
         // Prima si guarda se il server sa cifrare e chi è, solo dopo gli si manda la password.
         if f.tls.is_some() {
             // TLS 1.2 per primo: la sessione si riprende quante volte si vuole, mentre i biglietti di TLS 1.3 finiscono dopo qualche file e certi server allora rifiutano.
             let label = format!("{}:{port}", f.host); let mut seen = f.probe().await; if seen.is_err() { f.tls = Some(tls_config(false)); seen = f.probe().await } let seen = seen?;
-            match seen { Some(fp) => { if !trust(app, "main", &format!("ftp:{label}"), &label, &fp, &tr!("l'identità del certificato FTPS")).await { return Err(tr!("Certificato di {0} non accettato", label)) } f.print = fp }
+            match seen { Some(fp) => { if !trust(app, "main", x, &fp, &tr!("l'identità del certificato FTPS")).await { return Err(tr!("Certificato di {0} non accettato", label)) } f.print = fp }
                 // Se l'altra volta cifrava, qualcuno in mezzo potrebbe aver tolto la cifratura per leggere la password.
-                None if app.store.get(&format!("ftp:{label}")).is_some() => return Err(tr!("{0} prima cifrava la connessione e adesso dice di non saperlo fare: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, scegli \"Cifratura: Nessuna\" nella sessione.", label)),
+                None if ident::known(app, x).is_some() => return Err(tr!("{0} prima cifrava la connessione e adesso dice di non saperlo fare: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, scegli \"Cifratura: Nessuna\" nella sessione.", label)),
                 None => { if !app.confirm(tr!("Collegarsi a {0} senza cifratura?", s(x, "name")), tr!("Questo server FTP non sa cifrare: password e file viaggiano in chiaro e chi sta sulla stessa rete può leggerli. Se puoi, usa SFTP."), tr!("Continua lo stesso"), true).await { return Err(tr!("Annullato")) } f.tls = None } }
         }
         let c = f.dial().await?; f.back(c); Ok(f)
@@ -108,6 +108,16 @@ impl Remote for Ftp {
     async fn mkdir(&self, d: &str) -> E<()> { with!(self, c => c.cmd(&format!("MKD {d}")).await?.ok().map(|_| ())) }
     async fn rename(&self, a: &str, b: &str) -> E<()> { with!(self, c => { c.cmd(&format!("RNFR {a}")).await?.ok()?; c.cmd(&format!("RNTO {b}")).await?.ok().map(|_| ()) }) }
     async fn remove(&self, f: &str, dir: bool) -> E<()> { with!(self, c => { if !dir { return c.cmd(&format!("DELE {f}")).await?.ok().map(|_| ()) } let r = c.cmd(&format!("RMD {f}")).await?; if r.code == 550 && self.rows(c, f).await.is_ok_and(|l| l.iter().any(|e| e.name != "." && e.name != "..")) { return Err(tr!("La cartella non è vuota")) } r.ok().map(|_| ()) }) }
+    async fn size(&self, f: &str) -> E<Option<u64>> { with!(self, c => { let r = c.cmd(&format!("SIZE {f}")).await?; if r.code == 213 && let Ok(n) = r.text.trim().parse() { return Ok(Some(n)) } Ok(self.look(c, f).await?.map(|e| e.size).filter(|n| *n > 0)) }) }
+    async fn aside(&self, f: &str, old: Option<&Entry>) -> E<Option<String>> {
+        if old.is_some_and(|o| o.link || o.mode != 0 && o.mode & 0o222 == 0) || self.moves.get() == Some(&false) { return Ok(None) } let mut tmp = partial(f)?; if self.put(&tmp, &mut &b""[..], 0, false, None).await.is_err() { return Ok(None) }
+        if self.moves.get().is_none() { let t = partial(f)?; let ok = self.rename(&tmp, &t).await.is_ok(); let _ = self.moves.set(ok); if ok { tmp = t } else { let _ = self.remove(&tmp, false).await; return Ok(None) } }
+        // Un file di un altro utente si riscrive sul posto, altrimenti cambierebbe proprietario.
+        if let Some(o) = old.filter(|o| !o.owner.is_empty()) && self.stat(&tmp).await?.is_none_or(|n| n.owner != o.owner) { let _ = self.remove(&tmp, false).await; return Ok(None) } Ok(Some(tmp))
+    }
+    async fn publish(&self, tmp: &str, f: &str, old: Option<&Entry>) -> E<()> {
+        if let Some(o) = old.filter(|o| o.mode != 0) { with!(self, c => c.cmd(&format!("SITE CHMOD {:o} {tmp}", o.mode)).await)?; } match self.rename(tmp, f).await { Err(_) if old.is_some() => swap(self, tmp, f).await, r => r }
+    }
     async fn close(&self) { let l = std::mem::take(&mut *self.idle.lock().unwrap()); for (mut c, _) in l { let _ = timeout(Duration::from_secs(2), c.send("QUIT")).await; } }
 }
 
@@ -116,7 +126,7 @@ fn stamp(t: &str) -> Option<i64> { if t.len() < 14 || !t.bytes().take(14).all(|c
 /// Riga di MLSD/MLST: "type=file;size=5;modify=...; nome".
 fn mlsx(l: &str) -> Option<Entry> {
     let (facts, name) = l.split_once(' ')?; if !facts.contains('=') { return None } let mut e = Entry { name: name.into(), ..Entry::default() };
-    for f in facts.split(';') { let Some((k, v)) = f.split_once('=') else { continue }; match &*k.to_lowercase() { "type" => { let v = v.to_lowercase(); if v == "cdir" || v == "pdir" { return Some(Entry { name: if base(name).is_empty() { "/".into() } else { ".".into() }, dir: true, ..e }) } e.dir = v == "dir"; e.link = v.contains("link") } "size" => e.size = v.parse().unwrap_or(0), "modify" => e.mtime = stamp(v).unwrap_or(0), "unix.mode" => e.mode = u32::from_str_radix(v, 8).unwrap_or(0) & 0o7777, _ => {} } }
+    for f in facts.split(';') { let Some((k, v)) = f.split_once('=') else { continue }; match &*k.to_lowercase() { "type" => { let v = v.to_lowercase(); if v == "cdir" || v == "pdir" { return Some(Entry { name: if base(name).is_empty() { "/".into() } else { ".".into() }, dir: true, ..e }) } e.dir = v == "dir"; e.link = v.contains("link") } "size" => e.size = v.parse().unwrap_or(0), "modify" => e.mtime = stamp(v).unwrap_or(0), "unix.owner" | "unix.uid" | "unix.group" | "unix.gid" => { e.owner.push_str(v); e.owner.push(' ') } "unix.mode" => e.mode = u32::from_str_radix(v, 8).unwrap_or(0) & 0o7777, _ => {} } }
     Some(e)
 }
 /// Riga di LIST, come "ls -l" oppure come "dir" di Windows.
@@ -126,9 +136,9 @@ fn listing(l: &str, now: i64) -> Option<Entry> {
         let (d, t, z) = (a, word(), word()); let name = rest.trim_start(); let n: Vec<i64> = d.split('-').filter_map(|x| x.parse().ok()).collect(); let (h, m) = t.get(..5)?.split_once(':')?; let mut h: i64 = h.parse().ok()?; let up = t.to_uppercase(); if up.ends_with("PM") && h < 12 { h += 12 } if up.ends_with("AM") && h == 12 { h = 0 }
         if n.len() != 3 || name.is_empty() { return None } let y = if n[2] > 99 { n[2] } else if n[2] < 70 { 2000 + n[2] } else { 1900 + n[2] }; return Some(Entry { name: name.into(), dir: z == "<DIR>", size: z.parse().unwrap_or(0), mtime: epoch(y, n[0], n[1], h, m.parse().ok()?, 0), ..Entry::default() })
     }
-    if a.len() < 10 || !"dl-bcps".contains(&a[..1]) { return None } let bits = a.as_bytes(); let mode = (1..10).fold(0, |m, i| m << 1 | u32::from(bits[i] != b'-' && bits[i] != b'S' && bits[i] != b'T')); word(); word(); word(); let mut size = word(); let mut m = word(); if month(m).is_none() { size = m; m = word() } // file di dispositivo: due numeri al posto della misura
+    if a.len() < 10 || !"dl-bcps".contains(&a[..1]) { return None } let bits = a.as_bytes(); let mode = (1..10).fold(0, |m, i| m << 1 | u32::from(bits[i] != b'-' && bits[i] != b'S' && bits[i] != b'T')); word(); let owner = format!("{} {}", word(), word()); let mut size = word(); let mut m = word(); if month(m).is_none() { size = m; m = word() } // file di dispositivo: due numeri al posto della misura
     let (m, d, y) = (month(m)?, word().parse().ok()?, word()); let name = rest.strip_prefix(' ')?; let mtime = match y.split_once(':') { Some((h, mi)) => { let (h, mi) = (h.parse().ok()?, mi.parse().ok()?); let mut year = 1970 + now / 31_556_952; if epoch(year, m, d, h, mi, 0) > now + 86400 { year -= 1 } epoch(year, m, d, h, mi, 0) } None => epoch(y.parse().ok()?, m, d, 0, 0, 0) };
-    let link = bits[0] == b'l'; let name = if link { name.split(" -> ").next().unwrap_or(name) } else { name }; Some(Entry { name: name.into(), dir: bits[0] == b'd', link, size: size.trim_end_matches(',').parse().unwrap_or(0), mtime, mode })
+    let link = bits[0] == b'l'; let name = if link { name.split(" -> ").next().unwrap_or(name) } else { name }; Some(Entry { name: name.into(), dir: bits[0] == b'd', link, size: size.trim_end_matches(',').parse().unwrap_or(0), mtime, mode, owner })
 }
 
 #[cfg(test)]

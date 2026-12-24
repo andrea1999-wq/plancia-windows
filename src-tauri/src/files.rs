@@ -8,7 +8,7 @@ use std::{collections::HashMap, path::{Path, PathBuf}, pin::Pin, sync::{Arc, Mut
 use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf}, task::JoinHandle};
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
-pub struct Entry { pub name: String, pub dir: bool, pub link: bool, pub size: u64, pub mtime: i64, pub mode: u32 }
+pub struct Entry { pub name: String, pub dir: bool, pub link: bool, pub size: u64, pub mtime: i64, pub mode: u32, /** Solo FTP, per confronto: chi possiede il file. */ #[serde(skip)] pub owner: String }
 pub type Src<'a> = &'a mut (dyn AsyncRead + Send + Unpin);
 pub type Dst<'a> = &'a mut (dyn AsyncWrite + Send + Unpin);
 type E<T> = Result<T, String>;
@@ -26,7 +26,19 @@ pub trait Remote: Send + Sync {
     async fn rename(&self, a: &str, b: &str) -> E<()>;
     async fn remove(&self, f: &str, dir: bool) -> E<()>;
     async fn close(&self) {}
+    /// Vero se `put` mostra il file solo quando è completo (S3).
+    fn whole(&self) -> bool { false }
+    /// Dimensione di un file appena scritto; None = il server non la dice.
+    async fn size(&self, f: &str) -> E<Option<u64>> { Ok(self.stat(f).await?.map(|e| e.size)) }
+    /// Crea accanto a `f` un file vuoto dove scrivere. None = si può solo riscrivere `f` sul posto (collegamenti, file di altri, cartelle protette).
+    async fn aside(&self, _f: &str, _old: Option<&Entry>) -> E<Option<String>> { Ok(None) }
+    /// Mette il file completo al posto di `f`, con i permessi di quello di prima.
+    async fn publish(&self, tmp: &str, f: &str, _old: Option<&Entry>) -> E<()> { self.rename(tmp, f).await }
 }
+/// Nome provvisorio: chi lo trova dopo un'interruzione capisce che cos'è.
+pub fn partial(f: &str) -> E<String> { Ok(format!("{f}.{}.parziale", vault::hex::<4>()?)) }
+/// Per i server che non sanno rinominare sopra un file: quello di prima si sposta, e torna al suo posto se qualcosa va storto.
+pub async fn swap(r: &dyn Remote, tmp: &str, f: &str) -> E<()> { let keep = format!("{f}.{}.prima", vault::hex::<4>()?); r.rename(f, &keep).await?; if let Err(e) = r.rename(tmp, f).await { return Err(if r.rename(&keep, f).await.is_ok() { e } else { tr!("{0}. Il file di prima è rimasto come {1}", e, base(&keep)) }) } let _ = r.remove(&keep, false).await; Ok(()) }
 pub fn join(d: &str, n: &str) -> String { format!("{}/{n}", d.trim_end_matches('/')) }
 pub fn base(p: &str) -> &str { p.trim_end_matches('/').rsplit('/').next().unwrap_or(p) }
 pub fn missing() -> String { tr!("File o cartella non trovati") }
@@ -38,7 +50,7 @@ pub fn month(t: &str) -> Option<i64> { ["jan", "feb", "mar", "apr", "may", "jun"
 // ---------- SFTP ----------
 pub struct Sftp { s: SftpSession, _link: Arc<Link> }
 fn say(e: SftpError) -> String { match &e { SftpError::Status(s) if s.status_code == StatusCode::PermissionDenied => tr!("Permesso negato"), SftpError::Status(s) if s.status_code == StatusCode::NoSuchFile => missing(), SftpError::Status(s) if !s.error_message.is_empty() => s.error_message.clone(), _ => e.to_string() } }
-fn entry(name: &str, a: &FileAttributes) -> Entry { let m = a.permissions.unwrap_or(0); Entry { name: name.into(), dir: m & 0o170000 == 0o040000, link: m & 0o170000 == 0o120000, size: a.size.unwrap_or(0), mtime: a.mtime.unwrap_or(0) as i64, mode: m & 0o7777 } }
+fn entry(name: &str, a: &FileAttributes) -> Entry { let m = a.permissions.unwrap_or(0); Entry { name: name.into(), dir: m & 0o170000 == 0o040000, link: m & 0o170000 == 0o120000, size: a.size.unwrap_or(0), mtime: a.mtime.unwrap_or(0) as i64, mode: m & 0o7777, owner: String::new() } }
 impl Sftp {
     pub async fn open(link: Arc<Link>) -> E<Self> {
         let no = |e: russh::Error| tr!("Il server non offre SFTP: {0}", e); let c = link.h.channel_open_session().await.map_err(no)?; c.request_subsystem(true, "sftp").await.map_err(no)?;
@@ -63,10 +75,31 @@ impl Remote for Sftp {
     async fn rename(&self, a: &str, b: &str) -> E<()> { self.s.rename(a, b).await.map_err(say) }
     async fn remove(&self, f: &str, dir: bool) -> E<()> { if !dir { return self.s.remove_file(f).await.map_err(say) } self.s.remove_dir(f).await.map_err(|e| if matches!(&e, SftpError::Status(s) if s.status_code == StatusCode::Failure) { tr!("La cartella non è vuota") } else { say(e) }) }
     async fn close(&self) { let _ = self.s.close().await; }
+    async fn aside(&self, f: &str, old: Option<&Entry>) -> E<Option<String>> {
+        let mut a = FileAttributes::empty(); let mut was = None;
+        if let Some(o) = old { let Ok(l) = self.s.symlink_metadata(f).await else { return Ok(None) }; if entry("", &l).link || o.mode & 0o222 == 0 { return Ok(None) } a.permissions = Some(0o600); was = Some((l.uid, l.gid)) }
+        let tmp = partial(f)?; let Ok(w) = self.s.open_with_flags_and_attributes(&*tmp, OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE, a).await else { return Ok(None) }; let _ = w.close().await;
+        // Il proprietario deve restare lo stesso: se non si può, si riscrive il file di prima.
+        if let Some((uid, gid)) = was { let same = match self.s.metadata(&*tmp).await { Ok(n) if (n.uid, n.gid) == (uid, gid) => true, Ok(_) => { let mut n = FileAttributes::empty(); n.uid = uid; n.gid = gid; self.s.set_metadata(&*tmp, n).await.is_ok() } Err(_) => false }; if !same { let _ = self.s.remove_file(&*tmp).await; return Ok(None) } }
+        Ok(Some(tmp))
+    }
+    async fn publish(&self, tmp: &str, f: &str, old: Option<&Entry>) -> E<()> {
+        let Some(o) = old else { return self.rename(tmp, f).await }; let mut a = FileAttributes::empty(); a.permissions = Some(o.mode); self.s.set_metadata(tmp, a).await.map_err(say)?; if self.s.posix_rename(tmp, f).await.map_err(say)? { Ok(()) } else { swap(self, tmp, f).await }
+    }
 }
 pub async fn copy(from: Src<'_>, to: Dst<'_>) -> E<()> { let mut b = vec![0; 262144]; loop { let n = from.read(&mut b).await.map_err(|e| e.to_string())?; if n == 0 { break } to.write_all(&b[..n]).await.map_err(|e| e.to_string())? } to.flush().await.map_err(|e| e.to_string()) }
 
 // ---------- operazioni comuni ----------
+/// Conta quello che è stato letto davvero.
+struct Tally<'a>(Src<'a>, u64);
+impl AsyncRead for Tally<'_> { fn poll_read(mut self: Pin<&mut Self>, c: &mut Context, b: &mut ReadBuf) -> Poll<std::io::Result<()>> { let n = b.filled().len(); let r = Pin::new(&mut *self.0).poll_read(c, b); self.1 += (b.filled().len() - n) as u64; r } }
+/// Scrive un file intero: prima accanto, con un altro nome, e solo quando è completo al posto di quello di prima. Un'interruzione non lascia mai un file a metà al posto di uno buono.
+/// `exact`: deve arrivare proprio `size`; altrimenti vale quello che si è letto (un file che cresce mentre lo si carica).
+pub async fn store(r: &dyn Remote, f: &str, from: Src<'_>, size: u64, exact: bool) -> E<()> {
+    let mut from = Tally(from, 0); if r.whole() { return r.put(f, &mut from, size, false, None).await } let old = r.stat(f).await?; if old.as_ref().is_some_and(|o| o.dir) { return Err(tr!("Esiste già una cartella con questo nome")) } let old = old.as_ref(); let tmp = r.aside(f, old).await?; let to = tmp.as_deref().unwrap_or(f);
+    let done = async { r.put(to, &mut from, size, false, None).await?; if exact && from.1 != size { return Err(tr!("Il file è più corto del previsto: caricamento annullato")) } if r.size(to).await?.is_some_and(|n| n != from.1) { return Err(tr!("Il file sul server non è completo: caricamento annullato")) } if tmp.is_some() { r.publish(to, f, old).await? } Ok(()) }.await;
+    match done { Err(e) if tmp.is_some() => { let _ = r.remove(to, false).await; Err(e) } Err(e) if from.1 > 0 => Err(tr!("{0}. Attenzione: {1} sul server è rimasto incompleto, caricalo di nuovo", e, base(f))), x => x }
+}
 /// Ordine naturale: "file2" prima di "file10", senza badare alle maiuscole.
 fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     let key = |s: &str| { let mut v: Vec<(u8, u64, String)> = vec![]; let l = s.to_lowercase(); let mut c = l.chars().peekable(); while let Some(&x) = c.peek() { let d = x.is_ascii_digit(); let mut t = String::new(); while let Some(&y) = c.peek() && y.is_ascii_digit() == d { t.push(y); c.next(); } v.push(if d { (0, t.parse().unwrap_or(u64::MAX), t) } else { (1, 0, t) }) } v }; key(a).cmp(&key(b)).then_with(|| a.cmp(b))
@@ -94,7 +127,8 @@ pub async fn write_text(r: &dyn Remote, f: &str, text: &str, mtime: i64, backup:
         let old = bytes(r, f).await?; let b = format!("{f}.bak-{}", vault::stamp()); r.put(&b, &mut &old[..], old.len() as u64, true, Some(if st.mode == 0 { 0o600 } else { st.mode & 0o777 })).await?;
         if must(r, &b).await?.size != old.len() as u64 { return Err(tr!("Copia di backup incompleta: file non modificato")) } bak = json!(b)
     }
-    r.put(f, &mut text.as_bytes(), text.len() as u64, false, None).await?; Ok(json!({ "mtime": must(r, f).await?.mtime, "backup": bak }))
+    // Si riscrive lo stesso file e non uno nuovo: un container che lo monta da solo altrimenti continuerebbe a vedere quello vecchio.
+    if let Err(e) = r.put(f, &mut text.as_bytes(), text.len() as u64, false, None).await { return Err(if r.whole() { e } else if let Some(b) = bak.as_str() { tr!("{0}. Il file sul server potrebbe essere incompleto: il contenuto di prima è in {1}", e, b) } else { tr!("{0}. Il file sul server potrebbe essere incompleto: non chiudere l'editor e salva di nuovo", e) }) } Ok(json!({ "mtime": must(r, f).await?.mtime, "backup": bak }))
 }
 pub async fn rename(r: &dyn Remote, a: &str, b: &str) -> E<()> { if r.stat(b).await?.is_some() { return Err(tr!("Esiste già un elemento con questo nome")) } r.rename(a, b).await }
 
@@ -124,7 +158,7 @@ pub async fn upload(app: &'static App, id: &str, r: &dyn Remote, locals: Vec<Pat
     while let Some((l, to)) = todo.pop() {
         let st = tokio::fs::metadata(&l).await.map_err(e)?;
         if st.is_dir() { if r.stat(&to).await?.is_none() { r.mkdir(&to).await? } let mut d = tokio::fs::read_dir(&l).await.map_err(e)?; while let Some(x) = d.next_entry().await.map_err(e)? { todo.push((x.path(), join(&to, &x.file_name().to_string_lossy()))) } continue }
-        let f = tokio::fs::File::open(&l).await.map_err(e)?; r.put(&to, &mut meter(app, id, &name(&l), st.len(), f), st.len(), false, None).await?; n += 1
+        let f = tokio::fs::File::open(&l).await.map_err(e)?; store(r, &to, &mut meter(app, id, &name(&l), st.len(), f), st.len(), false).await?; n += 1
     }
     Ok(n)
 }
@@ -144,18 +178,44 @@ pub async fn download(app: &'static App, id: &str, r: &dyn Remote, remote: &str,
 /// La finestra dà il contenuto dei file, non il percorso: arrivano a pezzi, e chi scrive aspetta chi legge.
 #[derive(Default)]
 pub struct Drops(Mutex<HashMap<String, Drop>>);
-struct Drop { w: DuplexStream, job: JoinHandle<E<()>>, left: u64 }
+struct Drop { w: DuplexStream, job: JoinHandle<E<()>>, tab: String, seen: Instant }
 impl Drops {
     pub fn start(&self, app: &'static App, tab: String, r: Arc<dyn Remote>, to: String, size: u64) -> String {
-        let (w, rd) = tokio::io::duplex(1 << 20); let id = uuid::Uuid::new_v4().to_string(); let job = tokio::spawn(async move { let n = base(&to).to_string(); r.put(&to, &mut meter(app, &tab, &n, size, rd), size, false, None).await });
-        self.0.lock().unwrap().insert(id.clone(), Drop { w, job, left: size }); id
+        let (w, rd) = tokio::io::duplex(1 << 20); let id = uuid::Uuid::new_v4().to_string(); let t = tab.clone(); let job = tokio::spawn(async move { let n = base(&to).to_string(); store(&*r, &to, &mut meter(app, &t, &n, size, rd), size, true).await });
+        self.0.lock().unwrap().insert(id.clone(), Drop { w, job, tab, seen: Instant::now() }); id
     }
-    pub async fn chunk(&self, id: &str, b: &[u8]) -> E<()> { let mut d = self.0.lock().unwrap().remove(id).ok_or_else(crate::app::invalid)?; if d.w.write_all(b).await.is_err() { return Err(d.job.await.map_err(|e| e.to_string())?.err().unwrap_or_else(|| tr!("Connessione interrotta"))) } d.left = d.left.saturating_sub(b.len() as u64); self.0.lock().unwrap().insert(id.into(), d); Ok(()) }
-    pub async fn end(&self, id: &str) -> E<()> { let Drop { w, job, left } = self.0.lock().unwrap().remove(id).ok_or_else(crate::app::invalid)?; drop(w); job.await.map_err(|e| e.to_string())??; if left > 0 { return Err(tr!("Il file è più corto del previsto: caricamento annullato")) } Ok(()) }
+    pub async fn chunk(&self, id: &str, b: &[u8]) -> E<()> { let mut d = self.0.lock().unwrap().remove(id).ok_or_else(crate::app::invalid)?; if d.w.write_all(b).await.is_err() { return Err(d.job.await.map_err(|e| e.to_string())?.err().unwrap_or_else(|| tr!("Connessione interrotta"))) } d.seen = Instant::now(); self.0.lock().unwrap().insert(id.into(), d); Ok(()) }
+    pub async fn end(&self, id: &str) -> E<()> { let Drop { w, job, .. } = self.0.lock().unwrap().remove(id).ok_or_else(crate::app::invalid)?; drop(w); job.await.map_err(|e| e.to_string())? }
+    /// Interrompere vuol dire smettere di mandare: chi scrive vede il file più corto e toglie quello provvisorio.
+    fn cut(&self, f: impl Fn(&str, &Drop) -> bool) -> Vec<JoinHandle<E<()>>> { self.0.lock().unwrap().extract_if(|k, d| f(k, d)).map(|(_, d)| d.job).collect() }
+    pub fn cancel(&self, id: &str) { self.cut(|k, _| k == id); }
+    pub fn clear(&self) { self.cut(|_, _| true); }
+    /// Trascinamenti rimasti a metà: la finestra non manda più niente.
+    pub fn sweep(&self) { self.cut(|_, d| d.seen.elapsed().as_secs() > 60); }
+    /// Prima di chiudere una scheda: un attimo per togliere i file provvisori.
+    pub async fn drop_tab(&self, tab: &str) { let l = self.cut(|_, d| d.tab == tab); let _ = tokio::time::timeout(std::time::Duration::from_secs(3), futures_util::future::join_all(l)).await; }
 }
 
 #[cfg(test)]
 mod tests { use super::*;
+    /// Archivio finto. `room`: byte che accetta prima di interrompersi; `lies`: accorcia senza dirlo; `inplace`: non permette file accanto.
+    struct Fake { m: Mutex<HashMap<String, Vec<u8>>>, room: usize, lies: bool, inplace: bool }
+    fn fake(room: usize, lies: bool, inplace: bool) -> Fake { Fake { m: Mutex::new([("/a".to_string(), b"vecchio".to_vec())].into()), room, lies, inplace } }
+    #[async_trait]
+    impl Remote for Fake {
+        async fn home(&self) -> E<String> { Ok("/".into()) } async fn list(&self, _: &str) -> E<Vec<Entry>> { Ok(vec![]) } async fn mkdir(&self, _: &str) -> E<()> { Ok(()) } async fn get(&self, _: &str, _: Dst<'_>) -> E<()> { Ok(()) }
+        async fn stat(&self, f: &str) -> E<Option<Entry>> { Ok(self.m.lock().unwrap().get(f).map(|b| Entry { name: base(f).into(), size: b.len() as u64, ..Entry::default() })) }
+        async fn put(&self, f: &str, from: Src<'_>, _: u64, _: bool, _: Option<u32>) -> E<()> { let mut b = vec![]; from.read_to_end(&mut b).await.unwrap(); let cut = b.len() > self.room; b.truncate(self.room); self.m.lock().unwrap().insert(f.into(), b); if cut && !self.lies { Err("caduta".into()) } else { Ok(()) } }
+        async fn rename(&self, a: &str, b: &str) -> E<()> { let mut m = self.m.lock().unwrap(); let x = m.remove(a).ok_or_else(missing)?; m.insert(b.into(), x); Ok(()) } async fn remove(&self, f: &str, _: bool) -> E<()> { self.m.lock().unwrap().remove(f); Ok(()) }
+        async fn aside(&self, f: &str, _: Option<&Entry>) -> E<Option<String>> { if self.inplace { return Ok(None) } let t = partial(f)?; self.m.lock().unwrap().insert(t.clone(), vec![]); Ok(Some(t)) }
+    }
+    #[tokio::test] async fn file_interi_o_niente() {
+        let state = |r: &Fake| { let m = r.m.lock().unwrap(); (m.len(), m["/a"].clone()) };
+        let r = fake(99, false, false); store(&r, "/a", &mut &b"nuovo!"[..], 6, true).await.unwrap(); assert_eq!(state(&r), (1, b"nuovo!".to_vec())); swap(&r, "/manca", "/a").await.unwrap_err(); assert_eq!(state(&r), (1, b"nuovo!".to_vec()));
+        // Collegamento caduto, server che tronca senza dirlo, finestra chiusa a metà: resta il file di prima e nessun avanzo.
+        for (r, size) in [(fake(3, false, false), 6), (fake(3, true, false), 6), (fake(99, false, false), 9)] { store(&r, "/a", &mut &b"nuovo!"[..], size, true).await.unwrap_err(); assert_eq!(state(&r), (1, b"vecchio".to_vec())) }
+        let r = fake(3, false, true); assert!(store(&r, "/a", &mut &b"nuovo!"[..], 6, true).await.unwrap_err().contains("incompleto")); let r = fake(99, false, false); store(&r, "/b", &mut &b"cresce"[..], 2, false).await.unwrap(); assert_eq!(r.m.lock().unwrap()["/b"], b"cresce")
+    }
     #[tokio::test] async fn tetto() { let mut c = Cap(vec![], 10, "troppo".into()); copy(&mut &[1u8; 10][..], &mut c).await.unwrap(); assert_eq!(copy(&mut &[1u8; 1][..], &mut c).await, Err("troppo".into())); assert_eq!(c.0.len(), 10) }
     #[test] fn nomi() {
         for (a, b) in [("../../x", ".._.._x"), ("a:b", "a_b"), ("con.txt", "_con.txt"), ("fine. ", "fine_"), ("..", "_"), ("", "_"), ("com1", "_com1"), ("comune", "comune")] { assert_eq!(safe_name(a), b, "{a}") }

@@ -10,7 +10,7 @@ pub const NAME: &str = "MCP";
 /// Accende o spegne secondo le impostazioni.
 pub async fn apply(app: &'static App) -> Result<(), String> {
     ai::forget(app, NAME); let f = app.dir.join(FILE); let _ = std::fs::remove_file(&f); if app.settings()["mcp"] != true { return Ok(()) }
-    let port = ai::port(app).await?; let token = vault::hex::<32>(); write_atomic(&f, &json!({ "port": port, "token": token }).to_string()).map_err(|e| e.to_string())?; ai::admit(app, token, NAME); Ok(())
+    let port = ai::port(app).await?; let token = vault::hex::<32>()?; write_atomic(&f, &json!({ "port": port, "token": token }).to_string()).map_err(|e| e.to_string())?; ai::admit(app, token, NAME); Ok(())
 }
 pub fn stop(app: &App) { let _ = std::fs::remove_file(app.dir.join(FILE)); }
 /// Il nome lo dichiara il programma: serve solo a riconoscerlo nelle proposte e nel registro.
@@ -33,8 +33,11 @@ async fn forward(dir: &Path, http: &reqwest::Client, name: &str, m: &Value) -> O
 pub fn bridge() {
     let dir = app::test("PLANCIA_DATA").map(PathBuf::from).or_else(|| dirs::config_dir().map(|d| d.join("it.plancia.app"))).unwrap_or_default();
     let set: Value = std::fs::read_to_string(dir.join("impostazioni.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(); i18n::set(&app::language(&set));
-    tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio").block_on(async move {
-        let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(100)).build().expect("http"); let mut name = String::new(); let mut l = BufReader::new(tokio::io::stdin()).lines();
+    // Se manca qualcosa al sistema si dice perché e si esce, senza lasciare un errore interno a chi ci ha avviato.
+    let stop = |e: String| -> ! { eprintln!("plancia mcp: {e}"); std::process::exit(1) };
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| stop(e.to_string())); let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(100)).build().unwrap_or_else(|e| stop(e.to_string()));
+    rt.block_on(async move {
+        let mut name = String::new(); let mut l = BufReader::new(tokio::io::stdin()).lines();
         while let Ok(Some(t)) = l.next_line().await {
             if t.trim().is_empty() { continue } let Ok(m) = serde_json::from_str::<Value>(&t) else { println!("{}", json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } })); continue }; if m["id"].is_null() || m["method"].is_null() { continue }
             if m["method"] == "initialize" { name = label(s(&m["params"]["clientInfo"], "name")).trim_start_matches(NAME).trim_start_matches(" · ").into() }

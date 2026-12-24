@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Session } from '../shared/types'
 import { Icon } from '../ui/icons'
 import { tr } from '../shared/i18n'
-import { deskChannel, N } from './core'
+import { deskChannel, hue, N } from './core'
 import type { Desk, Key } from './rdp'
 
 export interface DeskTab { id: string; s: Session; state: 'apre' | 'aperta' | 'chiusa'; why?: string; via?: string; user: string; password?: string; desk?: Desk; canvas: HTMLCanvasElement; run: number; stop?: () => void }
 /** Il motore RDP pesa qualche MB: si carica solo quando serve. */
 const engine = (): Promise<typeof import('./rdp')> => { const f = './rdp.js'; return import(f) }, vnc = (): Promise<typeof import('./vnc')> => { const f = './vnc.js'; return import(f) }
-export interface Asks { login(t: DeskTab, user: boolean): Promise<{ username: string; password: string } | null>; trust(id: string, label: string, print: string): Promise<boolean> }
+export interface Asks { login(t: DeskTab, user: boolean): Promise<{ username: string; password: string } | null>; trust(s: Session, print: string): Promise<boolean> }
 
 /** Lo schermo del PC segue l'orientamento del telefono; ruotando si adatta. */
 function dims(el: HTMLElement) { const w = el.clientWidth || 400, h = el.clientHeight || 700, wide = w > h, k = wide ? 760 / h : 820 / w; return { width: Math.min(2400, Math.round(w * k)) & ~3, height: Math.min(2400, Math.round(h * k)) & ~1 } }
@@ -20,8 +20,8 @@ export function start(t: DeskTab, box: HTMLElement, upd: (p: Partial<DeskTab>) =
     try {
       const channel = deskChannel(t.id, t.s), closed = (why: string) => { if (mine()) { t.password = t.s.password; upd({ state: 'chiusa', why, desk: undefined }) } }, resized = () => upd({}); t.stop = () => channel.close()
       if (t.s.kind === 'vnc') {
-        const e = await vnc(); if (!mine()) return; await channel.raw(); if (!mine()) return channel.close(); const label = `${t.s.host}:${t.s.port}`
-        const desk = await e.connect({ user: t.user, password: t.password, channel, resized, closed, login: u => asks.login(t, u), trust: f => asks.trust('vnc:' + label, label, f), canvas: c => { t.canvas.replaceWith(c); t.canvas = c } }); if (!mine()) return desk.close(); return upd({ state: 'aperta', desk })
+        const e = await vnc(); if (!mine()) return; await channel.raw(); if (!mine()) return channel.close()
+        const desk = await e.connect({ user: t.user, password: t.password, channel, resized, closed, login: u => asks.login(t, u), trust: f => asks.trust(t.s, f), canvas: c => { t.canvas.replaceWith(c); t.canvas = c } }); if (!mine()) return desk.close(); return upd({ state: 'aperta', desk })
       }
       const e = await engine(); if (!mine()) return
       const desk = await e.connect({ canvas: t.canvas, host: `${t.s.host}:${t.s.port}`, user: m ? m[2] : t.user, password: t.password ?? '', domain, ...dims(box), channel, resized, closed })
@@ -103,7 +103,7 @@ export function DeskView({ t, free, bump, back, shut, again }: { t: DeskTab; fre
   const type = () => { keys.current?.focus({ preventScroll: true }); N.keyboard(true) }
   const K = ({ l, f, on, a }: { l: any; f: () => void; on?: boolean; a?: string }) => <button class={on ? 'on' : ''} aria-label={a} aria-pressed={on} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()} onClick={f}>{l}</button>
   const key = (k: Key) => () => { t.desk?.key(k); if (mods.size) typed(t, '', bump) }, mod = (k: Key) => () => { const on = !mods.has(k); on ? mods.add(k) : mods.delete(k); t.desk?.hold(k, on); bump() }
-  return <div class="page termp"><header><button class="ib" aria-label={tr`Elenco server`} onClick={back}><span class="back"><Icon n="chevron" s={20} /></span></button><h1>{t.s.name}<small>{t.state === 'aperta' ? (t.via ? `VPN ${t.via} · ` : '') + t.s.host : t.state === 'apre' ? tr`Collegamento…` : tr`Disconnesso`}</small></h1>{zoomed && <button class="btn small" onClick={() => { view.current = { z: 1, x: 0, y: 0 }; place() }}>{tr`Intero`}</button>}<button class="ib" aria-label={tr`Altro`} onClick={() => setMenu(!menu)}><Icon n="list" s={20} /></button></header>
+  return <div class="page termp"><header><button class="ib" aria-label={tr`Elenco server`} onClick={back}><span class="back"><Icon n="chevron" s={20} /></span></button><h1>{hue(t.s) && <i class="blob" style={hue(t.s)} />}{t.s.name}<small>{t.state === 'aperta' ? (t.via ? `VPN ${t.via} · ` : '') + t.s.host : t.state === 'apre' ? tr`Collegamento…` : tr`Disconnesso`}</small></h1>{zoomed && <button class="btn small" onClick={() => { view.current = { z: 1, x: 0, y: 0 }; place() }}>{tr`Intero`}</button>}<button class="ib" aria-label={tr`Altro`} onClick={() => setMenu(!menu)}><Icon n="list" s={20} /></button></header>
     {menu && <div class="menu"><button onClick={() => { t.desk?.cad(); setMenu(false) }}>{tr`Ctrl+Alt+Canc`}</button><button onClick={() => { t.desk?.hold('alt', true); t.desk?.key('f4'); t.desk?.hold('alt', false); setMenu(false) }}>{tr`Alt+F4 (chiudi finestra)`}</button><button class="redt" onClick={shut}>{tr`Chiudi sessione`}</button></div>}
     <div class="desk" ref={box} role="img" aria-label={tr`Schermo di ${t.s.name}`} />
     <textarea class="ghost" ref={keys} aria-label={tr`Tastiera verso il server`} autocapitalize="off" autocomplete="off" spellcheck={false} onInput={e => { const x = e.currentTarget.value; e.currentTarget.value = ''; if (x) typed(t, x, bump) }} />

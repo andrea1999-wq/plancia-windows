@@ -41,20 +41,22 @@
     "zod": "4.6.7"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
-    "start": "npm run build && electron .",
+    "start": "node scripts/rust-ui.mjs && cargo run --manifest-path src-tauri/Cargo.toml",
     "types": "tsc -p .",
     "test": "esbuild test/unit.ts --bundle --platform=node --format=cjs --external:ssh2 --outfile=dist-test/unit.cjs --log-level=warning && node --test --test-force-exit dist-test/unit.cjs",
-    "test:e2e": "npm run build && xvfb-run -a node test/e2e.cjs",
+    "test:rust": "npm run rust && cargo test --manifest-path src-tauri/Cargo.toml && node test/rust.cjs",
     "pubblica": "node scripts/pubblica.mjs",
     "chiavi": "node scripts/chiavi.mjs",
     "firma": "node scripts/chiavi.mjs",
-    "win": "node scripts/build.mjs --prod && node scripts/win.mjs",
     "android": "node scripts/android.mjs",
     "strumenti": "node scripts/strumenti.mjs",
     "rust:pacchetti": "node scripts/rust-pacchetti.mjs",
     "rust": "node scripts/rust-ui.mjs && cargo build --manifest-path src-tauri/Cargo.toml",
-    "linux": "node scripts/build.mjs --prod && node scripts/linux.mjs"
+    "vecchio:build": "node scripts/build.mjs",
+    "vecchio:start": "npm run vecchio:build && electron .",
+    "vecchio:e2e": "npm run vecchio:build && xvfb-run -a node test/e2e.cjs",
+    "vecchio:win": "node scripts/build.mjs --prod && node scripts/win.mjs",
+    "vecchio:linux": "node scripts/build.mjs --prod && node scripts/linux.mjs"
   },
   "build": {
     "appId": "it.plancia.app",

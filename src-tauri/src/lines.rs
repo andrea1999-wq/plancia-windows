@@ -1,8 +1,8 @@
 //! Terminali che non passano da SSH: Telnet, RSH (rlogin), seriale, WSL e Mosh.
-use crate::{ai, app::{App, Q}, ssh::{Boxed, Link, Way, s}, term::{self, Op, Tab, add, ended, open_pty, pump}, tr};
+use crate::{ai, app::{App, Q}, ssh::{Boxed, Link, Way, s}, term::{self, Op, Tab, add, ended, open_pty, pump, queue}, tr};
 use russh::ChannelMsg;
 use serde_json::Value;
-use std::{io::{Read, Write}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}}, time::{Duration, Instant}};
+use std::{io::{Read, Write}, sync::Mutex, time::{Duration, Instant}};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, sync::mpsc, time::timeout};
 
 /// Traduce tra i byte del protocollo e quelli del terminale.
@@ -94,13 +94,13 @@ async fn net(app: &'static App, id: String, x: Value, c: u16, r: u16) -> Result<
     if rsh && user.is_empty() { user = app.ask("main", Q { title: tr!("Utente per {0}", name), fields: vec![(tr!("Utente"), false)], ok: tr!("Continua"), ..Q::default() }).await.and_then(|a| a.into_iter().next()).filter(|u| !u.is_empty()).ok_or_else(|| tr!("Annullato"))? }
     let way = Way::open(app, "main", &x).await?; let port = x["port"].as_u64().unwrap_or(23) as u16; let io = if rsh && way.plain() { low_port(host, port).await? } else { way.dial(host, port).await? };
     let mut login = Login { user: Some(user.clone()).filter(|u| !rsh && !u.is_empty()), password: x["password"].as_str().map(String::from), tail: String::new(), until: Instant::now() + Duration::from_secs(60) }; let mut codec: Box<dyn Codec> = if rsh { Box::new(Rlogin { user: user.clone(), size: (c, r), open: false }) } else { Box::new(Telnet::new(c, r, &user)) };
-    let (tx, mut ops) = mpsc::unbounded_channel(); let tab = add(app, Tab::new(id, name, host, if rsh { "rsh" } else { "telnet" }, tx));
+    let (tx, ops) = queue(); let stop = ops.stop(); let tab = add(app, Tab::new(id, name, host, if rsh { "rsh" } else { "telnet" }, tx));
     tokio::spawn(async move {
         let (mut rd, mut wr) = tokio::io::split(io); let (out, rx) = mpsc::channel(64);
         let work = async move {
             let mut b = vec![0; 16384]; let mut send = codec.start();
             loop {
-                if !send.is_empty() { if wr.write_all(&send).await.is_err() || wr.flush().await.is_err() { return false } }
+                if !send.is_empty() { tokio::select! { r = async { wr.write_all(&send).await?; wr.flush().await } => if r.is_err() { return false }, () = stop.cancelled() => return true } }
                 tokio::select! {
                     n = rd.read(&mut b) => match n { Ok(0) => return true, Err(_) => return false, Ok(n) => { let (text, reply) = codec.input(&b[..n]); send = reply; if let Some(a) = login.see(&text) { send.extend(codec.output(&a).0) } if !text.is_empty() { let _ = out.send(text).await; } } },
                     o = ops.recv() => match o { Some(Op::Write(d)) => { let (wire, echo) = codec.output(&d); send = wire; if !echo.is_empty() { let _ = out.send(echo).await; } } Some(Op::Resize(c, r)) => send = codec.resize(c, r), _ => return true }
@@ -125,9 +125,11 @@ async fn serial(app: &'static App, id: String, x: Value, _: u16, _: u16) -> Resu
     use serialport::{DataBits, FlowControl, Parity, StopBits}; let (dev, line) = (s(&x, "host").to_string(), s(&x, "line").to_string()); let f = line.as_bytes().to_vec(); let at = |i: usize, d: u8| f.get(i).copied().unwrap_or(d);
     let b = serialport::new(&dev, x["baud"].as_u64().unwrap_or(115200) as u32).timeout(Duration::from_millis(100)).data_bits(match at(0, b'8') { b'5' => DataBits::Five, b'6' => DataBits::Six, b'7' => DataBits::Seven, _ => DataBits::Eight }).parity(match at(1, b'N') { b'E' => Parity::Even, b'O' => Parity::Odd, _ => Parity::None }).stop_bits(if at(2, b'1') == b'2' { StopBits::Two } else { StopBits::One }).flow_control(match s(&x, "flow") { "rts" => FlowControl::Hardware, "xon" => FlowControl::Software, _ => FlowControl::None });
     let (mut rd, mut wr) = tokio::task::spawn_blocking(move || { let mut p = b.open()?; let _ = p.write_data_terminal_ready(true); let r = p.try_clone()?; Ok((r, p)) }).await.map_err(|e| e.to_string())?.map_err(|e: serialport::Error| match e.kind() { serialport::ErrorKind::NoDevice | serialport::ErrorKind::Io(std::io::ErrorKind::NotFound) => tr!("La porta {0} non c'è: controlla che il cavo sia collegato", dev), serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied) if cfg!(windows) => tr!("La porta {0} è già usata da un altro programma", dev), serialport::ErrorKind::Io(std::io::ErrorKind::PermissionDenied) => tr!("Non hai il permesso di usare {0}: aggiungi il tuo utente al gruppo dialout e rientra", dev), _ => e.to_string() })?;
-    let (tx, mut ops) = mpsc::unbounded_channel(); let (out, rx) = mpsc::channel::<Vec<u8>>(64); let tab = add(app, Tab::new(id, s(&x, "name"), &dev, "seriale", tx)); let stop = Arc::new(AtomicBool::new(false)); let end = stop.clone();
-    std::thread::spawn(move || { while let Some(o) = ops.blocking_recv() { match o { Op::Write(d) => if wr.write_all(&d).is_err() { break }, Op::Resize(..) => {} Op::Close => break } } end.store(true, SeqCst) });
-    std::thread::spawn(move || { let mut b = [0; 4096]; while !stop.load(SeqCst) { match rd.read(&mut b) { Ok(n) if n > 0 => if out.blocking_send(b[..n].to_vec()).is_err() { break }, Err(e) if e.kind() != std::io::ErrorKind::TimedOut && e.kind() != std::io::ErrorKind::Interrupted => break, _ => {} } } });
+    let (tx, ops) = queue(); let (out, rx) = mpsc::channel::<Vec<u8>>(64); let tab = add(app, Tab::new(id, s(&x, "name"), &dev, "seriale", tx)); let (stop, rt) = (ops.stop(), tokio::runtime::Handle::current());
+    std::thread::spawn(move || while let Some(o) = rt.block_on(ops.recv()) { let Op::Write(d) = o else { continue }; let (mut left, end) = (&d[..], ops.stop());
+        // L'altro capo può dire di aspettare: si riprova finché la scheda è aperta.
+        while !left.is_empty() && !end.is_cancelled() { match wr.write(left) { Ok(0) => std::thread::sleep(Duration::from_millis(20)), Ok(n) => left = &left[n..], Err(e) if matches!(e.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock) => {} Err(_) => return } } });
+    std::thread::spawn(move || { let mut b = [0; 4096]; while !stop.is_cancelled() { match rd.read(&mut b) { Ok(n) if n > 0 => if out.blocking_send(b[..n].to_vec()).is_err() { break }, Err(e) if e.kind() != std::io::ErrorKind::TimedOut && e.kind() != std::io::ErrorKind::Interrupted => break, _ => {} } } });
     tokio::spawn(async move { pump(app, &tab, rx).await; ended(app, &tab, tr!("Porta seriale chiusa")) }); Ok(())
 }
 

@@ -1,3 +1,5 @@
+import { known, ownId, twin } from '../src/shared/identita'
+import { COLORI, tinta } from '../src/shared/colori'
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -173,3 +175,12 @@ test('aggiornamento AppImage: il file si sostituisce solo se si può', { skip: p
   const d = tmp(), at = path.join(d, 'Plancia.AppImage'), file = path.join(d, 'nuova'); fs.writeFileSync(at, 'vecchia'); fs.writeFileSync(file, 'nuova'); const u = new Updater({ dir: d, version: '1.0.0', kind: 'appimage', changed: () => { } }); (u as any).found = { m: { versione: '1.1.0', note: '' } }
   process.env.APPIMAGE = at; try { await u.install(file); assert.equal(fs.readFileSync(at, 'utf8'), 'nuova'); assert(fs.statSync(at).mode & 0o100); assert.equal(u.outcome(), '1.1.0'); process.env.APPIMAGE = '/proc/niente'; await assert.rejects(u.install(file), /permessi/); assert.equal(u.outcome(), undefined) } finally { delete process.env.APPIMAGE }
 })
+
+test('identità dei server: clienti con lo stesso indirizzo', () => {
+  const x = (id: string, kind: string, folder: string, vpnId?: string) => ({ id, type: 'session', updatedAt: 0, name: 'DC-' + id, kind, host: '192.168.1.10', port: kind === 'rdp' ? 3389 : 22, folder, vpnId, user: '', auth: 'password' }) as any
+  const a = x('a', 'ssh', 'A', 'va'), b = x('b', 'ssh', 'B', 'vb'), c = x('c', 'sftp', 'A', 'va'), d = x('d', 'rdp', 'B', 'vb'), m: Record<string, string> = { 'hk:192.168.1.10:22': 'vecchia' }, p = (i: string) => m[i], all = [a, b, c, d]
+  assert.equal(known([a, c, d], p, a), 'vecchia'); assert.equal(known(all, p, a), undefined); assert.equal(known(all, p, b), undefined)
+  m[ownId(a)] = 'di-a'; assert.equal(known(all, p, a), 'di-a'); assert.equal(known(all, p, c), 'di-a'); assert.equal(known(all, p, b), undefined)
+  assert.equal(twin(all, p, b, 'di-a'), 'A / DC-a'); assert.equal(twin(all, p, b, 'altra'), undefined); assert.equal(twin(all, p, c, 'di-a'), undefined)
+})
+test('colori dei gruppi', () => { const c = { A: 'rosso', 'A/B/C': 'blu', X: 'boh' }; assert.equal(tinta(c, 'A/B'), COLORI.rosso); assert.equal(tinta(c, 'A/B/C/D'), COLORI.blu); assert.equal(tinta(c, 'X/Y'), undefined); assert.equal(tinta(c, ''), undefined) })

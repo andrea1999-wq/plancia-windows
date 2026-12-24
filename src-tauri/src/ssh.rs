@@ -1,5 +1,5 @@
 //! Collegamenti SSH: identità del server, accesso, server ponte.
-use crate::{app::{App, Q}, tr, trace, vpn::{self, Route}, x11::X11};
+use crate::{app::{App, Q}, ident, tr, trace, vpn::{self, Route}, x11::X11};
 use russh::{Channel, ChannelOpenFailure, Preferred, cipher, client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse as Kbd}, kex, keys::{Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, agent::{AgentIdentity, client::AgentClient}, decode_secret_key, PublicKeyOrCertificate}, mac, MethodKind, MethodSet};
 use serde_json::{Value, json};
 use std::{borrow::Cow, sync::{Arc, Mutex}, time::Duration};
@@ -13,27 +13,29 @@ pub type Boxed = Box<dyn Stream>;
 pub fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
 /// Verifica l'identità del server al primo accesso e la blocca per i successivi (SSH e RDP).
-pub async fn trust(app: &App, win: &str, id: &str, label: &str, fp: &str, what: &str) -> bool {
-    let known = app.store.get(id); let old = known.as_ref().map(|k| s(k, "fingerprint")); if old == Some(fp) { return true }
+pub async fn trust(app: &App, win: &str, x: &Value, fp: &str, what: &str) -> bool {
+    let id = ident::own_id(x); let save = || if app.store.status() == "aperto" && let Err(e) = app.put(vec![json!({ "id": id, "type": "hostkey", "updatedAt": 0, "fingerprint": fp })]) { app.send("main", "notice", json!({ "message": tr!("L'identità di {0} non è stata salvata: la prossima volta sarà chiesta di nuovo. {1}", s(x, "name"), e), "bad": true })) };
+    let known = ident::known(app, x); let old = known.as_deref(); if old == Some(fp) { if app.store.get(&id).is_none() { save() } return true }
+    let label = &format!("{}:{}", s(x, "host"), x["port"]);
     let mut c = what.chars(); let up = c.next().map_or(String::new(), |x| x.to_uppercase().to_string()) + c.as_str();
     let q = match old {
         Some(old) => Q { title: tr!("ATTENZIONE: {0} di {1} è cambiata", what, label), danger: true, ok: tr!("Accetta la nuova identità"), text: Some(tr!("Prima: {0}\nAdesso: {1}\n\nÈ normale se il server è stato reinstallato o il certificato rinnovato. Altrimenti qualcuno potrebbe essersi messo in mezzo: annulla e controlla.", old, fp)), ..Q::default() },
         None => Q { title: tr!("Prima connessione a {0}", label), ok: tr!("Mi fido, continua"), text: Some(tr!("{0}:\n{1}\n\nSe puoi, confrontala con quella del server.", up, fp)), ..Q::default() },
     };
-    if app.ask(win, q).await.is_none() { return false }
-    if app.store.status() == "aperto" { let _ = app.put(vec![json!({ "id": id, "type": "hostkey", "updatedAt": 0, "fingerprint": fp })]); }
-    true
+    // Stesso indirizzo e stessa identità di un server salvato altrove: di solito vuol dire che risponde quello, non questo.
+    let q = match ident::twin(app, x, fp) { Some(n) => Q { danger: true, text: Some(tr!("ATTENZIONE: sta rispondendo il server già salvato come \"{0}\". Se \"{1}\" è un altro server, annulla: sei nella rete sbagliata.", n, s(x, "name")) + "\n\n" + q.text.as_deref().unwrap_or("")), ..q }, None => q };
+    if app.ask(win, q).await.is_none() { return false } save(); true
 }
 
 /// Canali che il server può aprire verso di noi: solo quelli chiesti (finestre X11, tunnel dal server).
 #[derive(Default)]
 pub struct Hooks { pub x11: Mutex<Option<Arc<X11>>>, pub back: Mutex<Option<mpsc::UnboundedSender<Boxed>>> }
-pub struct Client { app: &'static App, win: String, label: String, hooks: Arc<Hooks>, _alive: watch::Sender<()> }
+pub struct Client { app: &'static App, win: String, x: Value, hooks: Arc<Hooks>, _alive: watch::Sender<()> }
 impl client::Handler for Client {
     type Error = russh::Error;
     async fn check_server_key(&mut self, k: &PublicKeyOrCertificate) -> Result<bool, russh::Error> {
         let PublicKeyOrCertificate::PublicKey { key, .. } = k else { return Ok(false) }; let fp = key.fingerprint(HashAlg::Sha256).to_string();
-        Ok(trust(self.app, &self.win, &format!("hk:{}", self.label), &self.label, &fp, &tr!("la chiave SSH")).await)
+        Ok(trust(self.app, &self.win, &self.x, &fp, &tr!("la chiave SSH")).await)
     }
     async fn server_channel_open_x11(&mut self, c: Channel<client::Msg>, _: &str, _: u32, reply: client::ChannelOpenHandle, _: &mut client::Session) -> Result<(), russh::Error> {
         let x = self.hooks.x11.lock().unwrap().clone(); match x { Some(x) => { reply.accept().await; tokio::spawn(x.serve(Box::new(c.into_stream()))); } None => reply.reject(ChannelOpenFailure::AdministrativelyProhibited).await } Ok(())
@@ -100,13 +102,13 @@ pub async fn vpn_for(app: &'static App, win: &str, id: Option<&str>, to: &Value)
     let Some(v) = id else { return Ok(None) }; if !app.vpns.up(v) && app.store.get_as(v, "vpn").is_some_and(|x| x["always"] != true) && near(app, to).await { trace::note("vpn", "non serve: il server risponde già"); return Ok(None) } vpn::acquire(app, win, v).await.map(Some)
 }
 /// Il server si raggiunge già senza VPN? Non basta che qualcuno risponda: in un'altra rete lo stesso indirizzo può essere di un estraneo.
-/// Conta solo se l'identità è quella già salvata, e si controlla prima di mandare utente o password. Chi non ha un'identità passa dalla VPN.
+/// Conta solo se l'identità è quella già salvata per questa sessione, e si controlla prima di mandare utente o password. Chi non ha un'identità passa dalla VPN.
 async fn near(app: &'static App, x: &Value) -> bool {
     let (host, port, ssh) = (s(x, "host"), x["port"].as_u64().unwrap_or(if s(x, "kind") == "rdp" { 3389 } else { 22 }) as u16, matches!(s(x, "kind"), "ssh" | "sftp" | "mosh")); if !ssh && s(x, "kind") != "rdp" { return false }
-    let Some(known) = app.store.get_as(&format!("{}:{host}:{port}", if ssh { "hk" } else { "rdp" }), "hostkey") else { return false };
+    let Some(known) = ident::known(app, x) else { return false };
     let Ok(Ok(c)) = tokio::time::timeout(Duration::from_millis(1500), tcp(host, port)).await else { return false }; let sock: Boxed = Box::new(c);
     let look = async { if ssh { let seen = Arc::new(Mutex::new(None)); let _ = client::connect_stream(config(x["legacy"] == true), sock, Look(seen.clone())).await; let f = seen.lock().unwrap().take(); f } else { crate::rdp::identity(sock, host).await } };
-    tokio::time::timeout(Duration::from_secs(4), look).await.ok().flatten().is_some_and(|f| known["fingerprint"] == f)
+    tokio::time::timeout(Duration::from_secs(4), look).await.ok().flatten().is_some_and(|f| known == f)
 }
 /// Guarda la chiave del server e chiude subito.
 struct Look(Arc<Mutex<Option<String>>>);
@@ -143,7 +145,7 @@ impl Link {
         for hop in &chain {
             let (host, port) = (s(hop, "host"), hop["port"].as_u64().unwrap_or(22) as u16);
             let sock: Boxed = match hops.last() { None => first(&vpn, host, port).await?, Some(h) => forward(h, host, port).await? };
-            let (tx, rx) = watch::channel(()); gone = Some(rx); hops.push(Arc::new(connect(app, win, hop, sock, Client { app, win: win.into(), label: format!("{host}:{}", hop["port"]), hooks: hooks.clone(), _alive: tx }).await?));
+            let (tx, rx) = watch::channel(()); gone = Some(rx); hops.push(Arc::new(connect(app, win, hop, sock, Client { app, win: win.into(), x: hop.clone(), hooks: hooks.clone(), _alive: tx }).await?));
         }
         let h = hops.pop().unwrap(); Ok(Arc::new(Link { h, hops, hooks, gone: gone.unwrap(), _vpn: vpn }))
     }

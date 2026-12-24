@@ -53,7 +53,7 @@ struct Server { child: Child, file: PathBuf, display: u16 }
 impl Drop for Server { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); let _ = std::fs::remove_file(&self.file); TAKEN.lock().unwrap().remove(&self.display); } }
 pub struct X11 { app: &'static App, fake: Cookie, real: Cookie, clipboard: bool, server: Wait<Option<Server>>, closed: AtomicBool }
 impl X11 {
-    pub fn new(app: &'static App, clipboard: bool) -> Arc<Self> { Arc::new(Self { app, fake: vault::random(), real: vault::random(), clipboard, server: Wait::new(None), closed: false.into() }) }
+    pub fn new(app: &'static App, clipboard: bool) -> Result<Arc<Self>, String> { Ok(Arc::new(Self { app, fake: vault::random()?, real: vault::random()?, clipboard, server: Wait::new(None), closed: false.into() })) }
     pub fn cookie(&self) -> String { self.fake.iter().map(|b| format!("{b:02x}")).collect() }
     pub fn close(self: &Arc<Self>) { self.closed.store(true, SeqCst); let me = self.clone(); tokio::spawn(async move { me.server.lock().await.take() }); }
     pub async fn serve(self: Arc<Self>, ch: Boxed) { if let Err(m) = self.link(ch).await && !self.closed.load(SeqCst) { self.app.send("main", "notice", json!({ "message": m, "bad": true })) } }
@@ -67,8 +67,8 @@ impl X11 {
     async fn port(&self) -> Result<u16, String> {
         let mut g = self.server.lock().await; if let Some(s) = g.as_mut() { if matches!(s.child.try_wait(), Ok(None)) { return Ok(6000 + s.display) } g.take(); }
         let exe = xserver().ok_or_else(|| tr!("Per le finestre grafiche serve VcXsrv: si installa dalla scheda della sessione"))?;
-        let display = { let mut t = TAKEN.lock().unwrap(); let d = (60..100).find(|d| !t.contains(d) && std::net::TcpListener::bind(("127.0.0.1", 6000 + d)).is_ok()).ok_or_else(|| tr!("Nessuno schermo X11 libero"))?; t.insert(d); d };
-        let file = self.app.dir.join(format!("x11-{}", vault::hex::<6>())); let mut c = Command::new(exe); c.arg(format!(":{display}")).arg("-auth").arg(&file).args(["-listen", "tcp"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let mark = vault::hex::<6>()?; let display = { let mut t = TAKEN.lock().unwrap(); let d = (60..100).find(|d| !t.contains(d) && std::net::TcpListener::bind(("127.0.0.1", 6000 + d)).is_ok()).ok_or_else(|| tr!("Nessuno schermo X11 libero"))?; t.insert(d); d };
+        let file = self.app.dir.join(format!("x11-{mark}")); let mut c = Command::new(exe); c.arg(format!(":{display}")).arg("-auth").arg(&file).args(["-listen", "tcp"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         if cfg!(windows) { c.args(["-multiwindow", if self.clipboard { "-clipboard" } else { "-noclipboard" }, "-silent-dup-error", "-notrayicon", "-wgl"]); } else { c.args(["-screen", "0", "1024x700x24"]); }
         let no = |m: String| tr!("VcXsrv non si avvia ({0})", m); let child = crate::store::write_private(&file, &auth_file(display, &self.real)).and_then(|()| c.spawn()); let child = match child { Ok(c) => c, Err(e) => { TAKEN.lock().unwrap().remove(&display); let _ = std::fs::remove_file(&file); return Err(no(e.to_string())) } };
         let mut s = Server { child, file, display };

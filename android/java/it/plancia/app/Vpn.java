@@ -9,7 +9,8 @@ import java.util.concurrent.*;
 
 /** VPN dentro l'app, WireGuard e OpenVPN: si accende quando serve e si spegne quando nessuno la usa più. Il resto del telefono non passa di qui. */
 public final class Vpn {
-  public static final class Profile { public String name = "", conf = "", user = "", password = ""; public boolean wireguard, always, dns; }
+  /** Una VPN accesa vale solo per lo stesso profilo con lo stesso utente: due clienti possono avere la stessa configurazione e accessi diversi. */
+  public static final class Profile { public String id = "", name = "", conf = "", user = "", password = ""; public boolean wireguard, always, dns; String key() { return wireguard ? conf : String.join("\0", id, conf, user == null ? "" : user, password == null ? "" : password); } }
   /** Il motore (android/vpn/main.go), messo dal sistema tra le librerie dell'app: solo da lì Android permette di avviarlo. */
   public static volatile String program = "";
   /** Il programma ufficiale di OpenVPN, avviato dal motore, e la cartella privata per parlarsi. */
@@ -18,18 +19,19 @@ public final class Vpn {
   public static volatile int linger = 30;
   private static final Map<String, Vpn> LIVE = new HashMap<>();
   /** Una accensione alla volta per profilo; le altre VPN non aspettano chi sta scrivendo una password. */
-  private static final Map<String, Object> TURN = new ConcurrentHashMap<>(); private static final Set<Process> ALL = Collections.synchronizedSet(new HashSet<>());
+  private static final Map<String, Turn> TURN = new HashMap<>(); private static final class Turn { int waiting; } private static final Set<Process> ALL = Collections.synchronizedSet(new HashSet<>());
   private static final ScheduledExecutorService LATER = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "vpn"); t.setDaemon(true); return t; });
 
-  private final Profile p; private final Process engine; private final OutputStream life; private final String token; private final int port; private final boolean dns; private int uses;
+  private final Profile p; private final Process engine; private final OutputStream life; private final String token; private final int port; private final boolean dns; private final String key; private int uses, turn;
 
-  static boolean up(Profile p) { synchronized (LIVE) { Vpn v = LIVE.get(p.conf); return v != null && v.engine.isAlive(); } }
-  private static Vpn use(Profile p) { synchronized (LIVE) { Vpn v = LIVE.get(p.conf); if (v == null || !v.engine.isAlive()) return null; v.uses++; return v; } }
+  static boolean up(Profile p) { synchronized (LIVE) { Vpn v = LIVE.get(p.key()); return v != null && v.engine.isAlive(); } }
+  private static Vpn use(Profile p) { synchronized (LIVE) { Vpn v = LIVE.get(p.key()); if (v == null || !v.engine.isAlive()) return null; v.uses++; v.turn++; return v; } }
   static Vpn acquire(Profile p, Ssh.Ui ui) throws IOException {
-    synchronized (TURN.computeIfAbsent(p.conf, k -> new Object())) { Vpn v = use(p); if (v != null) return v; v = new Vpn(p, ui); synchronized (LIVE) { v.uses = 1; LIVE.put(p.conf, v); } return v; }
+    String k = p.key(); Turn t; synchronized (TURN) { t = TURN.computeIfAbsent(k, x -> new Turn()); t.waiting++; }
+    try { synchronized (t) { Vpn v = use(p); if (v != null) return v; v = new Vpn(p, ui); synchronized (LIVE) { v.uses = 1; LIVE.put(k, v); } return v; } } finally { synchronized (TURN) { if (--t.waiting == 0) TURN.remove(k); } }
   }
   void release() {
-    synchronized (LIVE) { if (--uses > 0) return; } LATER.schedule(() -> { synchronized (LIVE) { if (uses > 0) return; LIVE.remove(p.conf, this); } engine.destroy(); }, linger, TimeUnit.SECONDS);
+    int now; synchronized (LIVE) { if (--uses > 0) return; now = turn; } LATER.schedule(() -> { synchronized (LIVE) { if (uses > 0 || turn != now) return; LIVE.remove(key, this); } engine.destroy(); }, linger, TimeUnit.SECONDS);
   }
   static void stopAll() { synchronized (LIVE) { LIVE.clear(); } synchronized (ALL) { for (Process x : ALL) x.destroy(); ALL.clear(); } }
 
@@ -82,7 +84,7 @@ public final class Vpn {
     throw bad(p, T.r("si è chiusa da sola"));
   }
   private Vpn(Profile p, Ssh.Ui ui) throws IOException {
-    this.p = p; byte[] k = new byte[24]; new SecureRandom().nextBytes(k); StringBuilder t = new StringBuilder(); for (byte b : k) t.append(String.format("%02x", b)); token = t.toString();
+    this.p = p; key = p.key(); byte[] k = new byte[24]; new SecureRandom().nextBytes(k); StringBuilder t = new StringBuilder(); for (byte b : k) t.append(String.format("%02x", b)); token = t.toString();
     // Il motore non sa risolvere i nomi su Android: gli si dà già l'indirizzo.
     StringBuilder c = new StringBuilder("token=").append(token).append('\n');
     if (!p.wireguard) c.append("kind=openvpn\nprogram=").append(openvpn).append("\ndir=").append(dir).append("\nconfig=").append(b64(resolved(p))).append("\nuser=").append(b64(p.user)).append("\npassword=").append(b64(p.password)).append("\n\n");

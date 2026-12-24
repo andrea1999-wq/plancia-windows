@@ -5,12 +5,13 @@ import { basicSetup, EditorView } from 'codemirror'
 import { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { classify, exposes } from '../shared/risk'
-import { addTab, AskQ, attempt, AuditRow, call, groupsOf, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, toast, ui, useUi } from './lib'
+import { addTab, AskQ, attempt, AuditRow, call, groupsOf, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, tinted, toast, ui, useUi } from './lib'
 import { Icon, Logo } from './icons'
 import { available, type Kind, kindOf, target } from './kinds'
 import { activeSsh, importVpn, RISK } from './tools'
 import { getLang, LANGS, tr, trs } from '../shared/i18n'
 import type { Risk } from '../shared/types'
+import { type Colore, COLORI, tinta } from '../shared/colori'
 
 const close = () => set({ modal: null })
 export function Modal({ title, icon, wide, onClose = close, children, foot }: { title: string; icon?: string; wide?: boolean; onClose?: () => void; children: ComponentChildren; foot?: ComponentChildren }) {
@@ -65,22 +66,25 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
     {is('mosh') && <p class="hint">{app!.platform === 'win32' ? tr`Serve mosh sul server e dentro WSL.` : <>{tr`Serve mosh sul server e su questo PC.`} {setup('mosh', 'Mosh')}</>}</p>}{is('xdmcp') && app!.platform !== 'win32' && <p class="hint">{tr`Usa Xephyr.`} {setup('xephyr', 'Xephyr')}</p>}
     {!is('wsl', 'seriale') && <Field label="VPN" hint={f.vpnId ? tr`Plancia l'accende solo se serve e la spegne da sola` : undefined}><div class="inline"><select value={f.vpnId ?? ''} onChange={e => up({ vpnId: e.currentTarget.value })}><option value="">{tr`Nessuna`}</option>{app!.vpns.map(v => <option value={v.id}>{v.name} ({v.kind === 'wireguard' ? 'WireGuard' : 'OpenVPN'})</option>)}</select><button class="btn" onClick={() => attempt(async () => { const id = await importVpn(); if (id) up({ vpnId: id }) })}>{tr`Importa…`}</button></div></Field>}
     {!is('wsl', 'seriale', 'mosh', 'xdmcp') && <Field label={tr`Passa prima da un altro server SSH`} hint={tr`Solo se questo server si raggiunge unicamente da un altro (server ponte)`}><select value={f.jumpId ?? ''} onChange={e => up({ jumpId: e.currentTarget.value })}><option value="">{tr`No, collegati direttamente`}</option>{app!.sessions.filter(x => x.kind === 'ssh' && x.id !== s.id).map(x => <option value={x.id}>{x.name} ({x.host})</option>)}</select></Field>}
-    {(ssh || rdp) && <details class="more" open={!!(s.legacy || s.x11)}><summary>{tr`Altre opzioni`}</summary>
+    {(ssh || rdp || is('vnc')) && <details class="more" open={!!(s.legacy || s.x11 || s.noClip)}><summary>{tr`Altre opzioni`}</summary>
       {is('ssh') && <><label class="check"><input type="checkbox" checked={!!f.x11} onChange={e => up({ x11: e.currentTarget.checked })} />{tr`Mostra le finestre grafiche del server (X11)`}</label>
         {f.x11 && app!.platform !== 'win32' && <p class="hint">{app!.x11 ? tr`Solo per server di cui ti fidi: potrà vedere le altre finestre X11 e gli appunti di questo PC` : tr`Su questo PC non trovo uno schermo X11 (DISPLAY).`}</p>}
         {f.x11 && app!.platform === 'win32' && <label class="check sub"><input type="checkbox" checked={!!f.x11Clipboard} onChange={e => up({ x11Clipboard: e.currentTarget.checked })} />{tr`Condividi gli appunti con quelle finestre`}<small>{tr`Il server potrà leggere quello che copi, password comprese`}</small></label>}
         {f.x11 && app!.platform === 'win32' && !app!.x11 && <p class="hint">{tr`Serve VcXsrv, gratuito.`} {setup('vcxsrv', 'VcXsrv')}</p>}</>}
-      <label class="check"><input type="checkbox" checked={!!f.legacy} onChange={e => up({ legacy: e.currentTarget.checked })} />{tr`Permetti cifrature vecchie`}<small>{rdp ? tr`Solo per Windows fino al 2008 R2 (TLS 1.0)` : tr`Solo per switch e apparati datati (SHA-1, CBC)`}</small></label></details>}
+      {!ssh && <label class="check"><input type="checkbox" checked={!f.noClip} onChange={e => up({ noClip: !e.currentTarget.checked })} />{tr`Condividi gli appunti`}<small>{rdp ? tr`Il server potrà leggere quello che copi, password comprese` : tr`Quello che copi qui parte solo quando incolli nel desktop remoto`}</small></label>}
+      {!is('vnc') && <label class="check"><input type="checkbox" checked={!!f.legacy} onChange={e => up({ legacy: e.currentTarget.checked })} />{tr`Permetti cifrature vecchie`}<small>{rdp ? tr`Solo per Windows fino al 2008 R2 (TLS 1.0)` : tr`Solo per switch e apparati datati (SHA-1, CBC)`}</small></label>}</details>}
     <Field label={tr`Note`}><textarea rows={2} {...txt('notes')} /></Field>{err && <p class="err">{err}</p>}
   </Modal>
 }
 
+const hueName = (c: string) => ({ rosso: tr`Rosso`, arancio: tr`Arancio`, giallo: tr`Giallo`, verde: tr`Verde`, acqua: tr`Acqua`, blu: tr`Blu`, viola: tr`Viola`, rosa: tr`Rosa` } as Record<string, string>)[c]
 export function GroupEditor({ path, parent = '' }: { path: string; parent?: string }) {
-  const { app } = useUi(), up = (p: string) => p.split('/').slice(0, -1).join('/'), [name, setName] = useState(path.split('/').at(-1)!), [into, setInto] = useState(path ? up(path) : parent), [err, setErr] = useState('')
-  const save = () => call('groupSave', path, name.trim() && `${into}/${name}`).then(close, e => setErr(e.message))
+  const { app } = useUi(), up = (p: string) => p.split('/').slice(0, -1).join('/'), [name, setName] = useState(path.split('/').at(-1)!), [into, setInto] = useState(path ? up(path) : parent), [err, setErr] = useState(''), [color, setColor] = useState(app!.colors[path] ?? ''), above = tinta(app!.colors, into)
+  const save = () => call('groupSave', path, name.trim() && `${into}/${name}`, color || (path ? '' : null)).then(close, e => setErr(e.message))
   return <Modal title={path ? tr`Modifica gruppo` : tr`Nuovo gruppo`} icon="folder" foot={<>{path && <button class="btn ghost red-t" onClick={() => attempt(async () => { if (await call('groupDelete', path)) close() })}>{tr`Elimina`}</button>}<span class="grow" /><button class="btn main" onClick={save}>{tr`Salva`}</button></>}>
     <Field label={tr`Nome`}><input autoFocus placeholder={tr`es. Lavoro, Casa, Italia`} value={name} onInput={e => setName(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') void save() }} /></Field>
-    <Field label={tr`Dentro il gruppo`}><select value={into} onChange={e => setInto(e.currentTarget.value)}><option value="">{tr`Nessuno, sta in cima`}</option>{groupsOf(app!).filter(g => !path || g !== path && !g.startsWith(path + '/')).map(g => <option value={g}>{g.replaceAll('/', ' / ')}</option>)}</select></Field>{err && <p class="err">{err}</p>}
+    <Field label={tr`Dentro il gruppo`}><select value={into} onChange={e => setInto(e.currentTarget.value)}><option value="">{tr`Nessuno, sta in cima`}</option>{groupsOf(app!).filter(g => !path || g !== path && !g.startsWith(path + '/')).map(g => <option value={g}>{g.replaceAll('/', ' / ')}</option>)}</select></Field>
+    <div class="field"><span>{tr`Colore`}</span><div class="hues" role="radiogroup" aria-label={tr`Colore`}>{['', ...Object.keys(COLORI)].map(c => <button type="button" role="radio" aria-checked={color === c} title={c ? hueName(c) : above ? tr`Come il gruppo che lo contiene` : tr`Nessuno`} class={c ? '' : 'none'} style={tinted(c ? COLORI[c as Colore] : above)} onClick={() => setColor(c)} />)}</div><small>{tr`Si vede nell'elenco, sulle schede e nelle finestre dei suoi server`}</small></div>{err && <p class="err">{err}</p>}
   </Modal>
 }
 function Updates() {
@@ -136,10 +140,10 @@ export function InfoView() {
 }
 
 export function AuditView() {
-  const [d, setD] = useState<{ rows: AuditRow[]; broken: number } | null>(null), [q, setQ] = useState('')
+  const [d, setD] = useState<{ rows: AuditRow[]; broken: number; waiting: number } | null>(null), [q, setQ] = useState('')
   useEffect(() => { void attempt(async () => setD(await call('audit'))) }, [])
   const rows = d?.rows.filter(r => !q || JSON.stringify(r).toLowerCase().includes(q.toLowerCase()))
-  return <Modal title={tr`Registro AI`} icon="list" wide foot={<><span class={'muted' + (d && d.broken >= 0 ? ' red-t' : '')}>{!d ? '' : d.broken < 0 ? tr`Registro integro` : tr`Registro alterato dalla riga ${d.broken + 1}`}</span><span class="grow" /><button class="btn" onClick={() => attempt(async () => { if (await call('auditExport')) toast(tr`Registro esportato`) })}>{tr`Esporta per Excel`}</button></>}>
+  return <Modal title={tr`Registro AI`} icon="list" wide foot={<><span class={'muted' + (d && d.broken >= 0 ? ' red-t' : '')}>{!d ? '' : d.broken < 0 ? tr`Registro integro` : tr`Registro alterato dalla riga ${d.broken + 1}`}</span>{!!d?.waiting && <span class="red-t">{tr`${d.waiting} righe solo in memoria: il disco non le accetta`}</span>}<span class="grow" /><button class="btn" onClick={() => attempt(async () => { if (await call('auditExport')) toast(tr`Registro esportato`) })}>{tr`Esporta per Excel`}</button></>}>
     <input class="filter" placeholder={tr`Filtra per server, comando, data…`} value={q} onInput={e => setQ(e.currentTarget.value)} />
     <div class="audit">{rows?.map(r => <div class="arow" key={r.hash}><time>{new Date(r.at).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'medium' })}</time><div><p><b>{logged(r.action)}</b> · {trs(r.client)} · {r.host}{r.risk && <span class={'risk ' + r.risk}>{RISK()[r.risk as Risk] ?? r.risk}</span>}</p>{r.command && <code>{r.command}</code>}{(r.reason || r.outcome) && <small>{[r.reason, r.outcome && logged(r.outcome)].filter(Boolean).join(' · ')}</small>}</div></div>)}{rows && !rows.length && <p class="empty">{tr`Ancora nessuna attività dell'AI.`}</p>}</div>
   </Modal>
@@ -161,7 +165,7 @@ export function FileEditor({ m }: { m: { tabId: string; path: string; text: stri
 export function Palette() {
   const { app } = useUi(), [q, setQ] = useState(''), [i, setI] = useState(0)
   const all = useMemo(() => [
-    ...app!.sessions.map(s => ({ icon: kindOf(s.kind).icon, label: s.name, sub: `${s.folder ? s.folder + ' · ' : ''}${target(s)}`, run: () => openSession(s) })),
+    ...app!.sessions.map(s => ({ hue: tinta(app!.colors, s.folder), icon: kindOf(s.kind).icon, label: s.name, sub: `${s.folder ? s.folder + ' · ' : ''}${target(s)}`, run: () => openSession(s) })),
     { icon: 'plus', label: tr`Nuova sessione`, sub: tr`Ctrl+N`, run: () => set({ modal: { type: 'session' } }) }, { icon: 'folderPlus', label: tr`Nuovo gruppo`, sub: '', run: () => set({ modal: { type: 'group', path: '' } }) }, { icon: 'terminal', label: tr`Terminale locale`, sub: tr`Questo PC`, run: () => addTab({ kind: 'local', title: tr`Locale`, sub: tr`questo PC` }) },
     { icon: 'gauge', label: tr`Dashboard`, sub: tr`stato dei server`, run: () => set({ modal: null, dash: activeSsh()?.id ?? '' }) }, { icon: 'split', label: tr`Dividi schermo`, sub: tr`Ctrl+Maiusc+D`, run: () => { close(); split() } }, { icon: 'spark', label: tr`Pannello AI`, sub: tr`Ctrl+Maiusc+A`, run: () => set({ modal: null, aiOpen: true }) }, { icon: 'tunnel', label: tr`Tunnel`, sub: '', run: () => set({ modal: { type: 'tunnels' } }) }, { icon: 'shield', label: 'VPN', sub: '', run: () => set({ modal: { type: 'vpn' } }) }, { icon: 'code', label: tr`Comandi salvati`, sub: '', run: () => set({ modal: { type: 'snippets', tabId: activeSsh()?.id } }) }, { icon: 'send', label: tr`Invia a più server`, sub: tr`Ctrl+Maiusc+M`, run: () => set({ modal: { type: 'multi' } }) },
     ...app!.snippets.map(c => ({ icon: 'code', label: c.name, sub: c.command.split('\n')[0], run: () => set({ modal: { type: 'snippets', tabId: activeSsh()?.id } }) })), { icon: 'list', label: tr`Registro AI`, sub: '', run: () => set({ modal: { type: 'audit' } }) }, { icon: 'info', label: tr`Informazioni`, sub: tr`Versione, proprietario e licenze`, run: () => set({ modal: { type: 'info' } }) }, { icon: 'gear', label: tr`Impostazioni`, sub: '', run: () => set({ modal: { type: 'settings' } }) }, { icon: 'lock', label: tr`Blocca Plancia`, sub: '', run: () => { close(); void call('lock') } },
@@ -169,7 +173,7 @@ export function Palette() {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean), hits = all.filter(a => words.every(w => `${a.label} ${a.sub}`.toLowerCase().includes(w))).slice(0, 50), n = Math.min(i, hits.length - 1)
   return <div class="veil pal" onMouseDown={e => { if (e.target === e.currentTarget) close() }}><div class="palette" role="dialog" aria-label={tr`Ricerca rapida`}>
     <div class="pal-in"><Icon n="search" s={18} /><input autoFocus ref={e => { if (!q) e?.focus() }} placeholder={tr`Cerca un server o un'azione`} value={q} onInput={e => { setQ(e.currentTarget.value); setI(0) }} onKeyDown={e => { if (e.key === 'ArrowDown') { e.preventDefault(); setI(Math.min(n + 1, hits.length - 1)) } if (e.key === 'ArrowUp') { e.preventDefault(); setI(Math.max(n - 1, 0)) } if (e.key === 'Enter') hits[n]?.run(); if (e.key === 'Escape') close() }} /></div>
-    <div class="pal-list">{hits.map((h, k) => <button key={k} ref={e => { if (k === n) e?.scrollIntoView({ block: 'nearest' }) }} class={k === n ? 'on' : ''} onMouseMove={() => setI(k)} onClick={h.run}><Icon n={h.icon} /><b>{h.label}</b><small>{h.sub}</small></button>)}{!hits.length && <p class="empty">{tr`Nessun risultato`}</p>}</div>
+    <div class="pal-list">{hits.map((h, k) => <button key={k} ref={e => { if (k === n) e?.scrollIntoView({ block: 'nearest' }) }} class={k === n ? 'on' : ''} style={tinted((h as any).hue)} onMouseMove={() => setI(k)} onClick={h.run}><Icon n={h.icon} /><b>{h.label}</b>{(h as any).hue && <i class="blob" />}<small>{h.sub}</small></button>)}{!hits.length && <p class="empty">{tr`Nessun risultato`}</p>}</div>
   </div></div>
 }
 

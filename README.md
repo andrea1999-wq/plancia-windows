@@ -4,9 +4,9 @@
 
 A modern remote client for Windows and Linux, in the spirit of MobaXterm, with an Android companion app. Interface in English, German and Italian.
 
-- **Sessions**: SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, serial, WSL and web pages, sorted in groups
+- **Sessions**: SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, serial, WSL and web pages, sorted in groups, each with its own colour
 - **Built-in VPN**: WireGuard and OpenVPN profiles per session, switched on only when the server does not answer directly
-- **RDP** in its own window, across several monitors, with clipboard
+- **RDP** in its own window, across several monitors, with the clipboard shared only where you want
 - **Server dashboard**: CPU, memory, temperatures, disks, network and services over the SSH connection you already have, nothing to install on the server
 - **AI panel**: Claude Code and Codex with your own account; they see only the sessions you allow and every command needs your approval
 - **MCP server**: use the same sessions from Claude Code, Claude Desktop, Codex or any other MCP client ([how](MCP.md))

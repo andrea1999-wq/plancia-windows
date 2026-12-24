@@ -7,6 +7,8 @@ export interface Session extends Base {
   /** Permette cifrature superate: solo per apparati che non ne hanno altre. */
   legacy?: boolean
   x11?: boolean; x11Clipboard?: boolean
+  /** RDP e VNC: gli appunti di questo PC restano fuori dal desktop remoto. */
+  noClip?: boolean
   /** VPN da usare quando il server non si raggiunge direttamente. */
   vpnId?: string
   /** Solo RDP: misura fissa "1920x1080". Assente = segue la finestra. */
@@ -20,6 +22,7 @@ export interface Session extends Base {
   url?: string
 }
 export interface SshKey extends Base { type: 'key'; name: string; privateKey: string; passphrase?: string }
+/** Identità accettata. L'id dice di quale sessione è (src/shared/identita.ts). */
 export interface HostKey extends Base { type: 'hostkey'; fingerprint: string }
 export interface Tunnel extends Base { type: 'tunnel'; name: string; sessionId: string; kind: 'locale' | 'remoto' | 'dinamico'; listenPort: number; host: string; port: number; auto: boolean }
 export interface Snippet extends Base { type: 'snippet'; name: string; folder: string; command: string }
@@ -32,7 +35,7 @@ export type PublicVpn = Omit<Vpn, 'config' | 'password'> & { hasPassword: boolea
 /** Chiave GitHub usata fino alla 0.3.0: non serve più, resta solo negli archivi che ce l'hanno. */
 export interface UpdateToken extends Base { type: 'gettone'; token: string }
 /** Gruppo di server creato dall'utente: serve per tenerlo anche quando è vuoto. L'appartenenza sta in Session.folder ("Lavoro/Italia"). */
-export interface Group extends Base { type: 'gruppo'; path: string }
+export interface Group extends Base { type: 'gruppo'; path: string; /** Nome del colore (src/shared/colori.ts). Assente = quello del gruppo che lo contiene. */ color?: string }
 export type Item = Group | Session | SshKey | HostKey | Tunnel | Snippet | Seal | UpdateToken | Vpn
 export interface Doc { items: Item[] }
 

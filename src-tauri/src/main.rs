@@ -1,12 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Plancia: comandi dell'interfaccia e finestre.
-mod ai; mod app; mod audit; mod clip; mod desk; mod ext; mod files; mod ftp; mod guard; mod i18n; mod lines; mod mcp; mod mirror; mod moba; mod mon; mod rdp; mod risk; mod s3; mod ssh; mod store; mod term; mod trace; mod tunnels; mod update; mod vault; mod vpn; mod vpnconf; mod x11;
+mod ai; mod app; mod audit; mod clip; mod desk; mod ext; mod files; mod ftp; mod guard; mod i18n; mod ident; mod lines; mod mcp; mod mirror; mod moba; mod mon; mod rdp; mod risk; mod s3; mod ssh; mod store; mod term; mod trace; mod tunnels; mod update; mod vault; mod vpn; mod vpnconf; mod x11;
 use app::{App, Q, defaults, invalid, test};
 use serde_json::{Value, json};
 use tokio_rustls::rustls;
 use risk::{classify, hidden, redact};
 use ssh::s;
-use std::{collections::BTreeSet, path::{Path, PathBuf}, sync::{OnceLock, atomic::Ordering::SeqCst}, time::Duration};
+use std::{collections::BTreeSet, path::{Path, PathBuf}, sync::{OnceLock, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
 use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -36,8 +36,17 @@ fn regroup(from: &str, to: &str, keep: bool) -> Result<(), String> {
     let mv = |p: &str| format!("{to}{}", &p[from.len()..]).trim_start_matches('/').to_string(); let old: Vec<Value> = app().store.items("gruppo").into_iter().filter(|g| inside(s(g, "path"), from)).collect();
     let mut now: Vec<Value> = app().store.items("session").into_iter().filter(|x| inside(s(x, "folder"), from)).collect(); for x in &mut now { x["folder"] = json!(mv(s(x, "folder"))) }
     let mut next: BTreeSet<String> = old.iter().map(|g| mv(s(g, "path"))).chain(now.iter().map(|x| s(x, "folder").to_string())).collect(); if keep { next.insert(to.into()); }
-    now.extend(group_items(next.clone())); if !now.is_empty() { app().put(now)? }
+    let mut new = group_items(next.clone()); for n in &mut new { if let Some(g) = old.iter().find(|g| (keep || s(g, "path") != from) && mv(s(g, "path")) == s(n, "path") && g["color"].is_string()) { n["color"] = g["color"].clone() } }
+    now.extend(new); if !now.is_empty() { app().put(now)? }
     for g in old { if !next.contains(s(&g, "path")) { app().remove(s(&g, "id"))? } } Ok(())
+}
+
+/// Nomi dei colori: le tinte stanno in src/shared/colori.ts.
+const COLOURS: [&str; 8] = ["rosso", "arancio", "giallo", "verde", "acqua", "blu", "viola", "rosa"];
+/// Vuoto = nessun colore suo: prende quello del gruppo che lo contiene.
+fn colour(path: &str, c: &str) -> Result<(), String> {
+    if !c.is_empty() && !COLOURS.contains(&c) { return Err(invalid()) } let Some(mut g) = app().store.get_as(&format!("gruppo:{path}"), "gruppo") else { return Ok(()) };
+    if s(&g, "color") == c { return Ok(()) } if c.is_empty() { g.as_object_mut().unwrap().shift_remove("color"); } else { g["color"] = json!(c) } app().put(vec![g])
 }
 
 // ---------- sessioni e chiavi ----------
@@ -66,7 +75,7 @@ fn session_save(v: &Value) -> R {
     for (k, x) in json!({ "updatedAt": 0, "kind": kind, "name": if name.is_empty() { host.clone() } else { name }, "folder": folder, "host": host, "port": port, "user": text(&v["user"], 500)?, "domain": opt(text(&v["domain"], 500)?),
         "auth": if ssh && ["key", "agent"].contains(&s(v, "auth")) { s(v, "auth") } else { "password" }, "keyId": opt(text(&v["keyId"], 500)?), "jumpId": if s(v, "jumpId") == id || matches!(kind, "mosh" | "xdmcp" | "wsl" | "seriale") { Value::Null } else { opt(text(&v["jumpId"], 500)?) }, "vpnId": if !matches!(kind, "wsl" | "seriale") && a.store.get_as(s(v, "vpnId"), "vpn").is_some() { v["vpnId"].clone() } else { Value::Null },
         "notes": opt(text(&v["notes"], 5000)?), "password": password, "legacy": flag(v["legacy"] == true), "x11": flag(kind == "ssh" && v["x11"] == true), "x11Clipboard": flag(kind == "ssh" && v["x11"] == true && v["x11Clipboard"] == true), "size": if rdp { good_size(&v["size"]) } else { Value::Null } }).as_object().unwrap().iter().chain(more.as_object().unwrap()) { n[k] = x.clone() }
-    let mut all = vec![clean(n)]; all.extend(group_items([folder])); a.put(all)?; Ok(json!(id))
+    n["noClip"] = flag(matches!(kind, "rdp" | "vnc") && v["noClip"] == true); let mut all = vec![clean(n)]; all.extend(group_items([folder])); a.put(all)?; Ok(json!(id))
 }
 pub fn read_key(f: &Path) -> Result<Value, String> {
     if std::fs::metadata(f).map_err(|e| e.to_string())?.len() > 65536 { return Err(tr!("Il file non sembra una chiave SSH")) }
@@ -79,6 +88,8 @@ async fn pick(title: String, folder: bool, filter: Option<(String, &'static [&'s
 }
 
 // ---------- appunti ----------
+/// Vero se questa sessione può leggere e cambiare gli appunti del PC.
+fn shares(id: &str) -> bool { app().store.get_as(id, "session").is_none_or(|x| x["noClip"] != true) }
 async fn paste(bracketed: bool) -> R {
     let t: String = heavy(|| clip::with(|c| c.get_text())).await.unwrap_or_default().replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| matches!(c, '\t' | '\n') || !c.is_control()).collect(); let l: Vec<&str> = t.trim_end().split('\n').collect(); let n = l.len();
     if !bracketed && (n > 1 || t.ends_with('\n')) {
@@ -113,9 +124,19 @@ async fn rdp_start(win: &str, id: &str) -> R {
 }
 
 // ---------- comandi dell'interfaccia ----------
-async fn opened() -> R { app().touch(); app().push(); heavy(|| { if app().store.sync() { app().push() } audit::seal(app(), true) }).await; tunnels::autostart(app()); tokio::spawn(app().updater.check(app(), true)); OK }
-/// Chiude tunnel e VPN prima di uscire.
-fn quit() { mcp::stop(app()); app().tunnels.stop_all(); app().vpns.stop_all(); std::thread::sleep(Duration::from_millis(300)); app().h.exit(0) }
+async fn opened() -> R { app().touch(); app().push();
+    // Se kDrive non risponde l'archivio di questo PC si usa lo stesso: la lettura finisce per conto suo.
+    let _ = tokio::time::timeout(Duration::from_secs(10), tokio::spawn(heavy(|| { if app().store.sync() { app().push() } audit::seal(app(), true) }))).await; tunnels::autostart(app()); tokio::spawn(app().updater.check(app(), true)); OK }
+/// Chiude tunnel e VPN prima di uscire, e aspetta che i programmi delle VPN abbiano rimesso a posto le rotte.
+fn quit() {
+    static GOING: AtomicBool = AtomicBool::new(false); if GOING.swap(true, SeqCst) { return } let p = app(); for w in p.h.webview_windows().values() { let _ = w.hide(); } mcp::stop(p); p.drops.clear(); p.tunnels.stop_all(); p.vpns.stop_all();
+    tauri::async_runtime::spawn(async move { p.vpns.quiet().await; let _ = tokio::time::timeout(Duration::from_secs(2), tokio::spawn(heavy(|| app().audit.retry()))).await; p.h.exit(0) });
+}
+/// Quello che si interrompe chiudendo Plancia, in parole.
+fn running() -> Vec<String> {
+    let p = app(); let n = p.tabs.lock().unwrap().values().filter(|t| t.alive.load(SeqCst)).count(); let k = p.h.webview_windows().keys().filter(|k| k.starts_with("desk-")).count().max(p.rdp.live.load(SeqCst)); let m = p.tunnels.active(); let mut l = vec![];
+    match n { 0 => {} 1 => l.push(tr!("1 sessione")), n => l.push(tr!("{0} sessioni", n)) } match k { 0 => {} 1 => l.push(tr!("1 desktop remoto")), k => l.push(tr!("{0} desktop remoti", k)) } if m > 0 { l.push(tr!("{0} tunnel", m)) } l
+}
 async fn run(win: &str, m: &str, a: &[Value]) -> R {
     let p = app(); let (a0, a1) = (arg(a, 0).to_string(), arg(a, 1).to_string()); let v = a.first().unwrap_or(&Value::Null);
     if m == "testOut" && test("PLANCIA_TEST").is_some() { println!("@@{}", json!([a0, a1])); return OK }
@@ -130,7 +151,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
     }
     Ok(match m {
         "lock" => { p.lock(); Value::Null }
-        "password" => { heavy(move || p.store.change_password(&a0, &a1)).await?; Value::Null }
+        "password" => { let n = heavy(move || p.store.change_password(&a0, &a1)).await?; if n > 0 { p.send("main", "notice", json!({ "message": tr!("Password cambiata. {0} copie di backup però non si leggono o hanno ancora la password di prima", n), "bad": true })) } Value::Null }
         "answer" => { p.answer(win, &a0, a.get(1).and_then(|x| serde_json::from_value(x.clone()).ok())); Value::Null }
         "settings" => { let d = defaults(); p.set(|o| for (k, x) in v.as_object().into_iter().flatten() { if k != "syncFile" && k != "desks" && k != "mcp" && d.get(k).is_some_and(|y| std::mem::discriminant(y) == std::mem::discriminant(x)) { o.insert(k.clone(), x.clone()); } })?; p.apply_lang(); p.push(); Value::Null }
         "syncPick" => { if let Some(f) = pick(tr!("Scegli una cartella dentro kDrive"), true, None).await { sync_to(f.join("archivio.plancia").to_string_lossy().into_owned()).await? } Value::Null }
@@ -145,7 +166,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "sessionSave" => session_save(v)?,
         "sessionMove" => { let mut x = p.store.get_as(&a0, "session").ok_or_else(|| tr!("Sessione non trovata"))?; let (to, from) = (group_path(&a1), s(&x, "folder").to_string()); if to != from { x["folder"] = json!(to); let mut l = vec![x]; l.extend(group_items([to, from])); p.put(l)? } Value::Null }
         // Primo valore vuoto = gruppo nuovo.
-        "groupSave" => { let (from, to) = (group_path(&a0), group_path(&a1)); if to.is_empty() { return Err(tr!("Scrivi il nome del gruppo")) } if from != to { if from.is_empty() { let l = group_items([to]); if !l.is_empty() { p.put(l)? } } else if inside(&to, &from) { return Err(tr!("Un gruppo non può stare dentro se stesso")) } else { regroup(&from, &to, true)? } } Value::Null }
+        "groupSave" => { let (from, to) = (group_path(&a0), group_path(&a1)); if to.is_empty() { return Err(tr!("Scrivi il nome del gruppo")) } if from != to { if from.is_empty() { let l = group_items([to.clone()]); if !l.is_empty() { p.put(l)? } } else if inside(&to, &from) { return Err(tr!("Un gruppo non può stare dentro se stesso")) } else { regroup(&from, &to, true)? } } if let Some(c) = a.get(2).and_then(Value::as_str) { colour(&to, c)? } Value::Null }
         "groupDelete" => { let g = group_path(&a0); if g.is_empty() || !p.confirm(tr!("Eliminare il gruppo {0}?", g), tr!("I server non si cancellano: passano al gruppo superiore."), tr!("Elimina"), true).await { return Ok(json!(false)) } regroup(&g, g.rsplit_once('/').map_or("", |x| x.0), false)?; json!(true) }
         "sessionDelete" => { if let Some(t) = p.store.items("tunnel").iter().find(|t| t["sessionId"] == a0) { return Err(tr!("Usata dal tunnel \"{0}\": elimina prima quello", s(t, "name"))) } p.remove(&a0)?; Value::Null }
         "keyImport" => { let Some(f) = pick(tr!("Scegli la chiave privata"), false, None).await else { return OK }; let k = read_key(&f)?; let id = k["id"].clone(); p.put(vec![k])?; id }
@@ -159,21 +180,22 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "monStop" => { if let Some(t) = tab(&a0) { t.mons.stop(if a.get(1) == Some(&json!(true)) { mon::What::Detail } else { mon::What::Base }) } Value::Null }
         "openLocal" => { let (c, r) = size(a, 1); term::open_local(p, a0, c, r, arg(a, 3))?; Value::Null }
         "openAgent" => { let (c, r) = size(a, 2); ai::open(p, a0, &a1, c, r).await?; Value::Null }
-        "write" => { if let Some(t) = tab(&a0) { t.send(Op::Write(a1.into_bytes())) } Value::Null }
-        "resize" => { let (c, r) = size(a, 1); if let Some(t) = tab(&a0) { t.send(Op::Resize(c, r)) } Value::Null }
-        "close" => { ai::not_opened(p, &a0, "scheda chiusa"); let t = p.tabs.lock().unwrap().remove(&a0); if let Some(t) = t { ai::drop_tab(p, &a0); t.close().await } Value::Null }
+        "write" => { if let Some(t) = tab(&a0) && !t.send(Op::Write(a1.into_bytes())) && t.alive.load(SeqCst) { p.send("main", "notice", json!({ "message": tr!("{0} non sta ricevendo: il testo incollato non è partito", t.name), "bad": true })) } Value::Null }
+        "resize" => { let (c, r) = size(a, 1); if let Some(t) = tab(&a0) { t.send(Op::Resize(c, r)); } Value::Null }
+        "close" => { ai::not_opened(p, &a0, "scheda chiusa"); p.drops.drop_tab(&a0).await; let t = p.tabs.lock().unwrap().remove(&a0); if let Some(t) = t { ai::drop_tab(p, &a0); t.close().await } Value::Null }
         "openSession" => { let (c, r) = size(a, 2); lines::open(p, a0, &a1, c, r).await?; Value::Null } "openFiles" => { term::open_files(p, a0, &a1).await?; Value::Null } "openExternal" => { ext::open(p, &a0).await?; Value::Null }
         "serialPorts" => json!(heavy(lines::ports).await), "wslList" => json!(lines::distros().await),
         "rdp" => rdp_start(win, &a0).await?,
         "vnc" => { let x = p.store.get_as(&a0, "session").filter(|x| x["kind"] == "vnc").ok_or_else(|| tr!("Sessione non trovata"))?; let (user, password) = (x["user"].clone(), x["password"].clone()); let (url, token) = rdp::ticket(p, x).await?; json!({ "url": format!("{url}vnc/{token}"), "user": user, "password": password }) }
-        "vncTrust" => { let x = p.store.get_as(&a0, "session").ok_or_else(|| tr!("Sessione non trovata"))?; let label = format!("{}:{}", s(&x, "host"), x["port"]); json!(ssh::trust(p, win, &format!("vnc:{label}"), &label, &rdp::fingerprint(a1.as_bytes()), &tr!("la chiave del server VNC")).await) }
-        "vncCopy" => { if a1.len() < 5 << 20 { heavy(move || clip::with(|c| c.set_text(a1))).await; } Value::Null } "vncPaste" => json!(heavy(|| clip::with(|c| c.get_text())).await.filter(|t| t.len() < 1 << 20)),
+        "vncTrust" => { let x = p.store.get_as(&a0, "session").ok_or_else(|| tr!("Sessione non trovata"))?; json!(ssh::trust(p, win, &x, &rdp::fingerprint(a1.as_bytes()), &tr!("la chiave del server VNC")).await) }
+        "vncCopy" => { if shares(&a0) && a1.len() < 5 << 20 { heavy(move || clip::with(|c| c.set_text(a1))).await; } Value::Null } "vncPaste" => if !shares(&a0) { Value::Null } else { json!(heavy(|| clip::with(|c| c.get_text())).await.filter(|t| t.len() < 1 << 20)) },
+        "clipGet" | "clipSet" if !shares(&a0) => Value::Null,
         "clipGet" => heavy(move || clip::read(&a1)).await, "clipSet" => { let v = a.get(1).cloned().unwrap_or(Value::Null); heavy(move || clip::write(&v)).await; Value::Null }
         "vncLogin" => vnc_login(win, &a0, a.get(1) == Some(&json!(true))).await?,
         "rdpSize" => { if let Some(mut x) = p.store.get_as(&a0, "session").filter(|x| x["kind"] == "rdp") { x["size"] = good_size(a.get(1).unwrap_or(&Value::Null)); p.put(vec![clean(x)])? } Value::Null }
         "deskOpen" => { desk::open(p, &a0)?; Value::Null } "deskInfo" => desk::info(p, &a0)?, "deskFull" => desk::full(p, &a0, a.get(1).unwrap_or(&Value::Null)).await?,
         "updateCheck" => { p.updater.check(p, false).await; Value::Null }
-        "updateInstall" => { let n = p.tabs.lock().unwrap().values().filter(|t| t.alive.load(SeqCst)).count() + p.h.webview_windows().len() - 1; let m = p.tunnels.active(); let mut l = vec![]; if n > 0 { l.push(if n == 1 { tr!("1 sessione") } else { tr!("{0} sessioni", n) }) } if m > 0 { l.push(tr!("{0} tunnel", m)) }
+        "updateInstall" => { let l = running();
             if !l.is_empty() && !p.confirm(tr!("Aggiornare adesso?"), tr!("Plancia si chiude e si riapre da sola. Sono ancora aperti: {0}.", l.join(", ")), tr!("Aggiorna"), false).await { return OK } p.updater.install(p).await?; quit(); Value::Null }
         "deskCommand" => { desk::command(&a0, &a1)?; Value::Null }
         "copy" => { if a0.len() < 5 << 20 { heavy(move || clip::with(|c| c.set_text(a0))).await; } Value::Null }
@@ -188,14 +210,14 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
             if ["user", "password", "split"].iter().any(|k| n[*k] != old[*k]) { p.vpns.stop(p, s(&old, "id")) } p.put(vec![clean(n)])?; Value::Null }
         "vpnDelete" => { if let Some(x) = p.store.items("session").iter().find(|x| x["vpnId"] == a0) { return Err(tr!("Usata dalla sessione \"{0}\": toglila prima da lì", s(x, "name"))) } p.vpns.stop(p, &a0); p.remove(&a0)?; Value::Null }
         "vpnStart" => { vpn::start(p, &a0).await?; Value::Null } "vpnStop" => { p.vpns.stop(p, &a0); Value::Null }
-        "multi" => multi(v, &a1, a.get(2) == Some(&json!(true)))?,
+        "multi" => multi(v, &a1, a.get(2) == Some(&json!(true)), arg(a, 3))?,
         "importMoba" => match pick(tr!("Scegli l'export di MobaXterm"), false, Some(("MobaXterm".into(), &["mxtsessions", "ini", "moba"]))).await { Some(f) => moba::import(p, &f)?, None => Value::Null },
         "ai" => { let on = a.get(1) == Some(&json!(true)); let Some(t) = tab(&a0).filter(|t| t.kind == "ssh") else { return Ok(json!(false)) }; let was = t.ai.load(SeqCst); let log = |x: &str| p.audit.add(json!({ "client": "utente", "host": t.host, "action": x }));
             if on && !was { if !p.confirm(tr!("Accendere l'AI su {0}?", t.name), tr!("L'AI (Claude Code, Codex o un programma collegato con MCP) potrà leggere questo terminale, compreso quello che è già scritto sopra. Il testo letto viene inviato a chi fornisce l'AI, per esempio Anthropic o OpenAI.\n\nOgni comando dovrai comunque approvarlo tu."), tr!("Accendi AI"), false).await { return Ok(json!(false)) } log("AI accesa") } else if !on && was { log("AI spenta"); ai::drop_tab(p, &a0) }
             t.used.store(vault::now(), SeqCst); t.ai.store(on, SeqCst); json!(on) }
         "decide" => { ai::decide(p, &a0, a.get(1).unwrap_or(&Value::Null)).await?; Value::Null }
         "licenses" => { use tauri::Manager; let f = p.h.path().resource_dir().unwrap_or_default().join("LICENZE.txt"); json!(std::fs::read_to_string(f).map_err(|_| tr!("Il file delle licenze non c'è in questa installazione"))?) }
-        "audit" => { let mut l = p.audit.rows(); l.reverse(); l.truncate(1000); json!({ "rows": l, "broken": p.audit.verify() }) }
+        "audit" => { let mut l = p.audit.rows(); l.reverse(); l.truncate(1000); json!({ "rows": l, "broken": p.audit.verify(), "waiting": p.audit.waiting() }) }
         "auditExport" => { let Some(f) = save_as(format!("registro-ai-{}.csv", store::day(vault::now())), None).await else { return Ok(json!(false)) }; store::write_private(&f, p.audit.csv().as_bytes()).map_err(|e| e.to_string())?; json!(true) }
         _ if m.starts_with("sftp") => sftp(&m[4..], &a0, &a1, a).await?,
         "testImport" if test("PLANCIA_TEST").is_some() => moba::import(p, Path::new(&a0))?, "testVpn" if test("PLANCIA_TEST").is_some() => vpn_import(Path::new(&a0))?,
@@ -226,10 +248,11 @@ fn vpn_import(f: &Path) -> R {
     app().put(vec![clean(v)])?; Ok(json!({ "id": id, "removed": removed }))
 }
 /// Stesso comando su più sessioni aperte. Parte solo dove il terminale è fermo a un prompt vuoto.
-fn multi(ids: &Value, command: &str, backup: bool) -> R {
+/// `run`: nome di questo invio, dato dalla finestra: così riconosce i risultati che arrivano prima della risposta.
+fn multi(ids: &Value, command: &str, backup: bool, run: &str) -> R {
     let a = app(); let command = command.trim().to_string(); if command.is_empty() || command.chars().count() > 8000 || hidden(&command) { return Err(tr!("Il comando è vuoto o contiene caratteri invisibili")) } let risk = classify(&command); if risk == "pericoloso" && !backup { return Err(tr!("Comando rischioso: conferma prima di avere un backup o uno snapshot")) }
     let ids: BTreeSet<&str> = ids.as_array().into_iter().flatten().filter_map(Value::as_str).collect(); let list: Vec<_> = ids.into_iter().filter_map(tab).filter(|t| t.kind == "ssh" && t.alive.load(SeqCst)).collect(); if list.is_empty() { return Err(tr!("Scegli almeno un server")) }
-    let (run, n) = (new_id(), list.len());
+    let run = if (1..=64).contains(&run.len()) { run.into() } else { new_id() }; let n = list.len();
     for t in list {
         a.audit.add(json!({ "client": "utente", "host": t.host, "action": format!("invio a {n} server"), "command": redact(&command), "risk": risk })); let (run, id) = (run.clone(), t.id.clone()); let tell = move |state: &str, out: &str| a.send("main", "multi", json!({ "run": run, "tabId": id, "state": state, "output": out })); tell("corso", "");
         match mirror::begin(&t, &command) { Err(e) => tell("errore", &e), Ok(p) => { tokio::spawn(async move { let (o, end) = mirror::finish(&t, p, Duration::from_secs(300)).await; let o = o.split_once('\n').map_or("", |x| x.1); let cut = o.char_indices().rev().nth(19999).map_or(0, |x| x.0); tell(if end { "fatto" } else { "lungo" }, &o[cut..]) }); } }
@@ -247,7 +270,7 @@ async fn sftp(m: &str, id: &str, f: &str, a: &[Value]) -> R {
         // File trascinati nella finestra: prima si chiede, poi si creano le cartelle, poi arriva il contenuto a pezzi.
         "DropAsk" => json!(files::may_overwrite(p, r, f, &serde_json::from_value::<Vec<String>>(a.get(2).cloned().unwrap_or_default()).map_err(|_| invalid())?).await?),
         "DropDir" => { if r.stat(f).await?.is_none() { r.mkdir(f).await? } Value::Null }
-        "DropStart" => json!(p.drops.start(p, id.into(), tab(id).ok_or_else(invalid)?.remote().await?, f.into(), a.get(2).and_then(Value::as_u64).unwrap_or(0))), "DropEnd" => { p.drops.end(f).await?; Value::Null }
+        "DropStart" => json!(p.drops.start(p, id.into(), tab(id).ok_or_else(invalid)?.remote().await?, f.into(), a.get(2).and_then(Value::as_u64).unwrap_or(0))), "DropEnd" => { p.drops.end(f).await?; Value::Null } "DropCancel" => { p.drops.cancel(f); Value::Null }
         _ => return Err(tr!("Comando sconosciuto"))
     })
 }
@@ -261,11 +284,15 @@ fn size(a: &[Value], i: usize) -> (u16, u16) { let n = |i: usize, d: u64| a.get(
 fn tab(id: &str) -> Option<std::sync::Arc<term::Tab>> { app().tabs.lock().unwrap().get(id).cloned() }
 async fn sync_to(f: String) -> Result<(), String> { app().set(|o| { o.insert("syncFile".into(), json!(f)); })?; app().store.set_sync_file(&f); heavy(|| app().store.sync()).await; app().push(); Ok(()) }
 
+/// Quali comandi può dare una finestra. Quella di un desktop remoto può solo sbloccare Plancia e occuparsi della propria sessione.
+fn allowed(win: &str, method: &str, first: &str) -> bool {
+    let Some(id) = win.strip_prefix("desk-") else { return win == "main" };
+    ["state", "unlock", "activity", "answer", "note", "logExport"].contains(&method) || ["rdp", "rdpSize", "vnc", "vncLogin", "vncTrust", "vncCopy", "vncPaste", "clipGet", "clipSet", "deskInfo", "deskFull", "deskCommand"].contains(&method) && first == id
+}
 #[tauri::command]
 async fn call(window: WebviewWindow, method: String, args: Vec<Value>) -> Value {
-    let win = window.label(); let own = win.strip_prefix("desk-");
-    // La finestra di un desktop remoto può solo sbloccare Plancia e occuparsi della propria sessione.
-    if !(method == "testOut" && test("PLANCIA_TEST").is_some()) && own.is_some_and(|id| !["state", "unlock", "activity", "answer", "note", "logExport"].contains(&&*method) && !(["rdp", "rdpSize", "vnc", "vncLogin", "vncTrust", "vncCopy", "vncPaste", "clipGet", "clipSet", "deskInfo", "deskFull", "deskCommand"].contains(&&*method) && arg(&args, 0) == id)) { return json!({ "error": tr!("Non consentito") }) }
+    let win = window.label();
+    if !(method == "testOut" && test("PLANCIA_TEST").is_some()) && !allowed(win, &method, arg(&args, 0)) { return json!({ "error": tr!("Non consentito") }) }
     match run(win, &method, &args).await { Ok(value) => json!({ "value": value }), Err(error) => { trace::note("comando", &format!("{method}: {error}")); json!({ "error": error }) } }
 }
 
@@ -297,29 +324,46 @@ fn main() {
             let me = w.clone();
             w.on_window_event(move |e| match e {
                 WindowEvent::CloseRequested { api, .. } => {
-                    let (n, m) = (app().tabs.lock().unwrap().values().filter(|t| t.kind == "ssh" && t.alive.load(SeqCst)).count(), app().tunnels.active()); let k = app().h.webview_windows().keys().filter(|k| k.starts_with("desk-")).count(); if n + m + k == 0 || test("PLANCIA_TEST").is_some() { return }
-                    api.prevent_close(); let me = me.clone(); let mut what = vec![]; match n { 0 => {} 1 => what.push(tr!("1 sessione SSH")), n => what.push(tr!("{0} sessioni SSH", n)) } match k { 0 => {} 1 => what.push(tr!("1 desktop remoto")), k => what.push(tr!("{0} desktop remoti", k)) } if m > 0 { what.push(tr!("{0} tunnel", m)) } let what = what.join(", ");
+                    let what = running(); if what.is_empty() || test("PLANCIA_TEST").is_some() { return }
+                    api.prevent_close(); let me = me.clone(); let what = what.join(", ");
                     app().h.dialog().message(tr!("Ancora aperti: {0}. Chiudere Plancia?", what)).title("Plancia").buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(tr!("Chiudi Plancia"), tr!("Annulla"))).show(move |ok| if ok { let _ = me.destroy(); })
                 }
                 WindowEvent::Destroyed => quit(), _ => {}
             });
             update::outcome(app()); tauri::async_runtime::spawn(async { let _ = mcp::apply(app()).await; });
-            tauri::async_runtime::spawn(async { let (mut tick, mut looked) = (vault::now(), vault::now()); loop {
-                tokio::time::sleep(Duration::from_secs(5)).await; let a = app(); let t = vault::now();
+            // Ognuno per conto suo: se kDrive o il disco si fermano, il blocco per inattività scatta lo stesso.
+            let nap = || tokio::time::sleep(Duration::from_secs(5));
+            tauri::async_runtime::spawn(async move { let (mut tick, mut looked) = (vault::now(), vault::now()); loop {
+                nap().await; let a = app(); let t = vault::now(); let min = a.settings()["lockMinutes"].as_f64().unwrap_or(15.);
                 // Un salto nell'orologio vuol dire che il PC è stato sospeso.
-                if t - tick > 60_000 || heavy(guard::locked).await { a.lock() } tick = t; ai::rest(a); if t - looked > 6 * 3_600_000 && a.store.status() == "aperto" { looked = t; tokio::spawn(a.updater.check(a, true)); }
-                let min = a.settings()["lockMinutes"].as_f64().unwrap_or(15.); if min > 0. && (vault::now() - a.last.load(SeqCst)) as f64 > min * 60000. { a.lock() }
-                if heavy(|| { audit::seal(app(), false); app().store.sync() }).await { a.push() }
+                if t - tick > 60_000 || min > 0. && (t - a.last.load(SeqCst)) as f64 > min * 60000. { a.lock() } tick = t; ai::rest(a); a.drops.sweep(); if t - looked > 6 * 3_600_000 && a.store.status() == "aperto" { looked = t; tokio::spawn(a.updater.check(a, true)); }
+            } });
+            tauri::async_runtime::spawn(async move { loop { nap().await; if heavy(guard::locked).await { app().lock() } } });
+            tauri::async_runtime::spawn(async move { loop { nap().await; if heavy(|| { audit::seal(app(), false); app().store.sync() }).await { app().push() } } });
+            tauri::async_runtime::spawn(async move { let mut stuck = false; loop {
+                nap().await; let a = app(); let n = heavy(|| { app().audit.retry(); app().audit.waiting() }).await; if stuck == (n > 0) { continue } stuck = n > 0; a.push();
+                if stuck { a.send("main", "notice", json!({ "message": tr!("Il registro AI non si riesce a scrivere sul disco: le ultime righe sono solo in memoria. Controlla lo spazio libero e i permessi"), "bad": true })) }
             } });
             // Solo nelle prove: comandi JavaScript da eseguire nella finestra, una riga per volta.
             if test("PLANCIA_TEST").is_some() { std::thread::spawn(|| for l in std::io::stdin().lines().map_while(Result::ok) { let Ok(v) = serde_json::from_str::<Value>(&l) else { continue }; match app().h.get_webview_window(s(&v, "win")) { Some(w) => { let _ = w.eval(s(&v, "js")); } None => println!("@@{}", json!([v["id"], "{\"e\":\"finestra assente\"}"])) } }); }
             Ok(())
         })
-        .run(tauri::generate_context!()).expect("Plancia non si avvia")
+        .build(tauri::generate_context!()).expect("Plancia non si avvia")
+        // Chiusa l'ultima finestra Tauri uscirebbe subito: prima `quit` finisce di spegnere le VPN.
+        .run(|_, e| if let tauri::RunEvent::ExitRequested { api, code: None, .. } = e { api.prevent_exit() })
 }
 
 #[cfg(test)]
 mod tests { use super::*;
+    /// Ogni comando di `run` e `sftp`, letto da questo file: uno nuovo resta fuori dalle finestre dei desktop finché qualcuno non lo aggiunge qui.
+    #[test] fn permessi_delle_finestre() {
+        let src = include_str!("main.rs"); let (a, b) = (src.find("async fn run(").unwrap(), src.find("async fn save_as(").unwrap()); let mut all = BTreeSet::new();
+        for l in src[a..b].lines() { for p in l.split("=> ") { let h = p.rsplit(['}', ',', '{']).next().unwrap_or(""); for w in h.split('|') { let w = w.trim().split(" if ").next().unwrap(); if let Some(w) = w.strip_prefix('"').and_then(|w| w.strip_suffix('"')) && w.bytes().all(|c| c.is_ascii_alphabetic()) { all.insert(w.to_string()); } } } }
+        for m in ["Home", "List", "Read", "Mkdir", "Rename", "Write", "Remove", "Upload", "Download", "DropAsk", "DropDir", "DropStart", "DropEnd", "DropCancel"] { all.insert(format!("sftp{m}")); } assert!(all.len() > 75, "trovati solo {}", all.len());
+        let free = ["activity", "answer", "logExport", "note", "state", "unlock"]; let own = ["clipGet", "clipSet", "deskCommand", "deskFull", "deskInfo", "rdp", "rdpSize", "vnc", "vncCopy", "vncLogin", "vncPaste", "vncTrust"];
+        for m in &all { let m = &**m; assert!(allowed("main", m, "x"), "{m}"); assert_eq!(allowed("desk-1", m, "1"), free.contains(&m) || own.contains(&m), "{m}, propria"); assert_eq!(allowed("desk-1", m, "2"), free.contains(&m), "{m}, altrui"); assert!(!allowed("altra", m, "1"), "{m}, finestra sconosciuta") }
+        for m in free.iter().chain(&own) { assert!(all.contains(*m), "{m} non esiste più") }
+    }
     #[test] fn solo_la_propria_pagina() { let u = |t: &str| at_home(&tauri::Url::parse(t).unwrap()); assert!(u("tauri://localhost/index.html") && u("http://tauri.localhost/index.html#desktop=1")); for t in ["https://male.it/", "http://tauri.localhost.male.it/", "file:///etc/passwd", "data:text/html,x", "http://127.0.0.1:8006/"] { assert!(!u(t), "{t}") } }
     #[test] fn piccole_regole() {
         assert_eq!(group_path(" Lavoro / Italia/ "), "Lavoro/Italia"); assert!(inside("a/b", "a") && inside("a", "a") && !inside("ab", "a")); assert_eq!(good_size(&json!("1920x1080")), json!("1920x1080")); assert!(good_size(&json!("0x10")).is_null());

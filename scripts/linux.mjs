@@ -1,4 +1,4 @@
-// Pacchetti per Linux: AppImage (ogni distribuzione) e deb (Debian, Ubuntu, Mint). Uso: npm run linux
+// Pacchetti per Linux: AppImage (ogni distribuzione) e deb (Debian, Ubuntu, Mint). Versione Electron 0.4.0. Uso: npm run vecchio:linux
 import { Arch, build, Platform } from 'electron-builder'
 import { controlla } from './controlla.mjs'
 import { existsSync } from 'node:fs'

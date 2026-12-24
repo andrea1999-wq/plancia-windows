@@ -22,10 +22,10 @@ pub fn parse_wg(text: &str) -> Result<Wg, String> {
     for p in &w.peers { if !is_key(&p.public) || p.shared.as_ref().is_some_and(|k| !is_key(k)) { return Err(bad(&tr!("chiave del server"))) } if !p.allowed.iter().all(|a| is_cidr(a)) { return Err(bad("AllowedIPs")) } if p.endpoint.as_ref().is_some_and(|e| !is_endpoint(e)) { return Err(bad("Endpoint")) } if p.keep.is_some_and(|k| k > 65535) { return Err(bad("PersistentKeepalive")) } }
     if !w.peers.iter().any(|p| p.endpoint.is_some()) { return Err(bad(&tr!("manca l'indirizzo del server (Endpoint)"))) } Ok(w)
 }
-/// Configurazione per wireproxy: solo valori già controllati, uscita su un proxy locale con password.
+/// Configurazione per wireproxy: solo valori già controllati, uscita su un proxy locale con password. PersistentKeepalive spento nel profilo (0 o "off") resta spento; se manca vale 25.
 pub fn wireproxy(w: &Wg, port: u16, user: &str, password: &str) -> String {
     let mut l = vec!["[Interface]".into(), format!("PrivateKey = {}", w.private), format!("Address = {}", w.address.join(", "))]; if !w.dns.is_empty() { l.push(format!("DNS = {}", w.dns.join(", "))) } if let Some(m) = w.mtu { l.push(format!("MTU = {m}")) }
-    for p in &w.peers { l.extend([String::new(), "[Peer]".into(), format!("PublicKey = {}", p.public)]); if let Some(k) = &p.shared { l.push(format!("PresharedKey = {k}")) } if let Some(e) = &p.endpoint { l.push(format!("Endpoint = {e}")) } l.extend([format!("AllowedIPs = {}", p.allowed.join(", ")), format!("PersistentKeepalive = {}", p.keep.filter(|k| *k > 0).unwrap_or(25))]) }
+    for p in &w.peers { l.extend([String::new(), "[Peer]".into(), format!("PublicKey = {}", p.public)]); if let Some(k) = &p.shared { l.push(format!("PresharedKey = {k}")) } if let Some(e) = &p.endpoint { l.push(format!("Endpoint = {e}")) } l.extend([format!("AllowedIPs = {}", p.allowed.join(", ")), format!("PersistentKeepalive = {}", p.keep.unwrap_or(25))]) }
     l.extend([String::new(), "[Socks5]".into(), format!("BindAddress = 127.0.0.1:{port}"), format!("Username = {user}"), format!("Password = {password}"), String::new()]); l.join("\n")
 }
 

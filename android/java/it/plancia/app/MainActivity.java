@@ -161,7 +161,7 @@ public class MainActivity extends Activity {
       else { final Ssh s = new Ssh(ui, vpn); shells.put(id, s); new Thread(() -> s.run(hops, cols, rows, ready), "ssh").start(); }
       count();
     }
-    private Vpn.Profile vpn(JSONObject o) throws JSONException { JSONObject v = o.optJSONObject("vpn"); if (v == null) return null; Vpn.Profile p = new Vpn.Profile(); p.name = v.getString("name"); p.wireguard = v.getBoolean("wireguard"); p.always = v.optBoolean("always"); p.dns = v.optBoolean("dns"); p.conf = v.optString("conf", ""); p.user = v.optString("user", ""); p.password = v.optString("password", ""); return p; }
+    private Vpn.Profile vpn(JSONObject o) throws JSONException { JSONObject v = o.optJSONObject("vpn"); if (v == null) return null; Vpn.Profile p = new Vpn.Profile(); p.id = v.optString("id", ""); p.name = v.getString("name"); p.wireguard = v.getBoolean("wireguard"); p.always = v.optBoolean("always"); p.dns = v.optBoolean("dns"); p.conf = v.optString("conf", ""); p.user = v.optString("user", ""); p.password = v.optString("password", ""); return p; }
     private List<Ssh.Hop> hops(JSONArray a) throws JSONException {
       List<Ssh.Hop> l = new ArrayList<>();
       for (int i = 0; i < a.length(); i++) { JSONObject x = a.getJSONObject(i); Ssh.Hop h = new Ssh.Hop(); h.host = x.getString("host"); h.port = x.getInt("port"); h.name = x.getString("name"); h.user = x.optString("user", ""); h.password = x.has("password") ? x.getString("password") : null; h.key = x.has("key") ? x.getString("key") : null; h.passphrase = x.has("passphrase") ? x.getString("passphrase") : null; h.legacy = x.optBoolean("legacy"); l.add(h); }

@@ -16,8 +16,9 @@ async function drop(tabId: string, dir: string, entries: FileSystemEntry[]): Pro
   const one = async (e: FileSystemEntry, to: string): Promise<void> => {
     if (e.isDirectory) { await call('sftpDropDir', tabId, to); const r = (e as FileSystemDirectoryEntry).createReader(); for (;;) { const l = await new Promise<FileSystemEntry[]>((ok, no) => r.readEntries(ok, no)); if (!l.length) return; for (const x of l) await one(x, join(to, x.name)) } }
     const f = await new Promise<File>((ok, no) => (e as FileSystemFileEntry).file(ok, no)), id = await call<string>('sftpDropStart', tabId, to, f.size)
-    for (let o = 0; o < f.size; o += 1 << 20) await send(id, new Uint8Array(await f.slice(o, o + (1 << 20)).arrayBuffer())).catch(e => { throw e instanceof Error ? e : new Error(String(e)) })
-    await call('sftpDropEnd', tabId, id); n++
+    // Se un pezzo non si legge o non parte, il file provvisorio sul server va tolto.
+    try { for (let o = 0; o < f.size; o += 1 << 20) await send(id, new Uint8Array(await f.slice(o, o + (1 << 20)).arrayBuffer())); await call('sftpDropEnd', tabId, id) }
+    catch (e) { void call('sftpDropCancel', tabId, id).catch(() => { }); throw e instanceof Error ? e : new Error(String(e)) } n++
   }
   for (const e of entries) await one(e, join(dir, e.name)); return n
 }

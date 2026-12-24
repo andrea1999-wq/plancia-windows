@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'preact/hooks'
 import type { AuditRow, MultiResult, Proposal, PublicKey, PublicSession, PublicTunnel, PublicVpn, Session, Settings, Snippet, UpdateState } from '../shared/types'
 import { kindOf, target } from './kinds'
-import { setLang, tr } from '../shared/i18n'
+import { tinta } from '../shared/colori'
+import { getLang, setLang, tr } from '../shared/i18n'
 
-export interface AppState { status: 'nuovo' | 'bloccato' | 'aperto'; sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }; settings: Settings; platform: string; lang: string; groups: string[]; version: string; sessions: PublicSession[]; keys: PublicKey[]; tunnels: PublicTunnel[]; snippets: Snippet[]; x11: boolean; desks: string[]; vpns: PublicVpn[]; openvpn: boolean; update: UpdateState }
+export interface AppState { status: 'nuovo' | 'bloccato' | 'aperto'; sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }; settings: Settings; platform: string; lang: string; groups: string[]; /** Colore dei gruppi che ne hanno uno. */ colors: Record<string, string>; version: string; sessions: PublicSession[]; keys: PublicKey[]; tunnels: PublicTunnel[]; snippets: Snippet[]; x11: boolean; desks: string[]; vpns: PublicVpn[]; openvpn: boolean; update: UpdateState; /** Righe del registro AI che il disco non ha ancora accettato. */ auditWaiting?: number }
 export interface AskQ { id: string; title: string; text?: string; danger?: boolean; fields?: { label: string; secret: boolean }[]; ok: string }
 export interface TabUi { id: string; kind: Session['kind'] | 'local'; sessionId?: string; title: string; sub: string; group: number; state: 'apre' | 'aperta' | 'chiusa'; message?: string; ai: boolean; files: boolean; aiSeen?: number; run: number; what?: string }
 export interface Toast { id: number; text: string; bad: boolean }
@@ -34,7 +35,7 @@ export function toast(text: string, bad = false) { const id = ++toastId; set({ t
 /** Esegue e mostra l'eventuale errore. Gli "Annullato" dell'utente non sono errori. */
 export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> { try { return await f() } catch (e: any) { if (e.message !== tr`Annullato`) toast(e.message, true) } }
 
-on('state', (app: AppState) => { document.documentElement.lang = setLang(app.lang); set({ app }) }); on('ask', (q: AskQ) => set({ asks: [...ui.asks, q] })); on('ask-clear', () => set({ asks: [] }))
+on('state', (app: AppState) => { document.documentElement.lang = setLang(app.lang); set({ app }) }); on('ask', (q: AskQ) => set({ asks: [...ui.asks, q] })); on('ask-clear', () => set({ asks: [] })); on('ask-gone', (id: string) => set({ asks: ui.asks.filter(q => q.id !== id) }))
 on('proposals', (proposals: Proposal[]) => set({ proposals, aiOpen: proposals.length ? true : ui.aiOpen, ...proposals.length > ui.proposals.length && ui.modal?.type === 'settings' ? { modal: null } : {} }))
 on('closed', ({ id, message }) => patchTab(id, { state: 'chiusa', message, ai: false, files: false }))
 on('notice', m => toast(m.message, m.bad))
@@ -72,7 +73,10 @@ export function fullTab(id: string | null) {
 }
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && ui.full) set({ full: null }) })
 /** Tutti i gruppi: quelli creati e quelli nati dalle sessioni, compresi i livelli intermedi. */
-export function groupsOf(app: AppState) { const all = new Set<string>(); for (const p of [...app.groups, ...app.sessions.map(s => s.folder)]) { const x = p.split('/').filter(Boolean); x.forEach((_p, i) => all.add(x.slice(0, i + 1).join('/'))) } return [...all].sort((a, b) => a.localeCompare(b, 'it')) }
+export function groupsOf(app: AppState) { const all = new Set<string>(); for (const p of [...app.groups, ...app.sessions.map(s => s.folder)]) { const x = p.split('/').filter(Boolean); x.forEach((_p, i) => all.add(x.slice(0, i + 1).join('/'))) } return [...all].sort((a, b) => a.localeCompare(b, getLang())) }
+/** Colore del cliente da dare a una scheda o a una finestra: quello del gruppo della sua sessione. */
+export const tint = (app: AppState, sessionId?: string) => { const s = app.sessions.find(x => x.id === sessionId); return s && tinta(app.colors, s.folder) }
+export const tinted = (c?: string) => c ? { '--g': c } as any : undefined
 export const RDP_SIZES = ['1280x720', '1366x768', '1600x900', '1920x1080', '1920x1200', '2560x1440', '3840x2160']
 /** Divide lo schermo: sposta la scheda attiva in un riquadro nuovo (massimo 4). */
 export function split() {

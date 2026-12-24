@@ -4,7 +4,7 @@ use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering::SeqCst}}, time::{Duration, Instant}};
 use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt}, net::{TcpListener, TcpStream}, sync::OnceCell, time::timeout};
 use tokio_rustls::{TlsConnector, client::TlsStream, rustls::{self, ClientConfig, DigitallySignedStruct, SignatureScheme, client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier}, crypto::{CryptoProvider, ring, verify_tls12_signature, verify_tls13_signature}, pki_types::{CertificateDer, ServerName, UnixTime}}};
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async, tungstenite::{Message, handshake::server::{Request, Response}}};
@@ -75,7 +75,10 @@ async fn tpkt(r: &mut Boxed) -> Result<Vec<u8>, String> {
 }
 
 #[derive(Default)]
-pub struct Bridge { port: OnceCell<u16>, tickets: Mutex<HashMap<String, (Value, Instant)>> }
+pub struct Bridge { port: OnceCell<u16>, tickets: Mutex<HashMap<String, (Value, Instant)>>, /** Desktop remoti collegati, in finestra o in scheda. */ pub live: AtomicUsize }
+struct Counted(&'static App);
+impl Counted { fn new(app: &'static App) -> Self { app.rdp.live.fetch_add(1, SeqCst); Self(app) } }
+impl Drop for Counted { fn drop(&mut self) { self.0.rdp.live.fetch_sub(1, SeqCst); } }
 type Ws = WebSocketStream<TcpStream>;
 
 pub async fn ticket(app: &'static App, session: Value) -> Result<(String, String), String> {
@@ -83,7 +86,7 @@ pub async fn ticket(app: &'static App, session: Value) -> Result<(String, String
         let l = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?; let port = l.local_addr().map_err(|e| e.to_string())?.port();
         tokio::spawn(async move { loop { if let Ok((c, _)) = l.accept().await { let _ = c.set_nodelay(true); tokio::spawn(serve(app, c)); } } }); Ok::<_, String>(port)
     }).await?;
-    let token: String = vault::random::<24>().iter().map(|b| format!("{b:02x}")).collect(); let mut t = app.rdp.tickets.lock().unwrap(); t.retain(|_, v| v.1.elapsed().as_secs() < 60); t.insert(token.clone(), (session, Instant::now()));
+    let token = vault::hex::<24>()?; let mut t = app.rdp.tickets.lock().unwrap(); t.retain(|_, v| v.1.elapsed().as_secs() < 60); t.insert(token.clone(), (session, Instant::now()));
     Ok((format!("ws://127.0.0.1:{port}/"), token))
 }
 #[allow(clippy::result_large_err)]
@@ -91,7 +94,7 @@ async fn serve(app: &'static App, c: TcpStream) {
     let mut path = String::new(); let Ok(Ok(mut ws)) = timeout(Duration::from_secs(15), accept_hdr_async(c, |q: &Request, r: Response| { path = q.uri().path().to_string(); Ok(r) })).await else { return };
     if let Some(t) = path.strip_prefix("/vnc/") {
         let Some((x, _)) = app.rdp.tickets.lock().unwrap().remove(t).filter(|t| t.1.elapsed().as_secs() < 60 && t.0["kind"] == "vnc") else { return }; let id = s(&x, "id"); let win = app.window_of(id);
-        let r = async { let way = Way::open(app, &win, &x).await?; let c = way.dial(s(&x, "host"), x["port"].as_u64().unwrap_or(5900) as u16).await?; pipe(&mut ws, c).await; Ok::<_, String>(()) }.await;
+        let r = async { let way = Way::open(app, &win, &x).await?; let c = way.dial(s(&x, "host"), x["port"].as_u64().unwrap_or(5900) as u16).await?; let _live = Counted::new(app); pipe(&mut ws, c).await; Ok::<_, String>(()) }.await;
         if let Err(m) = r { for w in ["main".into(), format!("desk-{id}")] { app.send(&w, "vnc-error", json!({ "id": id, "message": m })) } } let _ = ws.close(None).await; return
     }
     let early = async {
@@ -124,8 +127,8 @@ async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) ->
     let Some(sec) = sec else { return Err(tr!("Risposta RDP non valida")) };
     let chain: Vec<Vec<u8>> = sec.get_ref().1.peer_certificates().unwrap_or_default().iter().map(|c| c.to_vec()).collect(); if chain.is_empty() { return Err(tr!("Il server RDP non ha presentato un certificato")) }
     let fp = fingerprint(&chain[0]);
-    if !trust(app, &win, &format!("rdp:{label}"), &label, &fp, &tr!("l'identità del certificato RDP")).await { return Err(tr!("Certificato di {0} non accettato", label)) }
-    ws.send(Message::binary(der::response(&answer, &chain, host))).await.map_err(|e| e.to_string())?; pipe(ws, sec).await; Ok(())
+    if !trust(app, &win, session, &fp, &tr!("l'identità del certificato RDP")).await { return Err(tr!("Certificato di {0} non accettato", label)) }
+    ws.send(Message::binary(der::response(&answer, &chain, host))).await.map_err(|e| e.to_string())?; let _live = Counted::new(app); pipe(ws, sec).await; Ok(())
 }
 /// I due versi sono indipendenti e ognuno aspetta chi riceve: niente code senza limite.
 async fn pipe<S: AsyncRead + AsyncWrite>(ws: &mut Ws, sec: S) {

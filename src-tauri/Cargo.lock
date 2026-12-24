@@ -3610,7 +3610,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plancia"
-version = "0.5.8"
+version = "0.5.10"
 dependencies = [
  "aes-gcm 0.10.3",
  "alacritty_terminal",

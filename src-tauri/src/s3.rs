@@ -71,6 +71,7 @@ fn split(p: &str) -> E<(String, String)> { let p = p.trim_start_matches('/'); if
 fn part() -> u64 { test("PLANCIA_S3_PARTE").and_then(|x| x.parse().ok()).unwrap_or(512 << 20) }
 #[async_trait]
 impl Remote for S3 {
+    fn whole(&self) -> bool { true }
     async fn home(&self) -> E<String> { Ok(format!("/{}", self.bucket)) }
     async fn list(&self, dir: &str) -> E<Vec<Entry>> {
         let (b, k) = split(dir)?; if !b.is_empty() { return self.page(&b, &if k.is_empty() { k } else { k + "/" }, usize::MAX).await }

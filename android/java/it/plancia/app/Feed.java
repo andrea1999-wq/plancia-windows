@@ -14,7 +14,7 @@ abstract class Feed {
   abstract void hangup();
   final void pump(InputStream i) {
     Thread t = new Thread(() -> {
-      byte[] b = new byte[65536]; try { for (int n; !closed && (n = i.read(b, 0, b.length)) >= 0; ) if (n > 0) ready.put(Arrays.copyOf(b, n)); } catch (IOException | InterruptedException e) { why += " lettura: " + e; }
+      byte[] b = new byte[65536]; try { for (int n; !closed && (n = i.read(b, 0, b.length)) >= 0; ) if (n > 0) { byte[] x = Arrays.copyOf(b, n); while (!closed && !ready.offer(x, 1, TimeUnit.SECONDS)) { /* la pagina è indietro: si aspetta, ma non dopo la chiusura */ } } } catch (IOException | InterruptedException e) { why += " lettura: " + e; }
       close();
     }, "canale"); t.setDaemon(true); t.start();
   }

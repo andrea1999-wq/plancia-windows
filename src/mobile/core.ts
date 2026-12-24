@@ -1,7 +1,9 @@
-import type { Doc, HostKey, Item, Session, SshKey, Vpn } from '../shared/types'
+import type { Doc, Group, HostKey, Item, Session, SshKey, Vpn } from '../shared/types'
 import { setLang, tr } from '../shared/i18n'
 import { TESTI } from '../shared/testi'
 import { engineConf, parseWg } from '../shared/wg'
+import { known, printOf, twin } from '../shared/identita'
+import { tinta } from '../shared/colori'
 import { b64, derive, merge, parseEnvelope, same, seal, tombstone, unb64, unseal, Unlocked, WrongPassword, Kdf } from '../shared/vault'
 
 interface Nativo {
@@ -29,53 +31,75 @@ const kdf: Kdf = async (pw, salt, p) => { let s = ''; for (const b of salt) s +=
 /** Stessa logica del PC: copia locale sempre utilizzabile, unione con il file kDrive elemento per elemento. */
 class Vault {
   doc: Doc = { items: [] }; private u: Unlocked | null = null; private pw = ''; private text: string | null = null; private queue: Promise<void> = Promise.resolve()
+  /** Cambia a ogni blocco e sblocco: un lavoro cominciato prima non deve toccare l'archivio di adesso. */
+  private era = 0
   state: 'carica' | 'nuovo' | 'bloccato' | 'aperto' = 'carica'; sync: 'ok' | 'errore' | 'password' | 'lavoro' = 'lavoro'; message = ''
   changed: () => void = () => { }
   async init() { this.text = await ask<string | null>(r => N.load(r)); this.state = this.text ? 'bloccato' : 'nuovo'; this.changed() }
   async adopt(pw: string) {
     if (!N.syncName() || !this.picked) { const name = await ask<string | null>(r => N.pick(r)); if (!name) return; this.picked = true }
     let t: string; try { t = await ask<string>(r => N.readSync(r)); parseEnvelope(t) } catch (e) { this.picked = false; throw e }
-    const e = parseEnvelope(t), u = await derive(pw, e.kdf, kdf); this.doc = await unseal(e, u); this.u = u; this.pw = pw; await this.save(); this.state = 'aperto'; this.sync = 'ok'; this.changed()
+    const e = parseEnvelope(t), u = await derive(pw, e.kdf, kdf); const doc = await unseal(e, u); await this.save(doc, u); this.era++; this.doc = doc; this.u = u; this.pw = pw; this.state = 'aperto'; this.sync = 'ok'; this.changed()
   }
   picked = false
   async repick() { const name = await ask<string | null>(r => N.pick(r)); if (name) await this.syncNow() }
-  async unlock(pw: string) { const e = parseEnvelope(this.text!), u = await derive(pw, e.kdf, kdf); this.doc = await unseal(e, u); this.u = u; this.pw = pw; this.state = 'aperto'; this.changed(); void this.syncNow() }
-  lock() { if (this.state !== 'aperto') return; this.u = null; this.pw = ''; this.doc = { items: [] }; this.state = 'bloccato'; this.changed() }
-  private async save() { const t = await seal(this.doc, this.u!); await ask(r => N.save(r, t)); this.text = t }
+  async unlock(pw: string) { const e = parseEnvelope(this.text!), u = await derive(pw, e.kdf, kdf); const doc = await unseal(e, u); this.era++; this.doc = doc; this.u = u; this.pw = pw; this.state = 'aperto'; this.changed(); void this.syncNow() }
+  lock() { if (this.state !== 'aperto') return; this.era++; this.u = null; this.pw = ''; this.doc = { items: [] }; this.state = 'bloccato'; this.changed() }
+  private async save(doc: Doc, u: Unlocked) { const t = await seal(doc, u); await ask(r => N.save(r, t)); this.text = t }
   items<T extends Item>(type: T['type']) { return this.doc.items.filter(i => i.type === type && !i.deleted) as T[] }
   get<T extends Item>(id?: string) { return this.doc.items.find(i => i.id === id && !i.deleted) as T | undefined }
-  async put(it: Item) { const old = this.doc.items.find(i => i.id === it.id); it = { ...it, updatedAt: Math.max(Date.now(), (old?.updatedAt ?? 0) + 1) }; this.doc = { items: this.doc.items.filter(i => i.id !== it.id).concat(it) }; this.changed(); await this.serial(() => this.save()); void this.syncNow() }
-  async remove(id: string) { const it = this.get(id); if (!it) return; this.doc = { items: this.doc.items.filter(i => i.id !== id).concat(tombstone(it)) }; this.changed(); await this.serial(() => this.save()); void this.syncNow() }
-  private serial(f: () => Promise<void>) { const p = this.queue.then(() => this.u ? f() : undefined); this.queue = p.catch(() => { }); return p }
+  async put(it: Item) { const old = this.doc.items.find(i => i.id === it.id); it = { ...it, updatedAt: Math.max(Date.now(), (old?.updatedAt ?? 0) + 1) }; await this.change(it, old) }
+  async remove(id: string) { const it = this.get(id); if (!it) return; await this.change(tombstone(it), it) }
+  /** Si vede subito; se il telefono non riesce a salvare torna com'era e chi ha chiesto lo sa. */
+  private async change(now: Item, old?: Item) {
+    const era = this.era, swap = (x?: Item) => { this.doc = { items: this.doc.items.filter(i => i.id !== now.id).concat(x ?? []) }; this.changed() }; swap(now)
+    try { await this.serial(async () => { if (era !== this.era) throw new Error(tr`Plancia è bloccata`); await this.save(this.doc, this.u!) }, true) } catch (e) { if (era === this.era && this.doc.items.includes(now)) swap(old); throw e } void this.syncNow()
+  }
+  private serial(f: () => Promise<void>, always = false) { const p = this.queue.then(() => this.u || always ? f() : undefined); this.queue = p.catch(() => { }); return p }
   syncNow() { return this.serial(() => this.doSync()) }
   private async doSync() {
-    this.sync = 'lavoro'; this.changed()
+    const era = this.era, off = () => era !== this.era; this.sync = 'lavoro'; this.changed()
     try {
-      const e = parseEnvelope(await ask<string>(r => N.readSync(r))); if (!this.u) return
-      let shared: Doc
-      if (JSON.stringify(e.kdf) === JSON.stringify(this.u.kdf)) shared = await unseal(e, this.u)
+      const e = parseEnvelope(await ask<string>(r => N.readSync(r))); if (off()) return
+      let shared: Doc, u = this.u!
+      if (JSON.stringify(e.kdf) === JSON.stringify(u.kdf)) shared = await unseal(e, u)
       // Password cambiata sul PC: con quella nuova il telefono adotta anche la nuova chiave.
-      else { const u = await derive(this.pw, e.kdf, kdf); shared = await unseal(e, u); this.u = u }
-      if (!this.u) return
-      const m = merge(this.doc, shared); if (!same(m, this.doc)) { this.doc = m; await this.save() } else this.doc = m
-      if (this.u && !same(m, shared)) { const t = await seal(m, this.u); await ask(r => N.writeSync(r, t)) }
+      else { u = await derive(this.pw, e.kdf, kdf); shared = await unseal(e, u) }
+      if (off()) return
+      const was = this.doc, m = merge(was, shared); if (u !== this.u || !same(m, was)) { await this.save(m, u); if (off()) return; this.u = u } this.doc = this.doc === was ? m : merge(this.doc, m)
+      if (!same(m, shared)) { const t = await seal(m, u); if (off()) return; await ask(r => N.writeSync(r, t)) }
       this.sync = 'ok'; this.message = ''
-    } catch (x: any) { this.sync = x instanceof WrongPassword ? 'password' : 'errore'; this.message = x instanceof WrongPassword ? tr`La password principale è cambiata sul PC.` : x.message }
+    } catch (x: any) { if (off()) return; this.sync = x instanceof WrongPassword ? 'password' : 'errore'; this.message = x instanceof WrongPassword ? tr`La password principale è cambiata sul PC.` : x.message }
     this.changed()
   }
   /** Dopo un cambio password sul PC. */
-  async relink(pw: string) { const e = parseEnvelope(await ask<string>(r => N.readSync(r))), u = await derive(pw, e.kdf, kdf), shared = await unseal(e, u); this.u = u; this.pw = pw; this.doc = merge(this.doc, shared); await this.save(); await this.syncNow() }
+  async relink(pw: string) {
+    const era = this.era; await this.serial(async () => {
+      const e = parseEnvelope(await ask<string>(r => N.readSync(r))), u = await derive(pw, e.kdf, kdf), shared = await unseal(e, u); if (era !== this.era) return
+      const was = this.doc, m = merge(was, shared); await this.save(m, u); if (era !== this.era) return; this.u = u; this.pw = pw; this.doc = this.doc === was ? m : merge(this.doc, m)
+    }); await this.syncNow()
+  }
 }
 export const vault = new Vault()
+/** Colore del gruppo di un server, pronto come stile. */
+export const hue = (s: { folder: string }) => { const c = tinta(Object.fromEntries(vault.items<Group>('gruppo').filter(g => g.color).map(g => [g.path, g.color!])), s.folder); return c ? { '--g': c } as any : undefined }
 
 /** Chi parla SSH: qui Mosh si apre come SSH normale, con gli stessi dati. */
 const ssh = (s: Session) => s.kind === 'ssh' || s.kind === 'sftp' || s.kind === 'mosh'
+/** Come la parte Java chiama un server quando chiede della sua identità. */
+const labelOf = (h: Session) => (ssh(h) ? '' : h.kind + ':') + `${h.host}:${h.port}`
+const prints = printOf(id => vault.get<HostKey>(id))
+/** Identità già accettata per questa sessione. */
+export const accepted = (s: Session) => known(vault.items<Session>('session'), prints, s)
+export const lookalike = (s: Session, now: string) => twin(vault.items<Session>('session'), prints, s, now)
+/** Il server di questa strada (l'ultimo o un ponte) di cui parla la parte Java. */
+export function hopOf(s: Session, label: string): Session { for (let h: Session | undefined = s, n = 0; h && n < 7; h = h.jumpId ? vault.get<Session>(h.jumpId) : undefined, n++) if (labelOf(h) === label) return h; return s }
 /** Strada fino al server: ponti SSH dal primo da raggiungere, identità note e VPN. Per SSH l'ultimo della catena è il server stesso. */
 export function route(s: Session) {
   const chain = [s]; while (chain[0].jumpId) { const j = vault.get<Session>(chain[0].jumpId); if (!j || j.kind !== 'ssh') throw new Error(tr`Il server ponte non esiste più`); if (chain.includes(j) || chain.length > 5) throw new Error(tr`I server ponte formano un giro infinito`); chain.unshift(j) }
-  const known: Record<string, string> = {}, know = (id: string, label: string) => { const k = vault.get<HostKey>(id); if (k) known[label] = k.fingerprint }, vpnId = chain[0].vpnId || s.vpnId; if (!ssh(s)) { chain.pop(); const l = `${s.kind}:${s.host}:${s.port}`; know(l, l) } for (const h of chain) know(`hk:${h.host}:${h.port}`, `${h.host}:${h.port}`)
-  let vpn; if (vpnId) { const v = vault.get<Vpn>(vpnId); if (!v) throw new Error(tr`La VPN scelta non esiste più: modificala nella sessione`); const w = v.kind === 'wireguard' ? parseWg(v.config) : undefined; vpn = { name: v.name, wireguard: !!w, always: !!v.always, dns: !!w?.dns.length, conf: w ? engineConf(w) : v.config, user: v.user ?? '', password: v.password ?? '' } }
-  return { known, vpn, hops: chain.map(h => { if (h.auth === 'agent') throw new Error(tr`"${h.name}" usa l'agente SSH del PC: sul telefono serve una password o una chiave`); const k = h.auth === 'key' ? vault.get<SshKey>(h.keyId) : undefined; if (h.auth === 'key' && !k) throw new Error(tr`Manca la chiave di "${h.name}"`); if (k && /^PuTTY-User-Key/.test(k.privateKey) === false && !/PRIVATE KEY/.test(k.privateKey)) throw new Error(tr`Formato della chiave non riconosciuto`); return { host: h.host, port: h.port, user: h.user, name: h.name, legacy: !!h.legacy, password: h.password, key: k?.privateKey, passphrase: k?.passphrase } }) }
+  const seen: Record<string, string> = {}, vpnId = chain[0].vpnId || s.vpnId; for (const h of chain) { const k = accepted(h); if (k) seen[labelOf(h)] = k } if (!ssh(s)) chain.pop()
+  let vpn; if (vpnId) { const v = vault.get<Vpn>(vpnId); if (!v) throw new Error(tr`La VPN scelta non esiste più: modificala nella sessione`); const w = v.kind === 'wireguard' ? parseWg(v.config) : undefined; vpn = { id: v.id, name: v.name, wireguard: !!w, always: !!v.always, dns: !!w?.dns.length, conf: w ? engineConf(w) : v.config, user: v.user ?? '', password: v.password ?? '' } }
+  return { known: seen, vpn, hops: chain.map(h => { if (h.auth === 'agent') throw new Error(tr`"${h.name}" usa l'agente SSH del PC: sul telefono serve una password o una chiave`); const k = h.auth === 'key' ? vault.get<SshKey>(h.keyId) : undefined; if (h.auth === 'key' && !k) throw new Error(tr`Manca la chiave di "${h.name}"`); if (k && /^PuTTY-User-Key/.test(k.privateKey) === false && !/PRIVATE KEY/.test(k.privateKey)) throw new Error(tr`Formato della chiave non riconosciuto`); return { host: h.host, port: h.port, user: h.user, name: h.name, legacy: !!h.legacy, password: h.password, key: k?.privateKey, passphrase: k?.passphrase } }) }
 }
 export const shellRoute = (s: Session) => ({ ...route(s), kind: s.kind, ...s.kind === 'telnet' ? { host: s.host, port: s.port, user: s.user, password: s.password } : {} })
 export const filesRoute = (s: Session, user = s.user, password = s.password) => s.kind === 'ftp' || s.kind === 's3' ? { ...route(s), kind: s.kind, name: s.name, host: s.host, port: s.port, user: user || (s.kind === 'ftp' ? 'anonymous' : ''), password: password ?? (s.kind === 'ftp' && !user ? 'anonymous@' : ''), tls: s.tls, region: s.region, bucket: s.bucket } : { ...route(s), kind: 'sftp' }

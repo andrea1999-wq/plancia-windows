@@ -6,14 +6,14 @@ type Parts = Record<string, Blob>
 class Item { constructor(private parts: Parts) { } get types() { return Object.keys(this.parts) } async getType(t: string) { const b = this.parts[t]; if (!b) throw new Error(t); return b } }
 const b64 = (b: Blob) => new Promise<string>((yes, no) => { const r = new FileReader(); r.onload = () => yes(String(r.result).split(',')[1] ?? ''); r.onerror = () => no(r.error); r.readAsDataURL(b) })
 const plain = (t: string) => t.replace(/\r\n/g, '\n')
-let on = false
+let on = false, who = ''
 
 export function nativeClipboard(id: string) {
-  if (on) return; on = true
+  who = id; if (on) return; on = true
   let key = '', last: Item[] = [], mine: string | undefined, next = 0, busy: Promise<Item[]> | undefined
   addEventListener('focus', () => { next = 0 })
   const fetch = async () => {
-    const t = performance.now(), v = await call<{ key: string; text?: string; html?: string; png?: string } | null>('clipGet', id, key).catch(() => null)
+    const t = performance.now(), v = await call<{ key: string; text?: string; html?: string; png?: string } | null>('clipGet', who, key).catch(() => null)
     // Dove leggere costa (immagini grandi) si guarda meno spesso.
     next = performance.now() + Math.max(200, (performance.now() - t) * 10); if (!v) return last; key = v.key
     // È quello appena arrivato dal desktop remoto: non va rimandato indietro in un'altra forma.
@@ -23,8 +23,8 @@ export function nativeClipboard(id: string) {
   }
   const read = () => busy ??= (performance.now() < next ? Promise.resolve(last) : fetch()).finally(() => { busy = undefined })
   const write = async ([i]: Item[]) => {
-    await busy?.catch(() => { }); const has = async (t: string) => i.types.includes(t) ? i.getType(t) : undefined, text = await (await has('text/plain'))?.text(), png = await has('image/png'); await call('clipSet', id, { text, html: await (await has('text/html'))?.text(), png: png && !text ? await b64(png) : undefined })
-    last = [i]; mine = text === undefined ? undefined : plain(text); if (!text) { const v = await call<{ key: string } | null>('clipGet', id, key).catch(() => null); if (v) key = v.key }
+    await busy?.catch(() => { }); const has = async (t: string) => i.types.includes(t) ? i.getType(t) : undefined, text = await (await has('text/plain'))?.text(), png = await has('image/png'); await call('clipSet', who, { text, html: await (await has('text/html'))?.text(), png: png && !text ? await b64(png) : undefined })
+    last = [i]; mine = text === undefined ? undefined : plain(text); if (!text) { const v = await call<{ key: string } | null>('clipGet', who, key).catch(() => null); if (v) key = v.key }
   }
   const ask = navigator.permissions?.query?.bind(navigator.permissions)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { read, write } }); Object.defineProperty(window, 'ClipboardItem', { configurable: true, writable: true, value: Item })

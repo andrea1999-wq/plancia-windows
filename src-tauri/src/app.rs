@@ -14,6 +14,11 @@ pub fn defaults() -> Map<String, Value> {
     let shell = if cfg!(windows) { "powershell.exe".into() } else { std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into()) };
     json!({ "lang": "auto", "syncFile": "", "lockMinutes": 15, "theme": "scuro", "fontSize": 14, "claudeCmd": "claude", "codexCmd": "codex", "aiDir": "", "shell": shell, "backupOnEdit": true, "rdpTabs": false, "monitor": true, "mcp": false, "desks": {} }).as_object().unwrap().clone()
 }
+/// Quanto resta aperta una domanda senza risposta.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(600);
+/// Una domanda in attesa. Se chi l'ha fatta rinuncia, sparisce anche dalla finestra: una risposta data dopo non varrebbe più.
+struct Asked<'a>(&'a App, &'a str, &'a str);
+impl Drop for Asked<'_> { fn drop(&mut self) { if self.0.asks.lock().unwrap().remove(self.2).is_some() { self.0.send(self.1, "ask-gone", json!(self.2)) } } }
 impl App {
     pub fn new(h: AppHandle, dir: PathBuf) -> Result<Self, String> {
         vpn::clean(&dir); let audit = Audit::new(&dir); let store = Store::new(&dir).map_err(|e| e.to_string())?; let mut set = defaults();
@@ -28,11 +33,12 @@ impl App {
     pub fn all(&self, event: &str, data: Value) { for w in self.h.webview_windows().into_keys() { self.send(&w, event, data.clone()) } }
     pub fn window_of(&self, session: &str) -> String { let w = format!("desk-{session}"); if self.h.get_webview_window(&w).is_some() { w } else { "main".into() } }
 
-    /// La domanda appare nella finestra che l'ha provocata; se quella si chiude, vale come annullata.
+    /// La domanda appare nella finestra che l'ha provocata; se quella si chiude, non risponde o nessuno decide entro dieci minuti, vale come annullata.
     pub async fn ask(&self, win: &str, q: Q) -> Option<Vec<String>> {
-        let id = uuid::Uuid::new_v4().to_string(); let (tx, rx) = oneshot::channel(); self.asks.lock().unwrap().insert(id.clone(), (tx, win.into()));
+        let id = uuid::Uuid::new_v4().to_string(); let (tx, rx) = oneshot::channel(); self.asks.lock().unwrap().insert(id.clone(), (tx, win.into())); let _asked = Asked(self, win, &id);
         let mut v = json!({ "id": id, "title": q.title, "ok": q.ok, "danger": q.danger }); if let Some(t) = q.text { v["text"] = json!(t) } if !q.fields.is_empty() { v["fields"] = q.fields.into_iter().map(|(l, x)| json!({ "label": l, "secret": x })).collect() }
-        self.send(win, "ask", v); rx.await.ok().flatten()
+        if self.h.get_webview_window(win).is_none() || self.h.emit_to(win, "plancia", json!(["ask", v])).is_err() { return None }
+        tokio::time::timeout(PATIENCE, rx).await.ok()?.ok().flatten()
     }
     pub async fn confirm(&self, title: String, text: String, ok: String, danger: bool) -> bool { self.ask("main", Q { title, text: Some(text), ok, danger, ..Q::default() }).await.is_some() }
     pub fn answer(&self, win: &str, id: &str, v: Option<Vec<String>>) { let mut a = self.asks.lock().unwrap(); if a.get(id).is_some_and(|x| x.1 == win) { let _ = a.remove(id).unwrap().0.send(v); } }
@@ -41,8 +47,8 @@ impl App {
     pub fn snapshot(&self) -> Value {
         let l = |k| self.store.items(k); let desks: Vec<String> = self.h.webview_windows().into_keys().filter_map(|k| k.strip_prefix("desk-").map(String::from)).collect();
         let sessions: Vec<Value> = l("session").into_iter().map(|mut x| { let p = x.as_object_mut().unwrap().shift_remove("password").is_some(); x["hasPassword"] = json!(p); x }).collect();
-        json!({ "status": self.store.status(), "sync": self.store.sync_state(), "groups": l("gruppo").iter().map(|g| g["path"].clone()).collect::<Vec<_>>(), "settings": self.settings(), "platform": if cfg!(windows) { "win32" } else { "linux" }, "lang": i18n::get(), "version": env!("CARGO_PKG_VERSION"),
-            "sessions": sessions, "keys": l("key").iter().map(|k| json!({ "id": k["id"], "name": k["name"] })).collect::<Vec<_>>(), "tunnels": l("tunnel").into_iter().map(|mut t| { t["live"] = self.tunnels.state(s(&t, "id")); t }).collect::<Vec<_>>(), "snippets": l("snippet"), "x11": x11::available(), "openvpn": vpn::program().is_some(),
+        json!({ "status": self.store.status(), "sync": self.store.sync_state(), "groups": l("gruppo").iter().map(|g| g["path"].clone()).collect::<Vec<_>>(), "colors": l("gruppo").iter().filter(|g| g["color"].is_string()).map(|g| (s(g, "path").to_string(), g["color"].clone())).collect::<Map<_, _>>(), "settings": self.settings(), "platform": if cfg!(windows) { "win32" } else { "linux" }, "lang": i18n::get(), "version": env!("CARGO_PKG_VERSION"),
+            "sessions": sessions, "keys": l("key").iter().map(|k| json!({ "id": k["id"], "name": k["name"] })).collect::<Vec<_>>(), "tunnels": l("tunnel").into_iter().map(|mut t| { t["live"] = self.tunnels.state(s(&t, "id")); t }).collect::<Vec<_>>(), "snippets": l("snippet"), "x11": x11::available(), "auditWaiting": self.audit.waiting(), "openvpn": vpn::program().is_some(),
             "vpns": l("vpn").into_iter().map(|mut v| { let o = v.as_object_mut().unwrap(); o.shift_remove("config"); let p = o.shift_remove("password").is_some(); v["hasPassword"] = json!(p); v["live"] = self.vpns.state(s(&v, "id")); v }).collect::<Vec<_>>(), "desks": desks, "update": if self.store.status() == "aperto" { self.updater.state() } else { json!({ "state": "spento" }) } })
     }
     pub fn push(&self) { self.all("state", self.snapshot()) }
@@ -50,7 +56,7 @@ impl App {
     pub fn push_soon(&'static self) { if !self.soon.swap(true, SeqCst) { tauri::async_runtime::spawn(async { tokio::time::sleep(std::time::Duration::from_millis(80)).await; self.soon.store(false, SeqCst); self.push() }); } }
     pub fn put(&self, v: Vec<Value>) -> Result<(), String> { self.store.put(v)?; self.push(); Ok(()) }
     pub fn remove(&self, id: &str) -> Result<(), String> { self.store.remove(id)?; self.push(); Ok(()) }
-    pub fn lock(&self) { if self.store.status() == "aperto" { self.store.lock(); self.drop_asks(None); self.all("ask-clear", Value::Null); self.push() } }
+    pub fn lock(&self) { if self.store.status() == "aperto" { self.store.lock(); self.drops.clear(); self.drop_asks(None); self.all("ask-clear", Value::Null); self.push() } }
     /// Una richiesta aspetta l'utente: lampeggia nella barra, senza rubare la tastiera a quello che sta scrivendo.
     pub fn call_user(&self) { if let Some(w) = self.h.get_webview_window("main") && !w.is_focused().unwrap_or(true) { let _ = w.request_user_attention(Some(tauri::UserAttentionType::Critical)); } }
     pub fn touch(&self) { self.last.store(vault::now(), SeqCst) }

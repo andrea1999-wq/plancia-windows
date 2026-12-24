@@ -25,5 +25,5 @@ export function parseWg(text: string): Wg {
 export function engineConf(w: Wg) {
   const hex = (k: string) => [...atob(k)].map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
   return [...w.address.map(a => 'address=' + a), ...w.dns.map(d => 'dns=' + d), ...w.mtu ? ['mtu=' + w.mtu] : [], '', 'private_key=' + hex(w.privateKey),
-    ...w.peers.flatMap(p => ['public_key=' + hex(p.publicKey), ...p.presharedKey ? ['preshared_key=' + hex(p.presharedKey)] : [], 'persistent_keepalive_interval=' + (p.keepalive || 25), ...p.endpoint ? ['endpoint=' + p.endpoint] : [], ...p.allowedIPs.map(a => 'allowed_ip=' + (a.includes('/') ? a : a + (isIP(a) === 4 ? '/32' : '/128')))]), ''].join('\n')
+    ...w.peers.flatMap(p => ['public_key=' + hex(p.publicKey), ...p.presharedKey ? ['preshared_key=' + hex(p.presharedKey)] : [], 'persistent_keepalive_interval=' + (p.keepalive ?? 25), ...p.endpoint ? ['endpoint=' + p.endpoint] : [], ...p.allowedIPs.map(a => 'allowed_ip=' + (a.includes('/') ? a : a + (isIP(a) === 4 ? '/32' : '/128')))]), ''].join('\n')
 }

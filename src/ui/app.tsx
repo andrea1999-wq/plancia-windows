@@ -5,19 +5,20 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { AskDialog, AuditView, InfoView, FileEditor, Gate, GroupEditor, LogButton, Palette, ProposalCard, SessionEditor, Settings } from './dialogs'
 import { Files } from './files'
 import { Icon, Logo } from './icons'
-import { activate, addTab, attempt, call, closeTab, fullTab, moveTab, on, openSession, patchTab, PublicSession, set, split, TabUi, toast, ui, useUi } from './lib'
+import { activate, addTab, attempt, call, closeTab, fullTab, moveTab, on, openSession, patchTab, PublicSession, set, split, TabUi, tint, tinted, toast, ui, useUi } from './lib'
 import { DeskView, DeskWindow } from './desk'
 import { kindOf, target } from './kinds'
 import { Dashboard, MonBar, useWatched } from './mon'
 import { TermView } from './term'
 import { Multi, Snippets, Tunnels, VpnView } from './tools'
-import { tr } from '../shared/i18n'
+import { tinta } from '../shared/colori'
+import { getLang, tr } from '../shared/i18n'
 
 interface Node { name: string; path: string; dirs: Map<string, Node>; items: PublicSession[] }
 function tree(list: PublicSession[], groups: string[]): Node {
   const root: Node = { name: '', path: '', dirs: new Map(), items: [] }
   const at = (folder: string) => { let n = root; for (const p of folder.split('/').filter(Boolean)) { let c = n.dirs.get(p); if (!c) n.dirs.set(p, c = { name: p, path: n.path + '/' + p, dirs: new Map(), items: [] }); n = c } return n }
-  groups.forEach(at); for (const s of [...list].sort((a, b) => a.name.localeCompare(b.name, 'it', { numeric: true }))) at(s.folder).items.push(s)
+  groups.forEach(at); for (const s of [...list].sort((a, b) => a.name.localeCompare(b.name, getLang(), { numeric: true }))) at(s.folder).items.push(s)
   return root
 }
 /** Trascinamento di un server su un gruppo. Fuori dai gruppi = senza gruppo. */
@@ -29,11 +30,11 @@ const shut = new Set<string>(JSON.parse(localStorage.getItem('shut') ?? '[]'))
 function Branch({ n, depth, force }: { n: Node; depth: number; force: boolean }) {
   const { tabs, app } = useUi(), [, r] = useState(0), isOpen = force || !shut.has(n.path)
   const pad = { paddingLeft: `${10 + depth * 14}px` }
-  const folder = n.path.slice(1), ssh = n.items.filter(s => s.kind === 'ssh')
-  return <>{n.name && <div class="node dir" style={pad} {...dropOn(folder)}><button class="node-main" aria-expanded={isOpen} onClick={() => { shut.has(n.path) ? shut.delete(n.path) : shut.add(n.path); localStorage.setItem('shut', JSON.stringify([...shut])); r(x => x + 1) }}><span class={'chev' + (isOpen ? ' open' : '')}><Icon n="chevron" s={12} /></span><span class="grow">{n.name}</span></button>
+  const folder = n.path.slice(1), hue = tinta(app!.colors, folder), ssh = n.items.filter(s => s.kind === 'ssh')
+  return <>{n.name && <div class={'node dir' + (hue ? ' hue' : '')} style={{ ...pad, ...tinted(hue) }} {...dropOn(folder)}><button class="node-main" aria-expanded={isOpen} onClick={() => { shut.has(n.path) ? shut.delete(n.path) : shut.add(n.path); localStorage.setItem('shut', JSON.stringify([...shut])); r(x => x + 1) }}><span class={'chev' + (isOpen ? ' open' : '')}><Icon n="chevron" s={12} /></span><span class="grow">{n.name}</span></button>
     {ssh.length > 1 && <button class="ib" title={tr`Apri tutti i server SSH di ${n.name}`} onClick={() => ssh.forEach(openSession)}><Icon n="play" s={12} /></button>}<button class="ib" title={tr`Nuova sessione in ${n.name}`} onClick={() => set({ modal: { type: 'session', session: { folder } } })}><Icon n="plus" s={13} /></button><button class="ib" title={tr`Modifica gruppo` + ' ' + n.name} onClick={() => set({ modal: { type: 'group', path: folder } })}><Icon n="edit" s={13} /></button></div>}
-    {isOpen && <>{[...n.dirs.values()].sort((a, b) => a.name.localeCompare(b.name, 'it')).map(d => <Branch key={d.path} n={d} depth={depth + (n.name ? 1 : 0)} force={force} />)}
-      {n.items.map(s => { const on = app!.desks.includes(s.id) || tabs.some(t => t.sessionId === s.id && t.state === 'aperta'); return <div class="node" key={s.id} draggable onDragStart={e => { e.dataTransfer!.setData(DRAG, s.id); e.dataTransfer!.effectAllowed = 'move' }} {...dropOn(s.folder)} style={{ paddingLeft: `${10 + (depth + (n.name ? 1 : 0)) * 14}px` }}><button class="node-main" title={`${kindOf(s.kind).name()} · ${target(s, true)}${s.notes ? '\n' + s.notes : ''}`} onDblClick={() => openSession(s)} onKeyDown={e => { if (e.key === 'Enter') openSession(s) }}><i class={on ? 'live' : ''}><Icon n={kindOf(s.kind).icon} s={15} /></i><span>{s.name}</span></button><button class="ib" title={tr`Modifica ${s.name}`} onClick={() => set({ modal: { type: 'session', session: s } })}><Icon n="edit" s={13} /></button></div> })}{n.name && !n.items.length && !n.dirs.size && <p class="node-empty" style={{ paddingLeft: `${29 + depth * 14}px` }} {...dropOn(folder)}>{tr`Trascina qui i server`}</p>}</>}</>
+    {isOpen && <>{[...n.dirs.values()].sort((a, b) => a.name.localeCompare(b.name, getLang())).map(d => <Branch key={d.path} n={d} depth={depth + (n.name ? 1 : 0)} force={force} />)}
+      {n.items.map(s => { const on = app!.desks.includes(s.id) || tabs.some(t => t.sessionId === s.id && t.state === 'aperta'); return <div class={'node' + (hue ? ' hue' : '')} key={s.id} draggable onDragStart={e => { e.dataTransfer!.setData(DRAG, s.id); e.dataTransfer!.effectAllowed = 'move' }} {...dropOn(s.folder)} style={{ paddingLeft: `${10 + (depth + (n.name ? 1 : 0)) * 14}px`, ...tinted(hue) }}><button class="node-main" title={`${kindOf(s.kind).name()} · ${target(s, true)}${s.notes ? '\n' + s.notes : ''}`} onDblClick={() => openSession(s)} onKeyDown={e => { if (e.key === 'Enter') openSession(s) }}><i class={on ? 'live' : ''}><Icon n={kindOf(s.kind).icon} s={15} /></i><span>{s.name}</span></button><button class="ib" title={tr`Modifica ${s.name}`} onClick={() => set({ modal: { type: 'session', session: s } })}><Icon n="edit" s={13} /></button></div> })}{n.name && !n.items.length && !n.dirs.size && <p class="node-empty" style={{ paddingLeft: `${29 + depth * 14}px` }} {...dropOn(folder)}>{tr`Trascina qui i server`}</p>}</>}</>
 }
 function Sidebar() {
   const { app } = useUi(), [q, setQ] = useState(''), hits = useMemo(() => app!.sessions.filter(s => `${s.name} ${s.host} ${s.user} ${s.folder}`.toLowerCase().includes(q.toLowerCase())), [app, q])
@@ -45,12 +46,12 @@ function Sidebar() {
 
 const cell = (g: number, n: number) => n === 1 ? [1, 1, 3, 1] : n === 2 ? [1, g + 1, 1, 1] : [Math.floor(g / 2) + 1, g % 2 + 1, 1, n === 3 && g === 2 ? 2 : 1]
 function TabStrip({ g }: { g: number }) {
-  const { tabs, active, groups, focus } = useUi(), [row, col, , span] = cell(g, groups), mine = tabs.filter(t => t.group === g), cur = mine.find(t => t.id === active[g])
+  const { tabs, active, groups, focus, app } = useUi(), [row, col, , span] = cell(g, groups), mine = tabs.filter(t => t.group === g), cur = mine.find(t => t.id === active[g])
   return <div class={'strip' + (focus === g && groups > 1 ? ' focus' : '')} style={{ gridRow: row * 2 - 1, gridColumn: `${col} / span ${span}` }} onMouseDown={() => set({ focus: g })} onDragOver={e => { if (e.dataTransfer?.types.includes('plancia/tab')) e.preventDefault() }} onDrop={e => { const id = e.dataTransfer?.getData('plancia/tab'); if (id) moveTab(id, g) }}>
-    <div class="tabs" role="tablist">{mine.map(t => <div key={t.id} ref={e => { if (t === cur) e?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }} role="tab" aria-selected={t === cur} class={'tab' + (t === cur ? ' on' : '')} title={t.sub} draggable onDragStart={e => e.dataTransfer!.setData('plancia/tab', t.id)} onMouseDown={e => { if (e.button === 1) { e.preventDefault(); closeTab(t.id) } else if (e.button === 0) activate(t.id) }}><i class={'dot ' + t.state} /><span>{t.title}</span>{t.ai && <b class="ai-dot" title={tr`AI accesa`}><Icon n="spark" s={12} /></b>}<button class="ib" title={tr`Chiudi ${t.title}`} onMouseDown={e => e.stopPropagation()} onClick={() => closeTab(t.id)}><Icon n="x" s={12} /></button></div>)}</div>
+    <div class="tabs" role="tablist">{mine.map(t => { const hue = tint(app!, t.sessionId); return <div key={t.id} style={tinted(hue)} ref={e => { if (t === cur) e?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }} role="tab" aria-selected={t === cur} class={'tab' + (t === cur ? ' on' : '') + (hue ? ' hue' : '')} title={t.sub} draggable onDragStart={e => e.dataTransfer!.setData('plancia/tab', t.id)} onMouseDown={e => { if (e.button === 1) { e.preventDefault(); closeTab(t.id) } else if (e.button === 0) activate(t.id) }}><i class={'dot ' + t.state} /><span>{t.title}</span>{t.ai && <b class="ai-dot" title={tr`AI accesa`}><Icon n="spark" s={12} /></b>}<button class="ib" title={tr`Chiudi ${t.title}`} onMouseDown={e => e.stopPropagation()} onClick={() => closeTab(t.id)}><Icon n="x" s={12} /></button></div> })}</div>
     {cur?.kind === 'ssh' && cur.state === 'aperta' && <><button class={'chip' + (cur.files ? ' on' : '')} title={tr`File sul server (SFTP)`} onClick={() => patchTab(cur.id, { files: !cur.files })}><Icon n="folder" s={13} />{tr`File`}</button>
       <button class="chip" title={tr`Comandi salvati`} onClick={() => set({ modal: { type: 'snippets', tabId: cur.id } })}><Icon n="code" s={13} />{tr`Comandi`}</button>
-      <button class={'chip ai' + (cur.ai ? ' on' : '')} role="switch" aria-checked={cur.ai} title={cur.ai ? tr`L'AI può leggere questa sessione. Clic per spegnere.` : tr`L'AI non vede questa sessione. Clic per accendere.`} onClick={() => attempt(async () => { const v = await call<boolean>('ai', cur.id, !cur.ai); patchTab(cur.id, { ai: v }); if (v) set({ aiOpen: true }) })}><Icon n="spark" s={13} />{tr`AI`} {cur.ai ? 'accesa' : 'spenta'}</button></>}
+      <button class={'chip ai' + (cur.ai ? ' on' : '')} role="switch" aria-checked={cur.ai} title={cur.ai ? tr`L'AI può leggere questa sessione. Clic per spegnere.` : tr`L'AI non vede questa sessione. Clic per accendere.`} onClick={() => attempt(async () => { const v = await call<boolean>('ai', cur.id, !cur.ai); patchTab(cur.id, { ai: v }); if (v) set({ aiOpen: true }) })}><Icon n="spark" s={13} />{cur.ai ? tr`AI accesa` : tr`AI spenta`}</button></>}
     <button class="ib" title={tr`Dividi schermo (Ctrl+Maiusc+D)`} disabled={groups >= 4 || !mine.length} onClick={() => { set({ focus: g }); split() }}><Icon n="split" s={15} /></button>
   </div>
 }
@@ -103,6 +104,8 @@ function App() {
       if (ui.app?.status !== 'aperto' || !e.ctrlKey || ui.asks.length) return
       const inTerm = (e.target as HTMLElement).closest?.('.xterm'), inRdp = (e.target as HTMLElement).closest?.('.rdp'); if (inRdp) return
       const k = e.code
+      // Con una finestra aperta le scorciatoie non la buttano via: dentro può esserci un file non salvato.
+      if (ui.modal && !(ui.modal.type === 'palette' && k === 'KeyK')) return
       if (k === 'KeyK' && (e.shiftKey || !inTerm)) { e.preventDefault(); set({ modal: ui.modal?.type === 'palette' ? null : { type: 'palette' } }) }
       else if (k === 'KeyN' && !inTerm && !e.shiftKey && !ui.modal) { e.preventDefault(); set({ modal: { type: 'session' } }) }
       else if (e.shiftKey && k === 'KeyD') { e.preventDefault(); split() }
@@ -121,6 +124,7 @@ function App() {
     <header class="bar"><button class="ib" title={tr`Mostra o nascondi i server`} onClick={() => set({ sidebar: !u.sidebar })}><Icon n="sidebar" /></button><Logo s={22} /><b class="brand">Plancia</b>{isOpen && <button class={'chip gaugeb' + (u.dash !== null ? ' on' : '')} aria-pressed={u.dash !== null} title={tr`Processore, memoria, temperature e dischi dei server aperti`} onClick={() => set({ dash: u.dash !== null ? null : u.active[u.focus] ?? '' })}><Icon n="gauge" s={14} />{tr`Dashboard`}</button>}<span class="grow drag" />
       {isOpen && <button class="omni" onClick={() => set({ modal: { type: 'palette' } })}><Icon n="search" s={14} /><span>{tr`Cerca un server o un'azione`}</span><kbd>{tr`Ctrl K`}</kbd></button>}<span class="grow drag" />
       {isOpen && (app.update.state === 'disponibile' || app.update.state === 'scarica') && <button class="chip on" onClick={() => set({ modal: { type: 'settings' } })}><Icon n="download" s={13} />{app.update.state === 'scarica' ? tr`Scarico ${app.update.percent}%` : tr`Aggiorna alla ${app.update.version}`}</button>}
+      {isOpen && !!app.auditWaiting && <button class="chip on" title={tr`Il disco non accetta le ultime righe del registro AI: per ora sono solo in memoria`} onClick={() => set({ modal: { type: 'audit' } })}><Icon n="warn" s={13} />{tr`Registro AI non salvato`}</button>}
       {isOpen && <><button class={'ib sync ' + s} title={s === 'ok' ? tr`Sincronizzato con kDrive` : s === 'off' ? tr`Sincronizzazione spenta` : app.sync.message} onClick={() => s === 'ok' ? attempt(async () => { await call('syncNow'); toast(tr`Sincronizzato`) }) : set({ modal: { type: 'settings' } })}><Icon n={s === 'ok' ? 'cloud' : 'cloudOff'} /></button><button class={'ib' + (u.aiOpen ? ' on' : '')} title={tr`Pannello AI (Ctrl+Maiusc+A)`} onClick={() => set({ aiOpen: !u.aiOpen })}><Icon n="spark" /></button><button class="ib" title={tr`Impostazioni`} onClick={() => set({ modal: { type: 'settings' } })}><Icon n="gear" /></button><button class="ib" title={tr`Blocca`} onClick={() => call('lock')}><Icon n="lock" /></button></>}</header>
     {everOpen && <main>{u.sidebar && isOpen && <Sidebar />}
       <div class={'stage n' + n} style={{ gridTemplateColumns: n > 1 ? '1fr 1fr' : '1fr', gridTemplateRows: n > 2 ? '42px minmax(0,1fr) 42px minmax(0,1fr)' : '42px minmax(0,1fr)' }}>

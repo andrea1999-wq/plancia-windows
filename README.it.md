@@ -4,9 +4,9 @@
 
 Client moderno per collegarsi ai server da Windows e Linux, sulla scia di MobaXterm, con un'app Android. Interfaccia in italiano, inglese e tedesco.
 
-- **Sessioni**: SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, seriale, WSL e pagine web, divise in gruppi
+- **Sessioni**: SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, seriale, WSL e pagine web, divise in gruppi, ognuno col suo colore
 - **VPN inclusa**: profili WireGuard e OpenVPN per sessione, accesi solo se il server non risponde direttamente
-- **RDP** in una finestra sua, su più schermi, con gli appunti
+- **RDP** in una finestra sua, su più schermi, con gli appunti condivisi solo dove vuoi
 - **Dashboard dei server**: processore, memoria, temperature, dischi, rete e servizi dalla connessione SSH già aperta, senza installare niente sul server
 - **Pannello AI**: Claude Code e Codex con il tuo account; vedono solo le sessioni che permetti e ogni comando va approvato
 - **Server MCP**: le stesse sessioni da Claude Code, Claude Desktop, Codex o un altro programma MCP ([come si fa](MCP.md#italiano))

@@ -1,5 +1,5 @@
 // Installer per Windows, creato e firmato qui su Linux: la chiave di firma non lascia mai questo computer.
-// Uso: npm run win   (con --senza-firma per una prova senza chiave)
+// Versione Electron 0.4.0. Uso: npm run vecchio:win   (con --senza-firma per una prova senza chiave)
 import { Arch, build, Platform } from 'electron-builder'
 import { controlla } from './controlla.mjs'
 import { execFileSync } from 'node:child_process'

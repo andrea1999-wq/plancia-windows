@@ -9,8 +9,14 @@ use tokio_util::sync::CancellationToken;
 pub enum Route { /// La rete è raggiungibile da tutto il PC (OpenVPN).
     System(Instant), Proxy(Box<Proxy>) }
 #[derive(Default)] struct Slot { cell: OnceCell<Arc<Route>>, stop: CancellationToken, manual: AtomicBool }
-struct Live { state: &'static str, message: Option<String>, uses: usize, slot: Option<Arc<Slot>> }
-#[derive(Default)] pub struct Vpns(Mutex<HashMap<String, Live>>);
+/// `turn` cambia a ogni uso: chi voleva spegnerla dopo mezzo minuto di quiete se ne accorge. `system`: vale per tutto il PC.
+struct Live { state: &'static str, message: Option<String>, uses: usize, turn: u64, system: bool, slot: Option<Arc<Slot>> }
+/// `one`: una OpenVPN alla volta si accende. `alive`: programmi VPN ancora in funzione, e quanti di loro valgono per tutto il PC.
+#[derive(Default)] pub struct Vpns { m: Mutex<HashMap<String, Live>>, one: tokio::sync::Mutex<()>, alive: watch::Sender<(usize, usize)> }
+/// Vive quanto il programma della VPN, compreso il tempo che impiega a chiudersi.
+struct Alive(&'static App, bool);
+impl Alive { fn new(app: &'static App, system: bool) -> Self { app.vpns.alive.send_modify(|n| { n.0 += 1; n.1 += usize::from(system) }); Self(app, system) } }
+impl Drop for Alive { fn drop(&mut self) { self.0.vpns.alive.send_modify(|n| { n.0 -= 1; n.1 -= usize::from(self.1) }) } }
 pub struct Use { app: &'static App, id: String, pub route: Arc<Route> }
 struct Count(&'static App, String);
 impl Drop for Count { fn drop(&mut self) { if !self.1.is_empty() { release(self.0, &self.1) } } }
@@ -18,29 +24,45 @@ impl Drop for Use { fn drop(&mut self) { release(self.app, &self.id) } }
 fn cancelled() -> String { tr!("Annullato") }
 
 impl Vpns {
-    fn at<T>(&self, id: &str, f: impl FnOnce(&mut Live) -> T) -> T { f(self.0.lock().unwrap().entry(id.into()).or_insert(Live { state: "spenta", message: None, uses: 0, slot: None })) }
+    fn at<T>(&self, id: &str, f: impl FnOnce(&mut Live) -> T) -> T { f(self.m.lock().unwrap().entry(id.into()).or_insert(Live { state: "spenta", message: None, uses: 0, turn: 0, system: false, slot: None })) }
     pub fn state(&self, id: &str) -> Value { self.at(id, |l| { let mut v = json!({ "state": l.state, "uses": l.uses }); if let Some(m) = &l.message { v["message"] = json!(m) } v }) }
     pub fn up(&self, id: &str) -> bool { self.at(id, |l| l.state == "accesa") }
     pub fn stop(&self, app: &'static App, id: &str) { self.at(id, |l| { if let Some(x) = l.slot.take() { x.stop.cancel() } l.state = "spenta"; l.message = None }); app.push_soon() }
-    pub fn stop_all(&self) { for l in self.0.lock().unwrap().values_mut() { if let Some(x) = l.slot.take() { x.stop.cancel() } } }
+    pub fn stop_all(&self) { for l in self.m.lock().unwrap().values_mut() { if let Some(x) = l.slot.take() { x.stop.cancel() } } }
+    /// Aspetta che i programmi delle VPN si siano chiusi davvero, al massimo cinque secondi.
+    pub async fn quiet(&self) { self.until(|n| n.0 == 0).await }
+    async fn until(&self, f: impl FnMut(&(usize, usize)) -> bool) { let _ = timeout(Duration::from_secs(5), self.alive.subscribe().wait_for(f)).await; }
+    /// Le altre VPN accese per tutto il PC. Quelle che non usa più nessuno si spengono subito; restano quelle in uso.
+    fn others(&self, app: &'static App, id: &str) -> Vec<String> {
+        let mut busy = vec![]; for (k, l) in self.m.lock().unwrap().iter_mut().filter(|(k, l)| *k != id && l.system) { let Some(x) = &l.slot else { continue }; if l.uses > 0 || x.manual.load(SeqCst) { busy.push(k.clone()) } else { l.slot.take().unwrap().stop.cancel(); l.state = "spenta"; l.message = None } } app.push_soon(); busy
+    }
 }
 /// Cambia lo stato solo se nel frattempo la VPN non è stata spenta o riaccesa.
 fn mark(app: &'static App, id: &str, slot: &Arc<Slot>, state: &'static str, message: Option<String>, over: bool) { app.vpns.at(id, |l| if l.slot.as_ref().is_some_and(|x| Arc::ptr_eq(x, slot)) { trace::note("vpn", &format!("{state} {}", message.as_deref().unwrap_or(""))); l.state = state; l.message = message; if over { l.slot = None } }); app.push_soon() }
 fn release(app: &'static App, id: &str) {
-    let Some(slot) = app.vpns.at(id, |l| { l.uses -= 1; if l.uses == 0 { l.slot.clone() } else { None } }) else { return app.push_soon() }; app.push_soon(); if slot.manual.load(SeqCst) { return } let id = id.to_string();
-    tauri::async_runtime::spawn(async move { sleep(Duration::from_secs(30)).await; if app.vpns.at(&id, |l| l.uses == 0 && !slot.manual.load(SeqCst) && l.slot.as_ref().is_some_and(|x| Arc::ptr_eq(x, &slot))) { app.vpns.stop(app, &id) } });
+    let Some((slot, turn)) = app.vpns.at(id, |l| { l.uses -= 1; if l.uses == 0 { l.slot.clone().map(|x| (x, l.turn)) } else { None } }) else { return app.push_soon() }; app.push_soon(); if slot.manual.load(SeqCst) { return } let id = id.to_string();
+    tauri::async_runtime::spawn(async move { sleep(Duration::from_secs(30)).await; if app.vpns.at(&id, |l| rest(l, &slot, turn)) { app.push_soon() } });
 }
-pub async fn acquire(app: &'static App, win: &str, id: &str) -> Result<Use, String> { app.vpns.at(id, |l| l.uses += 1); let mut c = Count(app, id.into()); let route = engine(app, win, id, false).await?; c.1.clear(); app.push_soon(); Ok(Use { app, id: id.into(), route }) }
+/// Spegne la VPN solo se da `turn` non l'ha usata nessuno. Controllo e distacco sono un passo solo: chi arriva un attimo dopo ne accende una nuova, invece di trovarsi quella che si sta spegnendo.
+fn rest(l: &mut Live, slot: &Arc<Slot>, turn: u64) -> bool { let go = l.uses == 0 && l.turn == turn && !slot.manual.load(SeqCst) && l.slot.as_ref().is_some_and(|x| Arc::ptr_eq(x, slot)); if go { l.slot = None; slot.stop.cancel(); l.state = "spenta"; l.message = None } go }
+pub async fn acquire(app: &'static App, win: &str, id: &str) -> Result<Use, String> { app.vpns.at(id, |l| { l.uses += 1; l.turn += 1 }); let mut c = Count(app, id.into()); let route = engine(app, win, id, false).await?; c.1.clear(); app.push_soon(); Ok(Use { app, id: id.into(), route }) }
 pub async fn start(app: &'static App, id: &str) -> Result<(), String> { engine(app, "main", id, true).await.map(|_| ()) }
 async fn engine(app: &'static App, win: &str, id: &str, manual: bool) -> Result<Arc<Route>, String> {
-    let v = app.store.get_as(id, "vpn").ok_or_else(|| tr!("La VPN scelta non esiste più: modificala nella sessione"))?; let slot = app.vpns.at(id, |l| l.slot.get_or_insert_default().clone()); if manual { slot.manual.store(true, SeqCst) }
+    let v = app.store.get_as(id, "vpn").ok_or_else(|| tr!("La VPN scelta non esiste più: modificala nella sessione"))?; let system = v["kind"] != "wireguard"; let slot = app.vpns.at(id, |l| { l.system = system; let x = l.slot.get_or_insert_default().clone(); if manual { x.manual.store(true, SeqCst) } x });
     let r = slot.cell.get_or_try_init(|| async {
         mark(app, id, &slot, "apre", None, false); let (over, ended) = watch::channel(None);
-        let up = async { if v["kind"] == "wireguard" { wireguard(app, &v, &slot.stop, over).await } else { openvpn(app, win, &v, &slot.stop, over).await } }; let r = tokio::select! { r = up => r, () = slot.stop.cancelled() => Err(cancelled()) }?;
+        // OpenVPN si chiude da sé quando la si ferma a metà: interromperla da fuori lascerebbe il programma acceso.
+        let r = if system { let _one = tokio::select! { x = app.vpns.one.lock() => x, () = slot.stop.cancelled() => return Err(cancelled()) }; tokio::select! { r = alone(app, win, id, s(&v, "name")) => r?, () = slot.stop.cancelled() => return Err(cancelled()) } openvpn(app, win, &v, &slot.stop, over).await? } else { tokio::select! { r = wireguard(app, &v, &slot.stop, over) => r?, () = slot.stop.cancelled() => return Err(cancelled()) } };
         mark(app, id, &slot, "accesa", None, false); let (slot, id, mut ended) = (slot.clone(), id.to_string(), ended);
         tokio::spawn(async move { let m: Option<String> = ended.wait_for(Option::is_some).await.ok().and_then(|x| x.clone()); let m = m.filter(|x| !x.is_empty()); mark(app, &id, &slot, if m.is_some() { "errore" } else { "spenta" }, m, true) }); Ok(Arc::new(r))
     }).await.cloned();
     r.map_err(|e: String| { if e == cancelled() { mark(app, id, &slot, "spenta", None, true); e } else { mark(app, id, &slot, "errore", Some(e.clone()), true); tr!("VPN {0}: {1}", s(&v, "name"), e) } })
+}
+/// Una OpenVPN cambia le rotte di tutto il PC: con due accese e reti uguali si finirebbe sul server dell'altro cliente. Prima di accenderne una seconda si chiede.
+async fn alone(app: &'static App, win: &str, id: &str, name: &str) -> Result<(), String> {
+    let busy = app.vpns.others(app, id); app.vpns.until(|n| n.1 <= busy.len()).await; if busy.is_empty() { return Ok(()) }
+    let names = busy.iter().map(|k| app.store.get(k).map_or_else(|| k.clone(), |v| s(&v, "name").into())).collect::<Vec<String>>().join(", ");
+    app.ask(win, Q { title: tr!("Accendere anche la VPN {0}?", name), text: Some(tr!("È già accesa: {0}. Le OpenVPN valgono per tutto il PC: se le due reti usano gli stessi indirizzi, potresti finire sul server sbagliato.\n\nSe non sei sicuro, annulla e spegni prima l'altra dalla finestra VPN.", names)), ok: tr!("Accendi lo stesso"), danger: true, ..Q::default() }).await.map(|_| ()).ok_or_else(cancelled)
 }
 type Over = watch::Sender<Option<String>>;
 async fn free_port() -> Result<u16, String> { TcpListener::bind("127.0.0.1:0").await.and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| e.to_string()) }
@@ -48,7 +70,7 @@ async fn free_port() -> Result<u16, String> { TcpListener::bind("127.0.0.1:0").a
 // ---------- file e processi lasciati indietro ----------
 struct Temp(PathBuf);
 impl Drop for Temp { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
-fn temp(app: &App, text: &str) -> Result<Temp, String> { let t = Temp(app.dir.join(format!("vpn-{}.conf", vault::hex::<6>()))); crate::store::write_private(&t.0, text.as_bytes()).map_err(|e| e.to_string())?; Ok(t) }
+fn temp(app: &App, text: &str) -> Result<Temp, String> { let t = Temp(app.dir.join(format!("vpn-{}.conf", vault::hex::<6>()?))); crate::store::write_private(&t.0, text.as_bytes()).map_err(|e| e.to_string())?; Ok(t) }
 fn note(app: &App, pid: u32) -> Temp { let t = Temp(app.dir.join(format!("vpn-{pid}.pid"))); let _ = std::fs::write(&t.0, ""); t }
 fn kill(pid: u32) { let _ = if cfg!(windows) { quiet("taskkill").args(["/F", "/PID", &pid.to_string()]).status() } else { quiet("kill").arg(pid.to_string()).status() }; }
 /// Windows ricorda per un po' i nomi non trovati prima che la VPN fosse accesa.
@@ -72,13 +94,13 @@ fn wireproxy() -> PathBuf {
     use tauri::Manager; crate::app().h.path().resource_dir().unwrap_or_default().join(n)
 }
 async fn wireguard(app: &'static App, v: &Value, stop: &CancellationToken, over: Over) -> Result<Route, String> {
-    let wg = vpnconf::parse_wg(s(v, "config"))?; let p = Proxy { wg, port: free_port().await?, info: free_port().await?, user: vault::hex::<9>(), password: vault::hex::<24>() }; let conf = temp(app, &vpnconf::wireproxy(&p.wg, p.port, &p.user, &p.password))?;
+    let wg = vpnconf::parse_wg(s(v, "config"))?; let p = Proxy { wg, port: free_port().await?, info: free_port().await?, user: vault::hex::<9>()?, password: vault::hex::<24>()? }; let conf = temp(app, &vpnconf::wireproxy(&p.wg, p.port, &p.user, &p.password))?;
     let mut c = Command::new(wireproxy()); c.arg("-c").arg(&conf.0).args(["-i", &format!("127.0.0.1:{}", p.info)]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true); #[cfg(windows)] c.creation_flags(0x0800_0000);
-    let mut kid = c.spawn().map_err(|e| tr!("wireproxy non parte ({0})", e))?; let mark = kid.id().map(|i| note(app, i)); let log = Arc::new(Mutex::new(String::new())); let (mut err, l) = (kid.stderr.take().unwrap(), log.clone());
+    let mut kid = c.spawn().map_err(|e| tr!("wireproxy non parte ({0})", e))?; let (mark, alive) = (kid.id().map(|i| note(app, i)), Alive::new(app, false)); let log = Arc::new(Mutex::new(String::new())); let (mut err, l) = (kid.stderr.take().unwrap(), log.clone());
     tokio::spawn(async move { let mut b = [0; 4096]; while let Ok(n) = err.read(&mut b).await { if n == 0 { break } let mut l = l.lock().unwrap(); if l.len() < 65536 { l.push_str(&String::from_utf8_lossy(&b[..n])) } } });
     let mut up = false; for _ in 0..100 { if TcpStream::connect(("127.0.0.1", p.port)).await.is_ok() { up = true; break } if let Ok(Some(_)) = kid.try_wait() { sleep(Duration::from_millis(100)).await; let l = log.lock().unwrap().to_lowercase(); return Err(if l.contains("lookup") || l.contains("no such host") { tr!("nome del server non trovato") } else { tr!("configurazione rifiutata") }) } sleep(Duration::from_millis(100)).await }
     if !up { return Err(tr!("non parte")) } drop(conf); let stop = stop.clone();
-    tokio::spawn(async move { let _mark = mark; tokio::select! { _ = kid.wait() => { over.send_replace(Some(tr!("si è chiusa da sola"))); } () = stop.cancelled() => { let _ = kid.kill().await; over.send_replace(Some(String::new())); } } });
+    tokio::spawn(async move { let (_mark, _alive) = (mark, alive); tokio::select! { _ = kid.wait() => { over.send_replace(Some(tr!("si è chiusa da sola"))); } () = stop.cancelled() => { let _ = kid.kill().await; over.send_replace(Some(String::new())); } } });
     Ok(Route::Proxy(Box::new(p)))
 }
 impl Proxy {
@@ -103,18 +125,18 @@ pub fn program() -> Option<PathBuf> { if cfg!(windows) { let f = PathBuf::from(s
 struct Running { ended: watch::Receiver<Option<String>>, pid: Option<u32>, _files: Option<Temp> }
 /// Risposta attesa dal comando in corso: (comando, si può ripetere, scadenza).
 type Turn = Option<(String, bool, Instant)>;
-struct Mgmt { k: TcpStream, buf: Vec<u8>, line: VecDeque<String>, turn: Turn, proc: Running, over: String, _mark: Option<Temp>, stop: CancellationToken }
+struct Mgmt { k: TcpStream, buf: Vec<u8>, line: VecDeque<String>, turn: Turn, proc: Running, over: String, _mark: Option<Temp>, stop: CancellationToken, _alive: Alive }
 fn quote(t: &str) -> Result<String, String> { if t.contains(['\r', '\n']) { return Err(tr!("Password con caratteri non validi")) } Ok(format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""))) }
 
 async fn openvpn(app: &'static App, win: &str, v: &Value, stop: &CancellationToken, over: Over) -> Result<Route, String> {
     if program().is_none() && test("PLANCIA_OPENVPN").is_none() { return Err(tr!("manca il programma OpenVPN: installalo dalla finestra VPN")) }
-    let (port, secret, conf) = (free_port().await?, vault::hex::<24>(), temp(app, s(v, "config"))?); let mut args: Vec<String> = ["--config", &conf.0.to_string_lossy(), "--script-security", "1", "--auth-retry", "interact", "--management", "127.0.0.1", &port.to_string(), "stdin", "--management-query-passwords", "--management-hold", "--management-signal", "--verb", "3"].iter().map(|x| x.to_string()).collect();
+    let (port, secret, conf) = (free_port().await?, vault::hex::<24>()?, temp(app, s(v, "config"))?); let mut args: Vec<String> = ["--config", &conf.0.to_string_lossy(), "--script-security", "1", "--auth-retry", "interact", "--management", "127.0.0.1", &port.to_string(), "stdin", "--management-query-passwords", "--management-hold", "--management-signal", "--verb", "3"].iter().map(|x| x.to_string()).collect();
     if v["split"] == true { args.extend(["--pull-filter", "ignore", "redirect-gateway"].map(String::from)) }
-    let direct = test("PLANCIA_OPENVPN"); let quick = cfg!(windows) || direct.is_some(); let mut proc = launch(app, &conf.0, args, &format!("{secret}\n"), direct).await?; let mut k = None;
-    for _ in 0..if quick { 100 } else { 1800 } { if let Ok(c) = TcpStream::connect(("127.0.0.1", port)).await { k = Some(c); break } if let Some(m) = proc.ended.borrow().clone() { return Err(if m.is_empty() { tr!("OpenVPN rifiuta il profilo") } else { m }) } sleep(Duration::from_millis(100)).await }
+    let direct = test("PLANCIA_OPENVPN"); let quick = cfg!(windows) || direct.is_some(); let mut proc = launch(app, &conf.0, args, &format!("{secret}\n"), direct).await?; let mut k = None; let alive = Alive::new(app, true);
+    for _ in 0..if quick { 100 } else { 1800 } { if stop.is_cancelled() { if let Some(p) = proc.pid { kill(p) } return Err(cancelled()) } if let Ok(c) = TcpStream::connect(("127.0.0.1", port)).await { k = Some(c); break } if let Some(m) = proc.ended.borrow().clone() { return Err(if m.is_empty() { tr!("OpenVPN rifiuta il profilo") } else { m }) } sleep(Duration::from_millis(100)).await }
     let Some(k) = k else { if let Some(p) = proc.pid { kill(p) } return Err(tr!("OpenVPN non risponde")) }; drop(conf); proc._files = None;
-    let mut m = Mgmt { k, buf: vec![], line: VecDeque::new(), turn: None, proc, over: String::new(), _mark: None, stop: stop.clone() };
-    if let Err(e) = m.drive(app, win, v, &secret, false).await { tokio::spawn(async move { m.end().await }); return Err(e) }
+    let mut m = Mgmt { k, buf: vec![], line: VecDeque::new(), turn: None, proc, over: String::new(), _mark: None, stop: stop.clone(), _alive: alive };
+    let r = tokio::select! { r = m.drive(app, win, v, &secret, false) => r, () = stop.cancelled() => Err(cancelled()) }; if let Err(e) = r { tokio::spawn(async move { m.end().await }); return Err(e) }
     let (w, v) = (win.to_string(), v.clone()); tokio::spawn(async move { let r = m.drive(app, &w, &v, &secret, true).await.err().unwrap_or_default(); m.end().await; over.send_replace(Some(if r == cancelled() { String::new() } else { r })) }); Ok(Route::System(Instant::now()))
 }
 impl Mgmt {
@@ -186,6 +208,12 @@ async fn launch(_: &App, conf: &Path, args: Vec<String>, stdin: &str, _: Option<
 
 #[cfg(test)]
 mod tests { use super::*;
+    #[test] fn spegnimento_dopo_la_quiete() {
+        let slot = Arc::new(Slot::default()); let new = || Live { state: "accesa", message: None, uses: 0, turn: 3, system: false, slot: Some(slot.clone()) };
+        // Usata e lasciata di nuovo prima dello scadere: conta il mezzo minuto dell'ultimo uso, non del primo.
+        let mut l = new(); assert!(!rest(&mut l, &slot, 2) && l.slot.is_some()); l.uses = 1; assert!(!rest(&mut l, &slot, 3)); l.uses = 0; l.slot = Some(Arc::default()); assert!(!rest(&mut l, &slot, 3)); assert!(!slot.stop.is_cancelled());
+        let mut l = new(); assert!(rest(&mut l, &slot, 3) && l.slot.is_none() && slot.stop.is_cancelled() && l.state == "spenta")
+    }
     #[test] fn richieste() {
         let n = Need::parse("Need 'Auth' username/password SC:1,Codice, prego").unwrap(); assert_eq!((&*n.what, n.login, n.sc.as_deref()), ("Auth", true, Some("Codice, prego"))); let n = Need::parse("Need 'Private Key' password").unwrap(); assert!(!n.login && n.sc.is_none());
         assert_eq!(crv("Verification Failed: 'Auth' ['CRV1:R,E:abc:bWFyaW8=:Scrivi: il codice']"), Some(("mario".into(), "abc".into(), "Scrivi: il codice".into()))); assert_eq!(crv("Verification Failed: 'Auth'"), None); assert_eq!(quote("a\"\\").unwrap(), "\"a\\\"\\\\\""); assert!(quote("a\nb").is_err())

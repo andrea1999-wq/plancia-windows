@@ -21,13 +21,14 @@ pub enum Fail { Password, Other(String) }
 impl From<Fail> for String { fn from(f: Fail) -> String { match f { Fail::Password => tr!("Password principale errata"), Fail::Other(m) => m } } }
 type Doc = Vec<Value>;
 
-pub fn random<const N: usize>() -> [u8; N] { let mut b = [0; N]; rand::rngs::OsRng.try_fill_bytes(&mut b).expect("numeri casuali del sistema"); b }
-pub fn hex<const N: usize>() -> String { random::<N>().iter().map(|b| format!("{b:02x}")).collect() }
+/// Senza numeri casuali veri non si cifra e non si scrive niente.
+pub fn random<const N: usize>() -> Result<[u8; N], Fail> { let mut b = [0; N]; rand::rngs::OsRng.try_fill_bytes(&mut b).map_err(|_| Fail::Other(tr!("Il sistema non fornisce numeri casuali: non ho scritto niente, riprova")))?; Ok(b) }
+pub fn hex<const N: usize>() -> Result<String, Fail> { Ok(random::<N>()?.iter().map(|b| format!("{b:02x}")).collect()) }
 /// Ora locale per i nomi delle copie: 20261222-153000
 pub fn stamp() -> String { jiff::ZonedDateTime::now().strftime("%Y%m%d-%H%M%S").to_string() }
 pub fn iso() -> String { jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string() }
 pub fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as i64 }
-pub fn new_kdf() -> Kdf { Kdf { name: "scrypt".into(), n: 131072, r: 8, p: 1, salt: B64.encode(random::<16>()) } }
+pub fn new_kdf() -> Result<Kdf, Fail> { Ok(Kdf { name: "scrypt".into(), n: 131072, r: 8, p: 1, salt: B64.encode(random::<16>()?) }) }
 fn aad(k: &Kdf) -> String { format!("plancia|1|{}|{}|{}|{}|{}", k.name, k.n, k.r, k.p, k.salt) }
 
 pub fn derive(password: &str, k: &Kdf) -> Result<Unlocked, Fail> {
@@ -43,10 +44,10 @@ pub fn parse(text: &str) -> Result<Envelope, Fail> {
     if v["app"] == "plancia" && v["v"].is_number() && v["v"] != 1 { return Err(Fail::Other(tr!("Archivio creato con una versione più nuova di Plancia"))) }
     serde_json::from_value::<Envelope>(v).ok().filter(|e| e.app == "plancia").ok_or_else(|| Fail::Other(tr!("Il file non è un archivio Plancia")))
 }
-pub fn seal(items: &Doc, u: &Unlocked) -> String {
-    let iv = random::<12>(); let plain = Zeroizing::new(json!({ "items": items }).to_string());
-    let data = Aes256Gcm::new(&u.key.into()).encrypt(Nonce::from_slice(&iv), Payload { msg: plain.as_bytes(), aad: aad(&u.kdf).as_bytes() }).expect("cifratura");
-    serde_json::to_string(&Envelope { app: "plancia".into(), v: 1, kdf: u.kdf.clone(), iv: B64.encode(iv), data: B64.encode(data) }).unwrap()
+pub fn seal(items: &Doc, u: &Unlocked) -> Result<String, Fail> {
+    let iv = random::<12>()?; let plain = Zeroizing::new(json!({ "items": items }).to_string());
+    let data = Aes256Gcm::new(&u.key.into()).encrypt(Nonce::from_slice(&iv), Payload { msg: plain.as_bytes(), aad: aad(&u.kdf).as_bytes() }).map_err(|_| Fail::Other(tr!("Cifratura non riuscita: non ho scritto niente")))?;
+    serde_json::to_string(&Envelope { app: "plancia".into(), v: 1, kdf: u.kdf.clone(), iv: B64.encode(iv), data: B64.encode(data) }).map_err(|e| Fail::Other(e.to_string()))
 }
 pub fn unseal(e: &Envelope, u: &Unlocked) -> Result<Doc, Fail> {
     let (iv, data) = (B64.decode(&e.iv).unwrap_or_default(), B64.decode(&e.data).unwrap_or_default()); if iv.len() != 12 { return Err(Fail::Password) }

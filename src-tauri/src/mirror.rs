@@ -53,7 +53,7 @@ pub fn begin(t: &Arc<Tab>, command: &str) -> Result<String, String> {
     if m.cap.is_some() { return Err(tr!("In questo terminale c'è già un comando in corso")) } if m.main.full_screen() { return Err(tr!("Il terminale è occupato da un programma a schermo intero (es. nano, htop)")) }
     let prompt = m.main.line(); if !at_prompt(&prompt) { return Err(tr!("Il terminale non è fermo a un prompt vuoto: finisci o annulla quello che c'è scritto")) }
     let mut cap = Screen::new(m.size.0, m.size.1, 10000); cap.feed(m.main.prompt().as_bytes()); m.cap = Some(cap); m.newline = false; m.last = Instant::now(); t.running.store(true, SeqCst);
-    t.send(Op::Write((command.replace("\r\n", "\r").replace('\n', "\r") + "\r").into_bytes())); Ok(prompt)
+    if !t.send(Op::Write((command.replace("\r\n", "\r").replace('\n', "\r") + "\r").into_bytes())) { m.cap = None; t.running.store(false, SeqCst); return Err(tr!("Il server non riceve più: il comando non è partito")) } Ok(prompt)
 }
 pub async fn finish(t: &Arc<Tab>, prompt: String, max: Duration) -> (String, bool) {
     let (start, last, head): (_, _, String) = (Instant::now(), prompt.chars().last(), prompt.chars().take(3).collect()); let lock = || t.mirror.as_ref().unwrap().lock().unwrap(); let mut done = false;

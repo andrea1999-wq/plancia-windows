@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { getLang, tr } from '../shared/i18n'
 import type { Session } from '../shared/types'
 import { Icon } from '../ui/icons'
-import { ask, filesRoute, N, on } from './core'
+import { ask, filesRoute, hue, N, on } from './core'
 
 export interface Entry { name: string; dir: boolean; link: boolean; size: number; mtime: number }
 export interface FileTab { id: string; s: Session; state: 'apre' | 'aperta' | 'chiusa'; why?: string; via?: string; dir: string; items: Entry[]; busy?: string; work?: { name: string; done: number; total: number }; user?: string; password?: string }
@@ -28,7 +28,7 @@ export function FilesView({ t, set, back, shut, again, tools }: { t: FileTab; se
   /** Esegue, rilegge la cartella e mostra l'errore senza chiudere la sessione. */
   const act = async (f: () => Promise<string | void>) => { setPick(null); setMenu(false); tools.toast(''); try { const m = await f(); await load(t, t.dir, set); if (m) tools.toast(m) } catch (e: any) { tools.toast(e.message) } finally { set({ work: undefined, busy: undefined }) } }
   const go = (d: string) => { void load(t, d, set).catch(e => tools.toast(e.message)) }, list = t.items.filter(e => hidden || e.name[0] !== '.'), top = t.dir === '/' || !t.dir, free = !t.busy && !t.work && t.state === 'aperta'
-  return <div class="page"><header><button class="ib" aria-label={tr`Elenco server`} onClick={back}><span class="back"><Icon n="chevron" s={20} /></span></button><h1>{t.s.name}<small>{t.via ? `VPN ${t.via} · ` : ''}{t.dir || t.s.host}</small></h1><button class="ib" aria-label={tr`Altro`} onClick={() => setMenu(!menu)}><Icon n="list" s={20} /></button></header>
+  return <div class="page"><header><button class="ib" aria-label={tr`Elenco server`} onClick={back}><span class="back"><Icon n="chevron" s={20} /></span></button><h1>{hue(t.s) && <i class="blob" style={hue(t.s)} />}{t.s.name}<small>{t.via ? `VPN ${t.via} · ` : ''}{t.dir || t.s.host}</small></h1><button class="ib" aria-label={tr`Altro`} onClick={() => setMenu(!menu)}><Icon n="list" s={20} /></button></header>
     {menu && <div class="menu"><button disabled={!free} onClick={() => { setMenu(false); go(t.dir) }}>{tr`Aggiorna`}</button><button onClick={() => { setHidden(!hidden); setMenu(false) }}>{hidden ? tr`Nascondi i file nascosti` : tr`Mostra i file nascosti`}</button><button disabled={!free} onClick={() => act(async () => { const n = await tools.prompt(tr`Nuova cartella`, tr`Nome`, tr`Crea`); if (n) await run(t.id, 'mkdir', join(t.dir, n)) })}>{tr`Nuova cartella`}</button><button class="redt" onClick={shut}>{tr`Chiudi sessione`}</button></div>}
     <div class="list" onClick={() => setMenu(false)}>{t.state === 'aperta' && !top && <button class="item" disabled={!free} onClick={() => go(up(t.dir))}><Icon n="folder" s={20} /><div><b>..</b><small>{tr`Cartella superiore`}</small></div></button>}
       {list.map(e => <div class="item"><button class="hit" disabled={!free} onClick={() => e.dir ? go(join(t.dir, e.name)) : setPick(e)}><Icon n={e.dir ? 'folder' : 'file'} s={20} /><div><b>{e.name}</b><small>{[e.dir ? '' : size(e.size), when(e.mtime)].filter(Boolean).join(' · ')}</small></div></button>{e.dir && <button class="ib" aria-label={tr`Altro per ${e.name}`} disabled={!free} onClick={() => setPick(e)}><Icon n="edit" s={17} /></button>}</div>)}

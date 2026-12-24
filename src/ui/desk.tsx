@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { FunctionComponent } from 'preact'
 import { AskDialog, Gate, LogButton } from './dialogs'
-import { attempt, call, closeTab, fullTab, on, patchTab, PublicSession, RDP_SIZES, set, TabUi, ui, ui as store, useUi } from './lib'
+import { attempt, call, closeTab, fullTab, on, patchTab, PublicSession, RDP_SIZES, set, TabUi, tint, tinted, ui, ui as store, useUi } from './lib'
 import { Icon, Logo } from './icons'
 import { target } from './kinds'
 import { tr } from '../shared/i18n'
@@ -16,8 +16,8 @@ interface ViewProps { tab: TabUi; visible: boolean; full: boolean; refit: () => 
 export function DeskView(p: ViewProps) { const [V, setV] = useState<FunctionComponent<ViewProps> | null>(null); useEffect(() => { void (p.tab.kind === 'vnc' ? import('./vnc').then(m => m.VncView) : import('./rdp').then(m => m.RdpView)).then(v => setV(() => v as FunctionComponent<ViewProps>)) }, []); return V && <V {...p} /> }
 
 /** In finestra resta in vista; a schermo intero scompare e torna portando il mouse sul bordo in alto. */
-export function Bar({ tab, full, stuck, real, session, ui, refit, desk, fixed }: { desk?: Desk; tab: TabUi; full: boolean; stuck?: boolean; real?: string; session?: PublicSession; ui: () => Keys | undefined; refit: () => void; /** VNC: la misura la decide il server. */ fixed?: boolean }) {
-  const [mini, setMini] = useState(false), [pin, setPin] = useState(false), [shown, setShown] = useState(true), [menu, setMenu] = useState<'' | 'misura' | 'schermi'>(''), ref = useRef<HTMLDivElement>(null)
+export function Bar({ tab, full, stuck, real, session, ui, refit, desk, fixed, clip }: { desk?: Desk; /** Solo VNC: manda gli appunti di questo PC. */ clip?: () => void; tab: TabUi; full: boolean; stuck?: boolean; real?: string; session?: PublicSession; ui: () => Keys | undefined; refit: () => void; /** VNC: la misura la decide il server. */ fixed?: boolean }) {
+  const hue = tint(store.app!, tab.sessionId), [mini, setMini] = useState(false), [pin, setPin] = useState(false), [shown, setShown] = useState(true), [menu, setMenu] = useState<'' | 'misura' | 'schermi'>(''), ref = useRef<HTMLDivElement>(null)
   // Su più schermi la barra sta in alto al centro di uno di loro, mai a cavallo o dove non c'è schermo: parte dal principale e segue il mouse.
   const wall = desk?.layout, spots = () => { if (!wall) return [{ x: 0, y: 0, w: innerWidth }]; const z = devicePixelRatio || 1, x = Math.min(...wall.map(m => m.left)), y = Math.min(...wall.map(m => m.top)); return wall.map(m => ({ x: (m.left - x) / z, y: (m.top - y) / z, w: (m.right - m.left + 1) / z })) }
   const [at, setAt] = useState(() => Math.max(0, wall?.findIndex(m => m.primary) ?? 0)), spot = wall && full ? spots()[at] ?? spots()[0] : null
@@ -37,7 +37,7 @@ export function Bar({ tab, full, stuck, real, session, ui, refit, desk, fixed }:
   const size = (v?: string) => { setMenu(''); void attempt(() => call('rdpSize', session?.id, v)) }, small = mini && !full && !desk, inline = !!desk && !full, open = tab.state === 'aperta'
   // mousedown annullato: il tasto premuto dopo un clic sulla barra va ancora al desktop remoto.
   return <div ref={ref} class={(inline ? 'rdp-inline' : 'rdp-bar') + (small ? ' mini' : '') + (full && !pin && !shown && !menu ? ' away' : '')} style={spot ? { left: spot.x + spot.w / 2, top: spot.y } : undefined} onMouseDown={e => e.preventDefault()}>
-    {!small && <>{full && <b>{tab.title}</b>}<button disabled={!open} onClick={() => ui()?.ctrlAltDel()}>{tr`Ctrl+Alt+Canc`}</button><button disabled={!open} onClick={() => ui()?.metaKey()}>Win</button>
+    {!small && <>{full && <b>{hue && <i class="blob" style={tinted(hue)} />}{tab.title}</b>}<button disabled={!open} onClick={() => ui()?.ctrlAltDel()}>{tr`Ctrl+Alt+Canc`}</button><button disabled={!open} onClick={() => ui()?.metaKey()}>Win</button>{clip && <button disabled={!open} title={tr`Manda al desktop remoto quello che hai copiato qui. Con Ctrl+V parte da solo`} onClick={clip}>{tr`Invia appunti`}</button>}
       {!fixed && <button title={tr`Risoluzione del desktop remoto`} aria-expanded={menu === 'misura'} disabled={!!desk?.layout} onClick={() => setMenu(menu === 'misura' ? '' : 'misura')}>{session?.size ? session.size.replace('x', ' × ') : tr`Automatica`}</button>}
       {desk && <button title={tr`Su quali schermi`} aria-expanded={menu === 'schermi'} onClick={() => setMenu(menu === 'schermi' ? '' : 'schermi')}><Icon n="monitor" s={14} />{desk.full && desk.full.length > 1 ? tr`${desk.full.length} schermi` : tr`Schermi`}</button>}
       {stuck && <button class="hot" title={tr`Questo server non cambia misura da solo: mi ricollego con quella giusta, i programmi restano aperti`} onClick={refit}>{tr`Adatta`}</button>}
@@ -85,7 +85,7 @@ export function DeskWindow({ id }: { id: string }) {
   if (!app || !tab || !desk) return null
   const open = app.status === 'aperto', full = !!desk.full
   return <><div class="shell desk" inert={!open}>
-    <header class="bar" style={full ? { display: 'none' } : undefined} onDblClick={e => { if (!(e.target as HTMLElement).closest('button')) cmd('ingrandisci') }}><Logo s={18} /><b class="brand">{tab.title}</b><small class="cut">{tab.sub}</small><span class="grow" /><div id="desk-bar" /><span class="grow" />
+    <header class="bar" style={full ? { display: 'none' } : undefined} onDblClick={e => { if (!(e.target as HTMLElement).closest('button')) cmd('ingrandisci') }}><Logo s={18} />{tint(app, id) && <i class="blob" style={tinted(tint(app, id))} />}<b class="brand">{tab.title}</b><small class="cut">{tab.sub}</small><span class="grow" /><div id="desk-bar" /><span class="grow" />
       <div class="win-keys"><button title={tr`Riduci a icona`} onClick={() => cmd('riduci')}><Icon n="min" s={14} /></button><button title={max ? tr`Ripristina` : tr`Ingrandisci`} onClick={() => cmd('ingrandisci')}><Icon n="max" s={13} /></button><button class="shut" title={tr`Chiudi`} onClick={() => cmd('chiudi')}><Icon n="x" s={14} /></button></div></header>
     <section class="view"><DeskBody tab={tab} full={full} again={again} desk={{ ...desk, max, enter: ids => void enter(ids) }} /></section>
     {open && asks[0] && <AskDialog key={asks[0].id} q={asks[0]} />}
