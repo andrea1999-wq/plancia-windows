@@ -1,14 +1,15 @@
 //! Stato unico del programma, domande all'utente e impostazioni.
-use crate::{ai::Ai, audit::Audit, desk::Desks, files::Drops, i18n, rdp::Bridge, ssh::s, store::{Store, write_atomic}, term::Tab, tr, tunnels::Tunnels, update::Updater, vault, vpn::{self, Vpns}, x11};
+use crate::{ai::Ai, audit::Audit, desk::Desks, files::Drops, hello::Hello, i18n, rdp::Bridge, ssh::s, store::{Store, write_atomic}, term::Tab, tr, tunnels::Tunnels, update::Updater, vault, vpn::{self, Vpns}, x11};
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex, RwLock, atomic::{AtomicBool, AtomicI64, Ordering::SeqCst}}};
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_autostart::ManagerExt;
 use tokio::sync::oneshot;
 
 #[derive(Default)]
 pub struct Q { pub title: String, pub text: Option<String>, pub danger: bool, pub fields: Vec<(String, bool)>, pub ok: String }
 type Pending = HashMap<String, (oneshot::Sender<Option<Vec<String>>>, String)>;
-pub struct App { pub h: AppHandle, pub dir: PathBuf, pub store: Store, settings: RwLock<Map<String, Value>>, asks: Mutex<Pending>, pub tabs: Mutex<HashMap<String, Arc<Tab>>>, pub rdp: Bridge, pub last: AtomicI64, pub tunnels: Tunnels, pub vpns: Vpns, pub ai: Ai, pub audit: Audit, pub drops: Drops, pub desks: Desks, pub updater: Updater, soon: AtomicBool }
+pub struct App { pub h: AppHandle, pub dir: PathBuf, pub store: Store, settings: RwLock<Map<String, Value>>, asks: Mutex<Pending>, pub tabs: Mutex<HashMap<String, Arc<Tab>>>, pub rdp: Bridge, pub last: AtomicI64, pub tunnels: Tunnels, pub vpns: Vpns, pub ai: Ai, pub audit: Audit, pub drops: Drops, pub desks: Desks, pub updater: Updater, pub hello: Hello, soon: AtomicBool }
 
 pub fn defaults() -> Map<String, Value> {
     let shell = if cfg!(windows) { "powershell.exe".into() } else { std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into()) };
@@ -23,7 +24,7 @@ impl App {
     pub fn new(h: AppHandle, dir: PathBuf) -> Result<Self, String> {
         vpn::clean(&dir); let audit = Audit::new(&dir); let store = Store::new(&dir).map_err(|e| e.to_string())?; let mut set = defaults();
         if let Some(Value::Object(o)) = std::fs::read_to_string(dir.join("impostazioni.json")).ok().and_then(|t| serde_json::from_str(&t).ok()) { set.extend(o) }
-        store.set_sync_file(set["syncFile"].as_str().unwrap_or("")); let a = Self { h, dir, store, settings: RwLock::new(set), asks: Default::default(), tabs: Default::default(), rdp: Default::default(), last: vault::now().into(), tunnels: Default::default(), vpns: Default::default(), ai: Default::default(), audit, drops: Default::default(), desks: Default::default(), updater: Default::default(), soon: false.into() }; a.apply_lang(); Ok(a)
+        store.set_sync_file(set["syncFile"].as_str().unwrap_or("")); let hello = Hello::new(&dir); let a = Self { h, dir, store, hello, settings: RwLock::new(set), asks: Default::default(), tabs: Default::default(), rdp: Default::default(), last: vault::now().into(), tunnels: Default::default(), vpns: Default::default(), ai: Default::default(), audit, drops: Default::default(), desks: Default::default(), updater: Default::default(), soon: false.into() }; a.apply_lang(); Ok(a)
     }
     pub fn settings(&self) -> Value { Value::Object(self.settings.read().unwrap().clone()) }
     pub fn set(&self, f: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> { let mut w = self.settings.write().unwrap(); f(&mut w); write_atomic(&self.dir.join("impostazioni.json"), &serde_json::to_string_pretty(&*w).unwrap()).map_err(|e| e.to_string()) }
@@ -45,9 +46,11 @@ impl App {
     pub fn drop_asks(&self, win: Option<&str>) { self.asks.lock().unwrap().retain(|_, x| win.is_some_and(|w| w != x.1)) }
 
     pub fn snapshot(&self) -> Value {
+        // Che Plancia parta con il PC lo dice il sistema, non un'impostazione nostra: si può spegnere anche da Gestione attività.
+        let autostart = self.h.autolaunch().is_enabled().unwrap_or(false);
         let l = |k| self.store.items(k); let desks: Vec<String> = self.h.webview_windows().into_keys().filter_map(|k| k.strip_prefix("desk-").map(String::from)).collect();
         let sessions: Vec<Value> = l("session").into_iter().map(|mut x| { let p = x.as_object_mut().unwrap().shift_remove("password").is_some(); x["hasPassword"] = json!(p); x }).collect();
-        json!({ "status": self.store.status(), "sync": self.store.sync_state(), "groups": l("gruppo").iter().map(|g| g["path"].clone()).collect::<Vec<_>>(), "colors": l("gruppo").iter().filter(|g| g["color"].is_string()).map(|g| (s(g, "path").to_string(), g["color"].clone())).collect::<Map<_, _>>(), "settings": self.settings(), "platform": if cfg!(windows) { "win32" } else { "linux" }, "lang": i18n::get(), "version": env!("CARGO_PKG_VERSION"),
+        json!({ "status": self.store.status(), "sync": self.store.sync_state(), "groups": l("gruppo").iter().map(|g| g["path"].clone()).collect::<Vec<_>>(), "colors": l("gruppo").iter().filter(|g| g["color"].is_string()).map(|g| (s(g, "path").to_string(), g["color"].clone())).collect::<Map<_, _>>(), "settings": self.settings(), "platform": if cfg!(windows) { "win32" } else { "linux" }, "lang": i18n::get(), "version": env!("CARGO_PKG_VERSION"), "hello": self.hello.state(), "autostart": autostart, "quiet": crate::quiet(),
             "sessions": sessions, "keys": l("key").iter().map(|k| json!({ "id": k["id"], "name": k["name"] })).collect::<Vec<_>>(), "tunnels": l("tunnel").into_iter().map(|mut t| { t["live"] = self.tunnels.state(s(&t, "id")); t }).collect::<Vec<_>>(), "snippets": l("snippet"), "x11": x11::available(), "auditWaiting": self.audit.waiting(), "openvpn": vpn::program().is_some(),
             "vpns": l("vpn").into_iter().map(|mut v| { let o = v.as_object_mut().unwrap(); o.shift_remove("config"); let p = o.shift_remove("password").is_some(); v["hasPassword"] = json!(p); v["live"] = self.vpns.state(s(&v, "id")); v }).collect::<Vec<_>>(), "desks": desks, "update": if self.store.status() == "aperto" { self.updater.state() } else { json!({ "state": "spento" }) } })
     }

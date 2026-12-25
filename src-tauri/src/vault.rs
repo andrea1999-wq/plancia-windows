@@ -16,6 +16,7 @@ pub struct Envelope { app: String, v: u32, pub kdf: Kdf, iv: String, data: Strin
 #[derive(Clone)]
 pub struct Unlocked { key: [u8; 32], pub kdf: Kdf }
 impl Drop for Unlocked { fn drop(&mut self) { self.key.zeroize() } }
+impl Unlocked { pub fn raw(&self) -> &[u8; 32] { &self.key } pub fn from_raw(key: &[u8; 32], kdf: Kdf) -> Self { Self { key: *key, kdf } } }
 #[derive(Debug, PartialEq)]
 pub enum Fail { Password, Other(String) }
 impl From<Fail> for String { fn from(f: Fail) -> String { match f { Fail::Password => tr!("Password principale errata"), Fail::Other(m) => m } } }

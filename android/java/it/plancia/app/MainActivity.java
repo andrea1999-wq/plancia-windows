@@ -20,11 +20,11 @@ import org.json.*;
 public class MainActivity extends Activity {
   private Web web; private SharedPreferences prefs; private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService files = Executors.newSingleThreadExecutor();
-  private final Map<String, Shell> shells = new ConcurrentHashMap<>(); private final Map<String, Feed> feeds = new ConcurrentHashMap<>(); private final Map<String, Store> stores = new ConcurrentHashMap<>(); private final Map<String, SynchronousQueue<String>> waits = new ConcurrentHashMap<>();
+  private final Map<String, Shell> shells = new ConcurrentHashMap<>(); private final Map<String, Feed> feeds = new ConcurrentHashMap<>(); private final Map<String, Store> stores = new ConcurrentHashMap<>(); private final Map<String, SynchronousQueue<String>> waits = new ConcurrentHashMap<>(); private final Map<String, Watch> watches = new ConcurrentHashMap<>();
   private volatile boolean typing; private interface Picked { void go(Intent d) throws Exception; } private Picked picked;
 
   /** Il blocco automatico vale anche se l'app resta in secondo piano senza essere riaperta. */
-  private static final long LOCK_AFTER = 5 * 60_000; private final Runnable expire = () -> emit("expire", null);
+  /** Minuti fuori dall'app prima del blocco. */ private int lockAfter() { return prefs.getInt("blocco", 5); } private final Runnable expire = () -> emit("expire", null);
 
   /** Dati in arrivo da un desktop remoto: la pagina li chiede e la lettura aspetta che ce ne siano. */
   private static final class Pull extends InputStream {
@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
     web.setFilterTouchesWhenObscured(true); if (Build.VERSION.SDK_INT >= 31) getWindow().setHideOverlayWindows(true);
   }
   @Override protected void onResume() { super.onResume(); main.removeCallbacks(expire); emit("resume", null); }
-  @Override protected void onPause() { super.onPause(); emit("pause", null); main.postDelayed(expire, LOCK_AFTER); }
+  @Override protected void onPause() { super.onPause(); emit("pause", null); main.postDelayed(expire, lockAfter() * 60_000L); }
   @Override public void onBackPressed() { emit("back", null); }
   @Override protected void onDestroy() { main.removeCallbacks(expire); for (Shell x : shells.values()) new Thread(x::close).start(); for (Feed x : feeds.values()) new Thread(x::close).start(); for (Store x : stores.values()) x.close(); Vpn.stopAll(); KeepAlive.set(getApplicationContext(), 0); files.shutdown(); web.destroy(); super.onDestroy(); }
 
@@ -95,7 +95,10 @@ public class MainActivity extends Activity {
   }
   private static JSONObject obj(Object... kv) { try { JSONObject o = new JSONObject(); for (int i = 0; i < kv.length; i += 2) o.put((String) kv[i], kv[i + 1]); return o; } catch (JSONException e) { throw new IllegalStateException(e); } }
   private interface Job { Object run() throws Exception; }
-  private void reply(String req, Job j) { files.execute(() -> { try { Object v = j.run(); emit("reply", obj("id", req, "value", v == null ? JSONObject.NULL : v)); } catch (Throwable e) { emit("reply", obj("id", req, "error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())); } }); }
+  private void answer(String req, Job j) { try { Object v = j.run(); emit("reply", obj("id", req, "value", v == null ? JSONObject.NULL : v)); } catch (Throwable e) { emit("reply", obj("id", req, "error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage())); } }
+  private void reply(String req, Job j) { files.execute(() -> answer(req, j)); }
+  /** Per quello che può durare: non deve fermare i salvataggi. */
+  private void aside(String req, Job j) { new Thread(() -> answer(req, j), "comando").start(); }
   private static String read(InputStream in) throws IOException {
     if (in == null) throw new IOException(T.r("File non leggibile"));
     try (InputStream i = in) { ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[16384]; for (int n; (n = i.read(b)) > 0; ) { o.write(b, 0, n); if (o.size() > 32 << 20) throw new IOException(T.r("File troppo grande")); } return new String(o.toByteArray(), StandardCharsets.UTF_8); }
@@ -116,6 +119,13 @@ public class MainActivity extends Activity {
     }
     Files.Progress progress(final String name, final long total) { return n -> { long now = SystemClock.uptimeMillis(); if (now - last > 200 || n == total) { last = now; emit("progress", obj("id", id, "name", name, "done", n, "total", total)); } return !stop && !closed; }; }
     void close() { closed = true; line.shutdown(); final Files x = f; if (x != null) new Thread(x::close).start(); }
+  }
+
+  /** Una lettura continua. La pagina può chiuderla anche prima che sia partita. */
+  private static final class Watch {
+    private Closeable c; private boolean off;
+    synchronized void set(Closeable x) throws IOException { c = x; if (off) x.close(); }
+    synchronized void close() { off = true; if (c != null) try { c.close(); } catch (IOException e) { /* già chiusa */ } }
   }
 
   final class Bridge {
@@ -146,6 +156,9 @@ public class MainActivity extends Activity {
       // Marcato come riservato: il sistema non ne mostra l'anteprima e le tastiere non lo conservano.
       ClipData c = ClipData.newPlainText("Plancia", t); PersistableBundle x = new PersistableBundle(); x.putBoolean("android.content.extra.IS_SENSITIVE", true); c.getDescription().setExtras(x); getSystemService(ClipboardManager.class).setPrimaryClip(c);
     }); }
+    @JavascriptInterface public int lockMinutes() { return lockAfter(); }
+    @JavascriptInterface public void lockMinutesSet(int n) { prefs.edit().putInt("blocco", Math.max(1, Math.min(60, n))).apply(); }
+    @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (android.content.pm.PackageManager.NameNotFoundException e) { return ""; } }
     @JavascriptInterface public boolean screenshotsOn() { return prefs.getBoolean("schermate", false); }
     @JavascriptInterface public void screenshots(boolean on) { prefs.edit().putBoolean("schermate", on).apply(); main.post(MainActivity.this::shield); }
     @JavascriptInterface public void leave() { main.post(() -> moveTaskToBack(true)); }
@@ -158,9 +171,32 @@ public class MainActivity extends Activity {
       };
       final Runnable ready = () -> { emit("open", id); askNotifications(); };
       if (o.optString("kind").equals("telnet")) { final Telnet t = new Telnet(new Way(ui, hops, vpn), o.optString("user", ""), o.has("password") ? o.getString("password") : null); final String host = o.getString("host"); final int port = o.getInt("port"); shells.put(id, t); new Thread(() -> t.run(host, port, cols, rows, ready), "telnet").start(); }
-      else { final Ssh s = new Ssh(ui, vpn); shells.put(id, s); new Thread(() -> s.run(hops, cols, rows, ready), "ssh").start(); }
+      else { final Ssh s = new Ssh(ui, vpn); final String start = o.has("run") ? o.getString("run") : null; shells.put(id, s); new Thread(() -> s.run(hops, start, cols, rows, ready), "ssh").start(); }
       count();
     }
+    private Ssh ssh(String id) throws IOException { Shell s = shells.get(id); if (!(s instanceof Ssh)) throw new IOException(T.r("Connessione interrotta")); return (Ssh) s; }
+    private JSONObject out(Ssh.Out o) { return obj("code", o.code == null ? JSONObject.NULL : o.code, "out", o.out, "err", o.err); }
+    /** Comando di un colpo solo nella connessione di una scheda aperta, fuori dal terminale. */
+    @JavascriptInterface public void exec(String req, String id, String script, int secs) { aside(req, () -> out(ssh(id).exec(script, secs))); }
+    /** Come `exec`, ma su un server a cui ci si collega solo per questo. */
+    @JavascriptInterface public void far(String req, String id, String json, String script, int secs) throws JSONException { final JSONObject o = new JSONObject(json); final List<Ssh.Hop> hops = hops(o.getJSONArray("hops")); final Ssh s = new Ssh(new Talk(id, o.getJSONObject("known")), vpn(o)); aside(req, () -> { try { s.join(hops); return out(s.exec(script, secs)); } finally { s.close(); } }); }
+    @JavascriptInterface public void wake(String req, String mac, String host) { aside(req, () -> { Wake.send(mac, host, 9); return true; }); }
+    /** Lettura continua: le righe arrivano come "watch", la fine come "watched". Dopo `unwatch` non arriva più niente. */
+    @JavascriptInterface public void watch(String key, String id, String cmd, String stdin) {
+      final Watch w = new Watch(); watches.put(key, w); final Runnable end = () -> { if (watches.remove(key, w)) emit("watched", key); };
+      new Thread(() -> { try { w.set(ssh(id).follow(cmd, stdin.isEmpty() ? null : stdin, new Ssh.Lines() { public void text(String t) { if (watches.get(key) == w) emit("watch", obj("key", key, "text", t)); } public void end() { end.run(); } })); } catch (IOException e) { end.run(); } }, "lettura").start();
+    }
+    @JavascriptInterface public void unwatch(String key) { Watch w = watches.remove(key); if (w != null) new Thread(w::close).start(); }
+
+    private Finger finger; private Finger finger() { if (finger == null) finger = new Finger(MainActivity.this); return finger; }
+    private Finger.Done done(String req) { return (v, e) -> emit("reply", e != null ? obj("id", req, "error", e) : obj("id", req, "value", v == null ? JSONObject.NULL : v)); }
+    @JavascriptInterface public String fingerWhy() { return Finger.here() ? finger().missing() : "vecchio"; }
+    @JavascriptInterface public void fingerAdd() { if (Finger.here()) main.post(() -> finger().add()); }
+    @JavascriptInterface public String fingerState(String kdf) { return Finger.here() ? finger().state(kdf) : "no"; }
+    @JavascriptInterface public void fingerOn(String req, String key, String kdf) { new Thread(() -> finger().on(key, kdf, done(req)), "impronta").start(); }
+    @JavascriptInterface public void fingerOpen(String req, String kdf) { new Thread(() -> finger().open(kdf, done(req)), "impronta").start(); }
+    @JavascriptInterface public void fingerTyped(String kdf) { if (Finger.here()) try { finger().typed(kdf); } catch (IOException | JSONException e) { /* al massimo richiede la password prima */ } }
+    @JavascriptInterface public void fingerOff() { if (Finger.here()) finger().off(); }
     private Vpn.Profile vpn(JSONObject o) throws JSONException { JSONObject v = o.optJSONObject("vpn"); if (v == null) return null; Vpn.Profile p = new Vpn.Profile(); p.id = v.optString("id", ""); p.name = v.getString("name"); p.wireguard = v.getBoolean("wireguard"); p.always = v.optBoolean("always"); p.dns = v.optBoolean("dns"); p.conf = v.optString("conf", ""); p.user = v.optString("user", ""); p.password = v.optString("password", ""); return p; }
     private List<Ssh.Hop> hops(JSONArray a) throws JSONException {
       List<Ssh.Hop> l = new ArrayList<>();

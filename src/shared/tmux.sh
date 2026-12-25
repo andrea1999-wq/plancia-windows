@@ -1,0 +1,4 @@
+command -v tmux >/dev/null 2>&1 || { printf "%s\r\n" "$2"; exec "${SHELL:-/bin/sh}" -l; }
+t="tmux -L plancia -f /dev/null"; x=screen-256color; infocmp tmux-256color >/dev/null 2>&1 && x=tmux-256color
+$t has-session -t "=$1" 2>/dev/null || { v=$($t list-sessions -F "#{session_attached} #{session_activity} #{session_name}" 2>/dev/null | grep "^0 " | sort -k 2 -rn | head -n 1 | cut -d " " -f 3); [ -n "$v" ] && $t rename-session -t "=$v" "$1"; }
+exec $t start-server \; set -g status off \; set -g prefix None \; set -g prefix2 None \; set -g escape-time 0 \; set -g history-limit 20000 \; set -g default-terminal $x \; set -g focus-events on \; set -g set-clipboard off \; set -g window-size latest \; set -ga terminal-overrides ",*:Tc" \; set -g mouse on \; unbind -n MouseDrag1Pane \; unbind -n MouseDown3Pane \; unbind -n DoubleClick1Pane \; unbind -n TripleClick1Pane \; bind -n PPage if -F "#{alternate_on}" "send-keys PPage" "copy-mode -eu" \; new-session -A -D -s "$1"

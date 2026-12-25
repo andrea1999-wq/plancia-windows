@@ -4,7 +4,9 @@ import { TESTI } from '../shared/testi'
 import { engineConf, parseWg } from '../shared/wg'
 import { known, printOf, twin } from '../shared/identita'
 import { tinta } from '../shared/colori'
-import { b64, derive, merge, parseEnvelope, same, seal, tombstone, unb64, unseal, Unlocked, WrongPassword, Kdf } from '../shared/vault'
+import { b64, derive, deriveRaw, kdfId, merge, parseEnvelope, same, seal, tombstone, unb64, unseal, Unlocked, withKey, WrongPassword, Kdf, type KdfParams } from '../shared/vault'
+import { failed, mac, type Out, wakeFrom } from '../shared/pannelli'
+import TMUX from '../shared/tmux.sh'
 
 interface Nativo {
   load(r: string): void; save(r: string, t: string): void; kdf(r: string, pw: string, salt: string, n: number, rr: number, p: number): void; pick(r: string): void; syncName(): string; readSync(r: string): void; writeSync(r: string, t: string): void
@@ -13,7 +15,12 @@ interface Nativo {
   vncOpen(r: string, id: string, json: string): void; openUrl(u: string): boolean; words(json: string): void
   filesOpen(r: string, id: string, json: string): void; filesDo(r: string, id: string, op: string, a: string, b: string): void; filesGet(r: string, id: string, path: string, name: string, size: string): void; filesPut(r: string, id: string, dir: string): void; filesStop(id: string): void; filesClose(id: string): void
   connect(id: string, json: string, c: number, r: number): void; answer(k: string, v: string): void; write(id: string, d: string): void; resize(id: string, c: number, r: number): void; close(id: string): void
+  exec(r: string, id: string, script: string, secs: number): void; far(r: string, id: string, json: string, script: string, secs: number): void; wake(r: string, mac: string, host: string): void; watch(key: string, id: string, cmd: string, stdin: string): void; unwatch(key: string): void
+  lockMinutes(): number; lockMinutesSet(n: number): void; version(): string
+  /** Perché l'impronta non si può usare. Vuoto = si può. */ fingerWhy(): '' | 'vecchio' | 'manca' | 'nessuna' | 'riprova'; fingerAdd(): void; fingerState(kdf: string): Finger; fingerOn(r: string, key: string, kdf: string): void; fingerOpen(r: string, kdf: string): void; fingerTyped(kdf: string): void; fingerOff(): void
 }
+/** Sblocco con l'impronta. "vecchio" = la password principale è cambiata, "scaduto" = sono passati 30 giorni: tutti e due tornano a posto scrivendo la password. */
+export type Finger = 'no' | 'spento' | 'acceso' | 'vecchio' | 'scaduto'
 declare global { interface Window { Nativo: Nativo; __native: (e: string, d: any) => void } }
 export const N = window.Nativo
 
@@ -35,16 +42,31 @@ class Vault {
   private era = 0
   state: 'carica' | 'nuovo' | 'bloccato' | 'aperto' = 'carica'; sync: 'ok' | 'errore' | 'password' | 'lavoro' = 'lavoro'; message = ''
   changed: () => void = () => { }
-  async init() { this.text = await ask<string | null>(r => N.load(r)); this.state = this.text ? 'bloccato' : 'nuovo'; this.changed() }
+  finger: Finger = 'no'
+  /** L'impronta si chiede da sola una volta per blocco, e mai dopo un blocco voluto dall'utente. */
+  offer = true
+  look() { this.finger = this.text ? N.fingerState(kdfId(parseEnvelope(this.text).kdf)) : 'no' }
+  async init() { this.text = await ask<string | null>(r => N.load(r)); this.look(); this.state = this.text ? 'bloccato' : 'nuovo'; this.changed() }
+  /** La password è stata appena scritta: i 30 giorni ripartono, e se era cambiata lo sblocco con l'impronta passa a quella nuova. */
+  private async typed(raw: Uint8Array, k: KdfParams) {
+    this.look(); if (this.finger === 'vecchio') await ask(r => N.fingerOn(r, b64(raw), kdfId(k))).catch(() => { }); else if (this.finger === 'acceso' || this.finger === 'scaduto') N.fingerTyped(kdfId(k)); this.look(); this.changed()
+  }
+  async fingerOn(pw: string) { const e = parseEnvelope(this.text!), raw = await deriveRaw(pw, e.kdf, kdf); await unseal(e, await withKey(raw, e.kdf)); try { await ask(r => N.fingerOn(r, b64(raw), kdfId(e.kdf))) } finally { this.look(); this.changed() } }
+  fingerOff() { N.fingerOff(); this.look(); this.changed() }
+  /** Falso = l'utente ha annullato. */
+  async unlockFinger() { const e = parseEnvelope(this.text!); try { const raw = await ask<string | null>(r => N.fingerOpen(r, kdfId(e.kdf))); if (!raw) return false; const u = await withKey(unb64(raw), e.kdf); this.enter(await unseal(e, u), u, ''); return true } finally { this.look(); this.changed() } }
+  /** `pw` vuota = aperto con l'impronta. */
+  private enter(doc: Doc, u: Unlocked, pw: string) { this.era++; this.doc = doc; this.u = u; this.pw = pw; this.state = 'aperto'; this.changed(); void this.syncNow() }
   async adopt(pw: string) {
     if (!N.syncName() || !this.picked) { const name = await ask<string | null>(r => N.pick(r)); if (!name) return; this.picked = true }
     let t: string; try { t = await ask<string>(r => N.readSync(r)); parseEnvelope(t) } catch (e) { this.picked = false; throw e }
-    const e = parseEnvelope(t), u = await derive(pw, e.kdf, kdf); const doc = await unseal(e, u); await this.save(doc, u); this.era++; this.doc = doc; this.u = u; this.pw = pw; this.state = 'aperto'; this.sync = 'ok'; this.changed()
+    const e = parseEnvelope(t), u = await derive(pw, e.kdf, kdf); const doc = await unseal(e, u); await this.save(doc, u); this.era++; this.doc = doc; this.u = u; this.pw = pw; this.state = 'aperto'; this.sync = 'ok'; this.look(); this.changed()
   }
   picked = false
   async repick() { const name = await ask<string | null>(r => N.pick(r)); if (name) await this.syncNow() }
-  async unlock(pw: string) { const e = parseEnvelope(this.text!), u = await derive(pw, e.kdf, kdf); const doc = await unseal(e, u); this.era++; this.doc = doc; this.u = u; this.pw = pw; this.state = 'aperto'; this.changed(); void this.syncNow() }
-  lock() { if (this.state !== 'aperto') return; this.era++; this.u = null; this.pw = ''; this.doc = { items: [] }; this.state = 'bloccato'; this.changed() }
+  async unlock(pw: string) { const e = parseEnvelope(this.text!), raw = await deriveRaw(pw, e.kdf, kdf), u = await withKey(raw, e.kdf); this.enter(await unseal(e, u), u, pw); void this.typed(raw, e.kdf) }
+  /** `hand` = lo ha chiesto l'utente. */
+  lock(hand = false) { if (this.state !== 'aperto') return; this.offer = !hand; this.look(); this.era++; this.u = null; this.pw = ''; this.doc = { items: [] }; this.state = 'bloccato'; this.changed() }
   private async save(doc: Doc, u: Unlocked) { const t = await seal(doc, u); await ask(r => N.save(r, t)); this.text = t }
   items<T extends Item>(type: T['type']) { return this.doc.items.filter(i => i.type === type && !i.deleted) as T[] }
   get<T extends Item>(id?: string) { return this.doc.items.find(i => i.id === id && !i.deleted) as T | undefined }
@@ -62,7 +84,9 @@ class Vault {
     try {
       const e = parseEnvelope(await ask<string>(r => N.readSync(r))); if (off()) return
       let shared: Doc, u = this.u!
-      if (JSON.stringify(e.kdf) === JSON.stringify(u.kdf)) shared = await unseal(e, u)
+      if (kdfId(e.kdf) === kdfId(u.kdf)) shared = await unseal(e, u)
+      // Aperto con l'impronta: la password qui non c'è, va scritta.
+      else if (!this.pw) throw new WrongPassword()
       // Password cambiata sul PC: con quella nuova il telefono adotta anche la nuova chiave.
       else { u = await derive(this.pw, e.kdf, kdf); shared = await unseal(e, u) }
       if (off()) return
@@ -75,8 +99,8 @@ class Vault {
   /** Dopo un cambio password sul PC. */
   async relink(pw: string) {
     const era = this.era; await this.serial(async () => {
-      const e = parseEnvelope(await ask<string>(r => N.readSync(r))), u = await derive(pw, e.kdf, kdf), shared = await unseal(e, u); if (era !== this.era) return
-      const was = this.doc, m = merge(was, shared); await this.save(m, u); if (era !== this.era) return; this.u = u; this.pw = pw; this.doc = this.doc === was ? m : merge(this.doc, m)
+      const e = parseEnvelope(await ask<string>(r => N.readSync(r))), raw = await deriveRaw(pw, e.kdf, kdf), u = await withKey(raw, e.kdf), shared = await unseal(e, u); if (era !== this.era) return
+      const was = this.doc, m = merge(was, shared); await this.save(m, u); if (era !== this.era) return; this.u = u; this.pw = pw; this.doc = this.doc === was ? m : merge(this.doc, m); void this.typed(raw, e.kdf)
     }); await this.syncNow()
   }
 }
@@ -101,7 +125,18 @@ export function route(s: Session) {
   let vpn; if (vpnId) { const v = vault.get<Vpn>(vpnId); if (!v) throw new Error(tr`La VPN scelta non esiste più: modificala nella sessione`); const w = v.kind === 'wireguard' ? parseWg(v.config) : undefined; vpn = { id: v.id, name: v.name, wireguard: !!w, always: !!v.always, dns: !!w?.dns.length, conf: w ? engineConf(w) : v.config, user: v.user ?? '', password: v.password ?? '' } }
   return { known: seen, vpn, hops: chain.map(h => { if (h.auth === 'agent') throw new Error(tr`"${h.name}" usa l'agente SSH del PC: sul telefono serve una password o una chiave`); const k = h.auth === 'key' ? vault.get<SshKey>(h.keyId) : undefined; if (h.auth === 'key' && !k) throw new Error(tr`Manca la chiave di "${h.name}"`); if (k && /^PuTTY-User-Key/.test(k.privateKey) === false && !/PRIVATE KEY/.test(k.privateKey)) throw new Error(tr`Formato della chiave non riconosciuto`); return { host: h.host, port: h.port, user: h.user, name: h.name, legacy: !!h.legacy, password: h.password, key: k?.privateKey, passphrase: k?.passphrase } }) }
 }
-export const shellRoute = (s: Session) => ({ ...route(s), kind: s.kind, ...s.kind === 'telnet' ? { host: s.host, port: s.port, user: s.user, password: s.password } : {} })
+/** Il comando che riapre la sessione tmux di questa scheda: lo stesso di src-tauri/src/term.rs. */
+const tmux = (id: string) => `sh -c '${TMUX.replaceAll('\r', '')}' plancia p${id.replace(/[^a-z0-9]/gi, '').slice(0, 12)} '${tr`tmux non è installato su questo server: se cade la linea il lavoro non si può riprendere`.replaceAll("'", "'\\''")}'`
+/** `run` = terminale che parte da un comando, per esempio dentro un container. */
+export const shellRoute = (s: Session, id: string, run?: string) => ({ ...route(s), kind: s.kind, ...s.kind === 'telnet' ? { host: s.host, port: s.port, user: s.user, password: s.password } : run ? { run } : s.tmux ? { run: tmux(id) } : {} })
+/** Server a cui ci si collega solo per un comando: chi chiede della loro identità li trova qui. */
+export const far = new Map<string, Session>()
+/** Accende una macchina spenta. Il segnale non esce dalla sua rete: con un server ponte lo manda lui. */
+export async function wake(s: Session) {
+  const m = mac(s.mac ?? ''); if (!m) throw new Error(tr`Scrivi l'indirizzo MAC nella sessione`); if (!s.jumpId) return void await ask(r => N.wake(r, m, s.host))
+  const j = vault.get<Session>(s.jumpId); if (!j) throw new Error(tr`Il server ponte non esiste più`); const id = crypto.randomUUID(); far.set(id, j)
+  try { const e = failed(await ask<Out>(r => N.far(r, id, JSON.stringify(route({ ...j, vpnId: j.vpnId || s.vpnId })), wakeFrom(m), 30))); if (e) throw new Error(tr`${j.name} non è riuscito a mandare il segnale: ${e}`) } finally { far.delete(id) }
+}
 export const filesRoute = (s: Session, user = s.user, password = s.password) => s.kind === 'ftp' || s.kind === 's3' ? { ...route(s), kind: s.kind, name: s.name, host: s.host, port: s.port, user: user || (s.kind === 'ftp' ? 'anonymous' : ''), password: password ?? (s.kind === 'ftp' && !user ? 'anonymous@' : ''), tls: s.tls, region: s.region, bucket: s.bucket } : { ...route(s), kind: 'sftp' }
 
 /** Canale di un desktop remoto. In salita passa dal ponte nativo, in discesa da richieste interne all'app. */

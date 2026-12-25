@@ -1,6 +1,6 @@
 [package]
 name = "plancia"
-version = "0.5.10"
+version = "0.6.3"
 description = "Client SSH, SFTP e desktop remoto"
 edition = "2024"
 publish = false
@@ -37,6 +37,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 sys-locale = "0.3"
 tauri = { version = "2", features = [] }
+tauri-plugin-autostart = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
@@ -53,7 +54,9 @@ libc = "0.2"
 zbus = "5"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_ErrorReporting", "Win32_System_RemoteDesktop"] }
+# Di proposito diversa da quella di Tauri (0.62): con le nostre opzioni quella andrebbe ricompilata intera, e serve molta memoria.
+windows = { version = "0.61", features = ["Security_Credentials", "Security_Cryptography", "Storage_Streams"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_ErrorReporting", "Win32_System_RemoteDesktop", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = true

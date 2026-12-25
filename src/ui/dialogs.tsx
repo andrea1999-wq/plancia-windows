@@ -5,10 +5,12 @@ import { basicSetup, EditorView } from 'codemirror'
 import { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { classify, exposes } from '../shared/risk'
-import { addTab, AskQ, attempt, AuditRow, call, groupsOf, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, tinted, toast, ui, useUi } from './lib'
+import { addTab, AskQ, attempt, AuditRow, call, groupsOf, lock, lockNow, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, tinted, toast, ui, useUi, wake } from './lib'
 import { Icon, Logo } from './icons'
 import { available, type Kind, kindOf, target } from './kinds'
 import { activeSsh, importVpn, RISK } from './tools'
+import { pves } from './mon'
+import { SnapFirst } from './prima'
 import { getLang, LANGS, tr, trs } from '../shared/i18n'
 import type { Risk } from '../shared/types'
 import { type Colore, COLORI, tinta } from '../shared/colori'
@@ -66,13 +68,15 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
     {is('mosh') && <p class="hint">{app!.platform === 'win32' ? tr`Serve mosh sul server e dentro WSL.` : <>{tr`Serve mosh sul server e su questo PC.`} {setup('mosh', 'Mosh')}</>}</p>}{is('xdmcp') && app!.platform !== 'win32' && <p class="hint">{tr`Usa Xephyr.`} {setup('xephyr', 'Xephyr')}</p>}
     {!is('wsl', 'seriale') && <Field label="VPN" hint={f.vpnId ? tr`Plancia l'accende solo se serve e la spegne da sola` : undefined}><div class="inline"><select value={f.vpnId ?? ''} onChange={e => up({ vpnId: e.currentTarget.value })}><option value="">{tr`Nessuna`}</option>{app!.vpns.map(v => <option value={v.id}>{v.name} ({v.kind === 'wireguard' ? 'WireGuard' : 'OpenVPN'})</option>)}</select><button class="btn" onClick={() => attempt(async () => { const id = await importVpn(); if (id) up({ vpnId: id }) })}>{tr`Importa…`}</button></div></Field>}
     {!is('wsl', 'seriale', 'mosh', 'xdmcp') && <Field label={tr`Passa prima da un altro server SSH`} hint={tr`Solo se questo server si raggiunge unicamente da un altro (server ponte)`}><select value={f.jumpId ?? ''} onChange={e => up({ jumpId: e.currentTarget.value })}><option value="">{tr`No, collegati direttamente`}</option>{app!.sessions.filter(x => x.kind === 'ssh' && x.id !== s.id).map(x => <option value={x.id}>{x.name} ({x.host})</option>)}</select></Field>}
-    {(ssh || rdp || is('vnc')) && <details class="more" open={!!(s.legacy || s.x11 || s.noClip)}><summary>{tr`Altre opzioni`}</summary>
+    {(ssh || rdp || is('vnc')) && <details class="more" open={!!(s.legacy || s.x11 || s.noClip || s.tmux || s.mac)}><summary>{tr`Altre opzioni`}</summary>
       {is('ssh') && <><label class="check"><input type="checkbox" checked={!!f.x11} onChange={e => up({ x11: e.currentTarget.checked })} />{tr`Mostra le finestre grafiche del server (X11)`}</label>
         {f.x11 && app!.platform !== 'win32' && <p class="hint">{app!.x11 ? tr`Solo per server di cui ti fidi: potrà vedere le altre finestre X11 e gli appunti di questo PC` : tr`Su questo PC non trovo uno schermo X11 (DISPLAY).`}</p>}
         {f.x11 && app!.platform === 'win32' && <label class="check sub"><input type="checkbox" checked={!!f.x11Clipboard} onChange={e => up({ x11Clipboard: e.currentTarget.checked })} />{tr`Condividi gli appunti con quelle finestre`}<small>{tr`Il server potrà leggere quello che copi, password comprese`}</small></label>}
         {f.x11 && app!.platform === 'win32' && !app!.x11 && <p class="hint">{tr`Serve VcXsrv, gratuito.`} {setup('vcxsrv', 'VcXsrv')}</p>}</>}
+      {is('ssh') && <label class="check"><input type="checkbox" checked={!!f.tmux} onChange={e => up({ tmux: e.currentTarget.checked })} />{tr`Riprendi se cade la linea`}<small>{tr`Usa tmux sul server: se la linea cade o chiudi la scheda, i programmi restano accesi e li ritrovi quando riapri. Per finire davvero scrivi exit. Per selezionare con il mouse tieni premuto Maiusc. Lì dentro l'AI non può dare comandi.`}</small></label>}
       {!ssh && <label class="check"><input type="checkbox" checked={!f.noClip} onChange={e => up({ noClip: !e.currentTarget.checked })} />{tr`Condividi gli appunti`}<small>{rdp ? tr`Il server potrà leggere quello che copi, password comprese` : tr`Quello che copi qui parte solo quando incolli nel desktop remoto`}</small></label>}
-      {!is('vnc') && <label class="check"><input type="checkbox" checked={!!f.legacy} onChange={e => up({ legacy: e.currentTarget.checked })} />{tr`Permetti cifrature vecchie`}<small>{rdp ? tr`Solo per Windows fino al 2008 R2 (TLS 1.0)` : tr`Solo per switch e apparati datati (SHA-1, CBC)`}</small></label>}</details>}
+      {!is('vnc') && <label class="check"><input type="checkbox" checked={!!f.legacy} onChange={e => up({ legacy: e.currentTarget.checked })} />{tr`Permetti cifrature vecchie`}<small>{rdp ? tr`Solo per Windows fino al 2008 R2 (TLS 1.0)` : tr`Solo per switch e apparati datati (SHA-1, CBC)`}</small></label>}
+      <Field label={tr`Indirizzo MAC, per accenderlo da spento`} hint={tr`Wake-on-LAN: va attivato nel BIOS. Il segnale parte da questo PC, o dal server ponte se ce n'è uno.`}><input placeholder="aa:bb:cc:dd:ee:ff" {...txt('mac')} /></Field></details>}
     <Field label={tr`Note`}><textarea rows={2} {...txt('notes')} /></Field>{err && <p class="err">{err}</p>}
   </Modal>
 }
@@ -105,12 +109,17 @@ function Mcp() {
 }
 export function Settings() {
   const { app } = useUi(), s = app!.settings, save = (p: any) => attempt(() => call('settings', p)), [pw, setPw] = useState(['', '', ''])
+  // L'avvio con il PC può essere cambiato fuori da Plancia, per esempio da Gestione attività.
+  useEffect(() => { void call('state').then(app => set({ app }), () => { }) }, [])
   return <Modal title={tr`Impostazioni`} icon="gear" wide>
     <Updates />
+    <h3>{tr`Avvio`}</h3>
+    <div class="set"><div><b>{app!.platform === 'win32' ? tr`Avvia all'avvio di Windows` : tr`Avvia all'accensione del PC`}</b><p>{tr`Plancia parte da sola quando accedi al PC, ridotta a icona e bloccata.`}</p></div><button class={app!.autostart ? 'btn' : 'btn main'} onClick={() => attempt(() => call('autostartSet', !app!.autostart))}>{app!.autostart ? tr`Spegni` : tr`Accendi`}</button></div>
     <h3>{tr`Sincronizzazione`}</h3>
     <div class="set"><div><b>{tr`File condiviso su kDrive`}</b><p>{s.syncFile || tr`Spento. Scegli una cartella dentro kDrive: ci metto un solo file cifrato, lo stesso che apre l'app Android.`}</p>{app!.sync.message && <p class="err">{app!.sync.message}</p>}</div><div class="inline">{s.syncFile && <button class="btn" onClick={() => attempt(() => call('syncOff'))}>{tr`Spegni`}</button>}<button class="btn main" onClick={() => attempt(() => call('syncPick'))}>{s.syncFile ? tr`Cambia` : tr`Scegli cartella`}</button></div></div>
     <h3>{tr`Sicurezza`}</h3>
     <div class="set"><div><b>{tr`Blocco automatico`}</b><p>{app!.platform === 'win32' ? tr`Si blocca anche quando blocchi Windows. Le sessioni aperte restano collegate.` : tr`Si blocca anche quando sospendi il PC. Le sessioni aperte restano collegate.`}</p></div><select value={s.lockMinutes} onChange={e => save({ lockMinutes: Number(e.currentTarget.value) })}>{[5, 15, 30, 60, 240].map(m => <option value={m}>{tr`Dopo ${m} minuti`}</option>)}<option value={0}>{tr`Mai`}</option></select></div>
+    {!!app!.hello && app!.hello !== 'no' && <div class="set"><div><b>Windows Hello</b><p>{tr`Sblocca con il viso, l'impronta o il PIN di Windows: chi conosce quel PIN potrà aprire Plancia. La password resta, e te la chiedo ogni 30 giorni.`}</p></div><button class={app!.hello === 'spento' ? 'btn main' : 'btn'} onClick={() => attempt(() => call('helloSet', app!.hello === 'spento'))}>{app!.hello === 'spento' ? tr`Accendi` : tr`Spegni`}</button></div>}
     <div class="set col"><b>{tr`Cambia password principale`}</b><div class="cols c4">{[tr`Attuale`, tr`Nuova`, tr`Ripeti nuova`].map((l, i) => <input type="password" placeholder={l} aria-label={l} value={pw[i]} onInput={e => { const n = [...pw]; n[i] = e.currentTarget.value; setPw(n) }} />)}<button class="btn" disabled={!pw[0] || pw[1].length < 10 || pw[1] !== pw[2]} onClick={() => attempt(async () => { await call('password', pw[0], pw[1]); setPw(['', '', '']); toast(tr`Password cambiata. Usala anche sul telefono.`) })}>{tr`Cambia`}</button></div></div>
     <div class="set"><div><b>{tr`Chiavi SSH`}</b><p>{app!.keys.length ? app!.keys.map(k => k.name).join(', ') : tr`Nessuna chiave salvata`}</p></div><button class="btn" onClick={() => attempt(async () => { if (await call('keyImport')) toast(tr`Chiave importata`) })}>{tr`Importa chiave`}</button></div>
     <h3>{tr`AI`}</h3>
@@ -168,7 +177,8 @@ export function Palette() {
     ...app!.sessions.map(s => ({ hue: tinta(app!.colors, s.folder), icon: kindOf(s.kind).icon, label: s.name, sub: `${s.folder ? s.folder + ' · ' : ''}${target(s)}`, run: () => openSession(s) })),
     { icon: 'plus', label: tr`Nuova sessione`, sub: tr`Ctrl+N`, run: () => set({ modal: { type: 'session' } }) }, { icon: 'folderPlus', label: tr`Nuovo gruppo`, sub: '', run: () => set({ modal: { type: 'group', path: '' } }) }, { icon: 'terminal', label: tr`Terminale locale`, sub: tr`Questo PC`, run: () => addTab({ kind: 'local', title: tr`Locale`, sub: tr`questo PC` }) },
     { icon: 'gauge', label: tr`Dashboard`, sub: tr`stato dei server`, run: () => set({ modal: null, dash: activeSsh()?.id ?? '' }) }, { icon: 'split', label: tr`Dividi schermo`, sub: tr`Ctrl+Maiusc+D`, run: () => { close(); split() } }, { icon: 'spark', label: tr`Pannello AI`, sub: tr`Ctrl+Maiusc+A`, run: () => set({ modal: null, aiOpen: true }) }, { icon: 'tunnel', label: tr`Tunnel`, sub: '', run: () => set({ modal: { type: 'tunnels' } }) }, { icon: 'shield', label: 'VPN', sub: '', run: () => set({ modal: { type: 'vpn' } }) }, { icon: 'code', label: tr`Comandi salvati`, sub: '', run: () => set({ modal: { type: 'snippets', tabId: activeSsh()?.id } }) }, { icon: 'send', label: tr`Invia a più server`, sub: tr`Ctrl+Maiusc+M`, run: () => set({ modal: { type: 'multi' } }) },
-    ...app!.snippets.map(c => ({ icon: 'code', label: c.name, sub: c.command.split('\n')[0], run: () => set({ modal: { type: 'snippets', tabId: activeSsh()?.id } }) })), { icon: 'list', label: tr`Registro AI`, sub: '', run: () => set({ modal: { type: 'audit' } }) }, { icon: 'info', label: tr`Informazioni`, sub: tr`Versione, proprietario e licenze`, run: () => set({ modal: { type: 'info' } }) }, { icon: 'gear', label: tr`Impostazioni`, sub: '', run: () => set({ modal: { type: 'settings' } }) }, { icon: 'lock', label: tr`Blocca Plancia`, sub: '', run: () => { close(); void call('lock') } },
+    ...app!.snippets.map(c => ({ icon: 'code', label: c.name, sub: c.command.split('\n')[0], run: () => set({ modal: { type: 'snippets', tabId: activeSsh()?.id } }) })), { icon: 'list', label: tr`Registro AI`, sub: '', run: () => set({ modal: { type: 'audit' } }) }, { icon: 'info', label: tr`Informazioni`, sub: tr`Versione, proprietario e licenze`, run: () => set({ modal: { type: 'info' } }) }, { icon: 'gear', label: tr`Impostazioni`, sub: '', run: () => set({ modal: { type: 'settings' } }) }, { icon: 'lock', label: tr`Blocca Plancia`, sub: '', run: () => { close(); lockNow() } },
+    ...app!.sessions.filter(s => s.mac).map(s => ({ icon: 'power', label: tr`Accendi ${s.name}`, sub: 'Wake-on-LAN', run: () => { close(); void wake(s) } })),
   ], [app])
   const words = q.toLowerCase().split(/\s+/).filter(Boolean), hits = all.filter(a => words.every(w => `${a.label} ${a.sub}`.toLowerCase().includes(w))).slice(0, 50), n = Math.min(i, hits.length - 1)
   return <div class="veil pal" onMouseDown={e => { if (e.target === e.currentTarget) close() }}><div class="palette" role="dialog" aria-label={tr`Ricerca rapida`}>
@@ -193,7 +203,7 @@ export function ProposalCard({ p }: { p: Proposal }) {
     <p class="back"><b>{tr`Parte qui:`}</b> <code>{p.place || '?'}</code></p>
     {leaks && <p class="err">{tr`Può mostrare password o chiavi: l'uscita va a chi fornisce l'AI. Plancia nasconde solo i segreti che riconosce.`}</p>}
     {p.rollback && <p class="back"><b>{tr`Per tornare indietro:`}</b> {p.rollback}</p>}
-    {risk === 'pericoloso' && <label class="check"><input type="checkbox" checked={bak} onChange={e => setBak(e.currentTarget.checked)} />{tr`Ho un backup o uno snapshot`}</label>}
+    {risk === 'pericoloso' && <label class="check"><input type="checkbox" checked={bak} onChange={e => setBak(e.currentTarget.checked)} />{tr`Ho un backup o uno snapshot`}</label>}{risk !== 'lettura' && !bak && <SnapFirst pves={pves} tabId={p.tabId} place={p.place} done={() => setBak(true)} />}
     {deny}
     <div class="prop-act">{no}{!edit && <button class="btn" disabled={busy} onClick={() => setEdit(true)}>{tr`Modifica`}</button>}<span class="grow" /><button class={'btn ' + (risk === 'pericoloso' ? 'red' : 'main')} disabled={busy || !armed || !cmd.trim() || (risk === 'pericoloso' && !bak)} onClick={() => send({ approve: true, command: cmd, backup: bak })}>{tr`Esegui`}</button></div>
   </div>
@@ -204,11 +214,15 @@ export function Gate() {
   const creating = fresh && mode === 'crea', first = useRef<HTMLInputElement>(null)
   // Appena la finestra è davanti si può già scrivere la password.
   useEffect(() => { const f = () => { if (!document.activeElement || document.activeElement === document.body) first.current?.focus() }; f(); window.addEventListener('focus', f); return () => window.removeEventListener('focus', f) }, [])
+  const hello = !fresh && app!.hello === 'acceso', tried = useRef(false), byHello = async () => { tried.current = true; setErr(''); setBusy(true); try { await call('helloUnlock') } catch (x: any) { if (x.message !== tr`Annullato`) setErr(x.message) } setBusy(false) }
+  // All'avvio la richiesta di Windows parte da sola, ma se Plancia è partita con il PC aspetta che la si apra. Dopo un blocco aspetta che qualcuno torni davanti al PC; dopo un blocco a mano la chiede solo il pulsante.
+  useEffect(() => { if (!hello || location.hash) return; const f = () => { if (!tried.current) void byHello() }; if (lock.first && !app!.quiet) return f(); if (lock.hand) return; const l = ['focus', 'pointermove']; l.forEach(e => window.addEventListener(e, f)); return () => l.forEach(e => window.removeEventListener(e, f)) }, [hello])
+  useEffect(() => () => { lock.first = lock.hand = false }, [])
   const go = async (e: Event) => { e.preventDefault(); setErr(''); if (creating && a !== b) return setErr(tr`Le due password non coincidono`); setBusy(true); try { await call(!fresh ? 'unlock' : mode === 'crea' ? 'create' : 'adopt', a) } catch (x: any) { setErr(x.message) } setBusy(false) }
   return <div class="gate"><form onSubmit={go}><Logo s={56} /><h1>{fresh ? tr`Benvenuto in Plancia` : tr`Plancia è bloccata`}</h1>
     <p>{creating ? tr`Scegli la password principale. Protegge server, password e chiavi. Se la perdi non posso recuperarli.` : fresh ? tr`Scrivi la password principale che usi già, poi scegli il file archivio.plancia su kDrive.` : tr`Le sessioni aperte sono ancora collegate.`}</p>
     <input type="password" ref={first} placeholder={tr`Password principale`} aria-label={tr`Password principale`} value={a} onInput={e => setA(e.currentTarget.value)} />{creating && <input type="password" placeholder={tr`Ripeti la password`} aria-label={tr`Ripeti la password`} value={b} onInput={e => setB(e.currentTarget.value)} />}
-    {err && <p class="err">{err}</p>}<button class="btn main big" disabled={busy || !a || (creating && a.length < 10)}>{busy ? tr`Un momento…` : creating ? tr`Crea archivio` : fresh ? tr`Scegli il file e apri` : tr`Sblocca`}</button>
+    {err && <p class="err">{err}</p>}<button class="btn main big" disabled={busy || !a || (creating && a.length < 10)}>{busy ? tr`Un momento…` : creating ? tr`Crea archivio` : fresh ? tr`Scegli il file e apri` : tr`Sblocca`}</button>{hello && <button type="button" class="btn big" disabled={busy} onClick={() => void byHello()}><Icon n="finger" />{tr`Usa Windows Hello`}</button>}{app!.hello === 'scaduto' && !fresh && <small>{tr`Questa volta serve la password: te la chiedo ogni 30 giorni, così non la dimentichi`}</small>}
     {creating && a.length > 0 && a.length < 10 && <small>{tr`Almeno 10 caratteri`}</small>}{fresh && <button type="button" class="link" onClick={() => { setMode(mode === 'crea' ? 'apri' : 'crea'); setErr('') }}>{mode === 'crea' ? tr`Ho già un archivio su kDrive` : tr`Crea un archivio nuovo`}</button>}
   </form></div>
 }

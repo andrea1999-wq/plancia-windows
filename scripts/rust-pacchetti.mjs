@@ -9,7 +9,7 @@ const here = process.platform === 'win32', cross = !here && process.argv[2] === 
 const proxy = win ? 'build/wireproxy/wireproxy.exe' : 'build/linux/wireproxy/wireproxy'; if (!existsSync(proxy)) throw new Error(`Manca ${proxy}: prima "npm run strumenti"`)
 run(process.execPath, ['scripts/rust-ui.mjs'], { shell: false })
 // Licenze: componenti dell'interfaccia (già raccolte da rust-ui), crate Rust di questo sistema e wireproxy.
-const out = [readFileSync('dist-rust/LICENZE.txt', 'utf8'), `${'='.repeat(70)}\nwireproxy (ISC)\nhttps://github.com/pufferffish/wireproxy\n\n${readFileSync(path.join(path.dirname(proxy), 'LICENSE'), 'utf8')}\n`], seen = new Map(), text = new Map()
+const out = [readFileSync('dist-rust/LICENZE.txt', 'utf8'), `${'='.repeat(70)}\nwireproxy (ISC)\nhttps://github.com/windtf/wireproxy\n\n${readFileSync(path.join(path.dirname(proxy), 'LICENSE'), 'utf8')}\n`], seen = new Map(), text = new Map()
 const triple = cross ? GNU : /host: (.+)/.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1].trim(), meta = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--locked', '--filter-platform', triple, '--manifest-path', 'src-tauri/Cargo.toml'], { encoding: 'utf8', maxBuffer: 1 << 28 }))
 for (const p of meta.packages) { if (p.name === 'plancia') continue; const d = path.dirname(p.manifest_path), l = readdirSync(d).filter(f => /^(licen[sc]e|notice|copying|unlicense)/i.test(f) && statSync(path.join(d, f)).isFile()).map(f => readFileSync(path.join(d, f), 'utf8').trim()); seen.set(`${p.name} ${p.version} (${p.license ?? '?'}) ${p.repository ?? ''}`, l) }
 // Lo stesso testo compare una volta sola, con l'elenco di chi lo usa.

@@ -31,9 +31,9 @@ impl Ops {
     pub async fn recv(&self) -> Option<Op> { loop { if self.0.stop.is_cancelled() { return None } if let Some(o) = self.take() { return Some(o) } tokio::select! { () = self.0.wake.notified() => {} () = self.0.stop.cancelled() => return None } } }
 }
 /// Una scheda aperta. Lo specchio c'è solo per le sessioni che l'AI può leggere.
-pub struct Tab { pub id: String, pub name: String, pub host: String, pub kind: &'static str, pub alive: AtomicBool, pub ai: AtomicBool, /** Ultima volta che l'AI l'ha usata. */ pub used: AtomicI64, pub running: AtomicBool, pub mirror: Option<Mutex<Mirror>>, tx: Queue, pub link: Option<Arc<Link>>, pub files: OnceCell<Arc<dyn Remote>>, pub mons: crate::mon::Mons }
+pub struct Tab { pub id: String, pub name: String, pub host: String, pub kind: &'static str, pub alive: AtomicBool, pub ai: AtomicBool, /** Ultima volta che l'AI l'ha usata. */ pub used: AtomicI64, pub running: AtomicBool, pub mirror: Option<Mutex<Mirror>>, tx: Queue, pub link: Option<Arc<Link>>, pub files: OnceCell<Arc<dyn Remote>>, /** Dentro tmux lo schermo è suo: Plancia non vede quando un comando finisce. */ pub tmux: bool, pub mons: crate::mon::Mons }
 impl Tab {
-    pub fn new(id: String, name: &str, host: &str, kind: &'static str, tx: Queue) -> Self { Self { id, name: name.into(), host: host.into(), kind, alive: true.into(), ai: false.into(), used: 0.into(), running: false.into(), mirror: None, tx, link: None, files: OnceCell::new(), mons: Default::default() } }
+    pub fn new(id: String, name: &str, host: &str, kind: &'static str, tx: Queue) -> Self { Self { id, name: name.into(), host: host.into(), kind, alive: true.into(), ai: false.into(), used: 0.into(), running: false.into(), mirror: None, tx, link: None, files: OnceCell::new(), tmux: false, mons: Default::default() } }
     /// Falso = la scheda è chiusa o ha già troppo testo in attesa.
     pub fn send(&self, o: Op) -> bool { if !self.alive.load(SeqCst) { return false } if let (Op::Resize(c, r), Some(m)) = (&o, &self.mirror) { m.lock().unwrap().resize(*c, *r) } self.tx.push(o) }
     fn feed(&self, b: &[u8]) { if let Some(m) = &self.mirror { m.lock().unwrap().feed(b) } }
@@ -64,13 +64,18 @@ pub fn ended(app: &'static App, t: &Arc<Tab>, message: String) {
     t.tx.0.stop.cancel(); t.ai.store(false, SeqCst); ai::drop_tab(app, &t.id); app.send("main", "closed", json!({ "id": t.id, "message": message }))
 }
 
-pub async fn open_ssh(app: &'static App, id: String, session: &str, cols: u16, rows: u16) -> Result<(), String> {
+const TMUX: &str = include_str!("../../src/shared/tmux.sh");
+/// Il comando che riapre la sessione tmux di questa scheda. Senza tmux sul server lo dice e apre il terminale normale.
+fn tmux(id: &str) -> String { let name: String = id.chars().filter(char::is_ascii_alphanumeric).take(12).collect(); format!("sh -c '{}' plancia p{name} '{}'", TMUX.replace('\r', ""), tr!("tmux non è installato su questo server: se cade la linea il lavoro non si può riprendere").replace('\'', "'\\''")) }
+/// `inside`: comando con cui parte il terminale e nome da mostrare, per esempio la shell di un container di quel server.
+pub async fn open_ssh(app: &'static App, id: String, session: &str, cols: u16, rows: u16, inside: Option<(&str, &str)>) -> Result<(), String> {
     let x = app.store.get_as(session, "session").ok_or_else(|| tr!("Sessione non trovata"))?; let link = Link::open(app, "main", x.clone(), None).await?; let err = |e: russh::Error| e.to_string();
     let ch = link.h.channel_open_session().await.map_err(err)?; let notice = |m: String| app.send("main", "notice", json!({ "message": m, "bad": true }));
     if x["x11"] == true && x11::available() { let d = X11::new(app, x["x11Clipboard"] == true)?; ch.request_x11(true, false, x11::NAME, d.cookie(), 0).await.map_err(err)?; *link.hooks.x11.lock().unwrap() = Some(d) }
-    ch.request_pty(false, "xterm-256color", cols as u32, rows as u32, 0, 0, &[]).await.map_err(err)?; ch.request_shell(false).await.map_err(err)?;
+    ch.request_pty(false, "xterm-256color", cols as u32, rows as u32, 0, 0, &[]).await.map_err(err)?; let keep = inside.is_none() && x["tmux"] == true; match inside { Some((run, _)) => ch.exec(false, run).await, None if keep => ch.exec(false, tmux(&id)).await, None => ch.request_shell(false).await }.map_err(err)?;
     let (tx, ops) = queue(); let (mut r, w) = ch.split(); let user = s(&x, "user"); let (refused, mut ask) = (tr!("{0} non permette le finestre grafiche: serve X11Forwarding acceso e xauth installato sul server", s(&x, "name")), x["x11"] == true);
-    let tab = add(app, Tab { mirror: Some(Mutex::new(Mirror::new(cols, rows))), link: Some(link.clone()), ..Tab::new(id, s(&x, "name"), &format!("{}@{}", if user.is_empty() { "?" } else { user }, s(&x, "host")), "ssh", tx) }); ai::opened(app, &tab);
+    let host = format!("{}@{}", if user.is_empty() { "?" } else { user }, s(&x, "host")); let (name, host) = match inside { Some((_, n)) => (n.to_string(), format!("{host} › {n}")), None => (s(&x, "name").into(), host) };
+    let tab = add(app, Tab { mirror: Some(Mutex::new(Mirror::new(cols, rows))), link: Some(link.clone()), tmux: keep, ..Tab::new(id, &name, &host, "ssh", tx) }); ai::opened(app, &tab);
     tokio::spawn(async move { let stop = ops.stop(); while let Some(o) = ops.recv().await { let go = async { match o { Op::Write(d) => w.data_bytes(d).await, Op::Resize(c, r) => w.window_change(c as u32, r as u32, 0, 0).await } }; if tokio::select! { r = go => r.is_err(), () = stop.cancelled() => true } { break } } let _ = timeout(Duration::from_secs(5), w.close()).await; });
     tokio::spawn(async move {
         let (out, rx) = mpsc::channel(64);

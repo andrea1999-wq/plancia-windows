@@ -5,6 +5,8 @@ import { Field, Modal } from './dialogs'
 import { Icon } from './icons'
 import { activate, addTab, attempt, call, MultiResult, on, openSession, PublicTunnel, PublicVpn, set, Snippet, tint, tinted, toast, ui, useUi } from './lib'
 import { getLang, tr } from '../shared/i18n'
+import { pves } from './mon'
+import { SnapFirst } from './prima'
 
 const close = () => set({ modal: null })
 export const activeSsh = () => ui.tabs.find(t => t.id === ui.active[ui.focus] && t.kind === 'ssh' && t.state === 'aperta')
@@ -94,14 +96,14 @@ function UseSnippet({ c, tabId, back }: { c: Snippet; tabId?: string; back: () =
   const send = (run: boolean) => attempt(async () => { const t = (window as any).__terms[tabId!]; if (run) await call('write', tabId, cmd.replace(/\n/g, '\r') + '\r'); else t.paste(cmd); close(); activate(tabId!); t.focus() })
   return <Modal title={c.name} icon="code" onClose={back} foot={<><button class="btn" disabled={!full} onClick={() => set({ modal: { type: 'multi', command: cmd } })}>{tr`Su più server…`}</button><span class="grow" />{tabId && <><button class="btn" disabled={!full} onClick={() => send(false)}>{tr`Solo scrivi`}</button><button class={'btn ' + (risk === 'pericoloso' ? 'red' : 'main')} disabled={!full || risk === 'pericoloso' && !bak} onClick={() => send(true)}>{tr`Esegui`}</button></>}</>}>
     {names.map((n, i) => <Field label={n}><input autoFocus={!i} value={v[n] ?? ''} onInput={e => setV({ ...v, [n]: e.currentTarget.value })} /></Field>)}
-    <pre class="cmd">{cmd}</pre><Backup risk={risk} on={bak} set={setBak} />{!tabId && <p class="muted">{tr`Per usarlo qui, apri prima un server.`}</p>}
+    <pre class="cmd">{cmd}</pre><Backup risk={risk} on={bak} set={setBak} />{tabId && risk !== 'lettura' && !bak && <SnapFirst pves={pves} tabId={tabId} place={ui.tabs.find(t => t.id === tabId)?.sub} done={() => setBak(true)} />}{!tabId && <p class="muted">{tr`Per usarlo qui, apri prima un server.`}</p>}
   </Modal>
 }
 const Backup = ({ risk, on, set }: { risk: Risk; on: boolean; set: (v: boolean) => void }) => risk === 'pericoloso' ? <label class="check"><input type="checkbox" checked={on} onChange={e => set(e.currentTarget.checked)} />{tr`Comando rischioso: ho un backup o uno snapshot`}</label> : null
 
 // ---------- più server ----------
 export function Multi({ command = '' }: { command?: string }) {
-  const { app, tabs } = useUi(), open = tabs.filter(t => t.kind === 'ssh' && t.state === 'aperta'), [sel, pick] = useState<string[]>(() => { const t = activeSsh(); return t ? [t.id] : [] }), [cmd, setCmd] = useState(command), [bak, setBak] = useState(false), [res, setRes] = useState<Record<string, MultiResult>>({}), [run, setRun] = useState(''), now = useRef(''), setSel = (l: string[]) => { pick(l); setBak(false) }
+  const { app, tabs } = useUi(), open = tabs.filter(t => t.kind === 'ssh' && !t.inside && t.state === 'aperta'), [sel, pick] = useState<string[]>(() => { const t = activeSsh(); return t ? [t.id] : [] }), [cmd, setCmd] = useState(command), [bak, setBak] = useState(false), [res, setRes] = useState<Record<string, MultiResult>>({}), [run, setRun] = useState(''), now = useRef(''), setSel = (l: string[]) => { pick(l); setBak(false) }
   useEffect(() => on('multi', (m: MultiResult) => m.run === now.current && setRes(r => ({ ...r, [m.tabId]: m }))), [])
   const risk = classify(cmd), chosen = sel.filter(id => open.some(t => t.id === id)), busy = Object.values(res).some(r => r.state === 'corso'), closed = app!.sessions.filter(s => s.kind === 'ssh' && !open.some(t => t.sessionId === s.id))
   const of = (id: string) => { const s = app!.sessions.find(s => s.id === tabs.find(t => t.id === id)?.sessionId); return s && { folder: s.folder, at: `${s.host}:${s.port}` } }, twin = (id: string) => open.find(t => t.id !== id && of(t.id)?.at === of(id)?.at)

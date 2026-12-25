@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Plancia: comandi dell'interfaccia e finestre.
-mod ai; mod app; mod audit; mod clip; mod desk; mod ext; mod files; mod ftp; mod guard; mod i18n; mod ident; mod lines; mod mcp; mod mirror; mod moba; mod mon; mod rdp; mod risk; mod s3; mod ssh; mod store; mod term; mod trace; mod tunnels; mod update; mod vault; mod vpn; mod vpnconf; mod x11;
+mod ai; mod app; mod audit; mod clip; mod desk; mod exec; mod ext; mod files; mod ftp; mod guard; mod hello; mod i18n; mod ident; mod lines; mod mcp; mod mirror; mod moba; mod mon; mod rdp; mod risk; mod s3; mod ssh; mod store; mod term; mod trace; mod tunnels; mod update; mod vault; mod vpn; mod vpnconf; mod x11;
 use app::{App, Q, defaults, invalid, test};
 use serde_json::{Value, json};
 use tokio_rustls::rustls;
@@ -8,6 +8,7 @@ use risk::{classify, hidden, redact};
 use ssh::s;
 use std::{collections::BTreeSet, path::{Path, PathBuf}, sync::{OnceLock, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
 use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use term::{Op, arg};
@@ -70,11 +71,12 @@ fn session_save(v: &Value) -> R {
     let port = port.ok_or_else(|| tr!("Porta non valida"))?; let id = old.as_ref().map_or_else(new_id, |o| s(o, "id").into()); let folder = group_path(&text(&v["folder"], 500)?); let name = text(&v["name"], 500)?;
     let opt = |t: String| if t.is_empty() { Value::Null } else { json!(t) }; let flag = |on: bool| if on { json!(true) } else { Value::Null };
     let password = match &v["password"] { Value::Null => old.as_ref().map_or(Value::Null, |o| o["password"].clone()), Value::String(p) if p.is_empty() => Value::Null, Value::String(p) if p.chars().count() <= 500 => json!(p), _ => return Err(invalid()) };
+    let mac = match text(&v["mac"], 40)? { t if t.is_empty() => Value::Null, t => json!(exec::mac_text(exec::mac(&t).ok_or_else(|| tr!("Indirizzo MAC non valido: per esempio aa:bb:cc:dd:ee:ff"))?)) };
     // Si parte dall'elemento di prima: i campi di versioni più nuove non si perdono.
     let mut n = old.unwrap_or_else(|| json!({ "id": id, "type": "session" }));
     for (k, x) in json!({ "updatedAt": 0, "kind": kind, "name": if name.is_empty() { host.clone() } else { name }, "folder": folder, "host": host, "port": port, "user": text(&v["user"], 500)?, "domain": opt(text(&v["domain"], 500)?),
         "auth": if ssh && ["key", "agent"].contains(&s(v, "auth")) { s(v, "auth") } else { "password" }, "keyId": opt(text(&v["keyId"], 500)?), "jumpId": if s(v, "jumpId") == id || matches!(kind, "mosh" | "xdmcp" | "wsl" | "seriale") { Value::Null } else { opt(text(&v["jumpId"], 500)?) }, "vpnId": if !matches!(kind, "wsl" | "seriale") && a.store.get_as(s(v, "vpnId"), "vpn").is_some() { v["vpnId"].clone() } else { Value::Null },
-        "notes": opt(text(&v["notes"], 5000)?), "password": password, "legacy": flag(v["legacy"] == true), "x11": flag(kind == "ssh" && v["x11"] == true), "x11Clipboard": flag(kind == "ssh" && v["x11"] == true && v["x11Clipboard"] == true), "size": if rdp { good_size(&v["size"]) } else { Value::Null } }).as_object().unwrap().iter().chain(more.as_object().unwrap()) { n[k] = x.clone() }
+        "notes": opt(text(&v["notes"], 5000)?), "password": password, "legacy": flag(v["legacy"] == true), "tmux": flag(kind == "ssh" && v["tmux"] == true), "mac": mac, "x11": flag(kind == "ssh" && v["x11"] == true), "x11Clipboard": flag(kind == "ssh" && v["x11"] == true && v["x11Clipboard"] == true), "size": if rdp { good_size(&v["size"]) } else { Value::Null } }).as_object().unwrap().iter().chain(more.as_object().unwrap()) { n[k] = x.clone() }
     n["noClip"] = flag(matches!(kind, "rdp" | "vnc") && v["noClip"] == true); let mut all = vec![clean(n)]; all.extend(group_items([folder])); a.put(all)?; Ok(json!(id))
 }
 pub fn read_key(f: &Path) -> Result<Value, String> {
@@ -145,14 +147,19 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "logExport" => { let Some(f) = save_as(trace::name(), p.h.path().download_dir().ok()).await else { return Ok(json!(false)) }; let t = heavy(|| trace::collect(app())).await; store::write_private(&f, t.as_bytes()).map_err(|e| e.to_string())?; if test("PLANCIA_TEST").is_none() { let _ = p.h.opener().reveal_item_in_dir(f); } return Ok(json!(true)) }
         "state" => return Ok(p.snapshot()), "activity" => { p.touch(); return OK }
         "create" => { heavy(move || p.store.create(&a0)).await?; return opened().await }
-        "unlock" => { heavy(move || p.store.unlock(&a0)).await?; return opened().await }
+        "unlock" => { heavy(move || p.store.unlock(&a0).inspect(|()| p.hello.typed())).await?; return opened().await } "helloUnlock" => { heavy(|| p.store.unlock_with(|k| p.hello.key(k))).await.inspect_err(|_| p.push())?; return opened().await }
         "adopt" => { let Some(f) = pick(tr!("Scegli il file Plancia su kDrive"), false, Some((tr!("Archivio Plancia"), &["plancia"]))).await else { return OK }; let g = f.to_string_lossy().into_owned(); heavy(move || p.store.adopt(&f, &a0)).await?; p.set(|o| { o.insert("syncFile".into(), json!(g)); })?; p.store.set_sync_file(&g); return opened().await }
         _ if p.store.status() != "aperto" => return Err(tr!("Plancia è bloccata")), _ => {}
     }
     Ok(match m {
         "lock" => { p.lock(); Value::Null }
-        "password" => { let n = heavy(move || p.store.change_password(&a0, &a1)).await?; if n > 0 { p.send("main", "notice", json!({ "message": tr!("Password cambiata. {0} copie di backup però non si leggono o hanno ancora la password di prima", n), "bad": true })) } Value::Null }
+        "password" => { let n = heavy(move || p.store.change_password(&a0, &a1)).await?;
+            // La chiave è nuova: anche lo sblocco con Windows Hello va rifatto. Se non riesce si spegne.
+            if p.hello.on() && heavy(|| p.store.key().is_none_or(|u| p.hello.set(&u).is_err())).await { p.hello.off(); p.send("main", "notice", json!({ "message": tr!("Password cambiata. Windows Hello è spento: riaccendilo nelle Impostazioni") })) } p.push();
+            if n > 0 { p.send("main", "notice", json!({ "message": tr!("Password cambiata. {0} copie di backup però non si leggono o hanno ancora la password di prima", n), "bad": true })) } Value::Null }
         "answer" => { p.answer(win, &a0, a.get(1).and_then(|x| serde_json::from_value(x.clone()).ok())); Value::Null }
+        "helloSet" => { if a.first() == Some(&json!(true)) { heavy(|| p.store.key().ok_or_else(|| tr!("Plancia è bloccata")).and_then(|u| p.hello.set(&u).map_err(String::from))).await? } else { p.hello.off() } p.push(); Value::Null }
+        "autostartSet" => { let l = p.h.autolaunch(); if a.first() == Some(&json!(true)) { l.enable() } else { l.disable() }.map_err(|e| e.to_string())?; p.push(); Value::Null }
         "settings" => { let d = defaults(); p.set(|o| for (k, x) in v.as_object().into_iter().flatten() { if k != "syncFile" && k != "desks" && k != "mcp" && d.get(k).is_some_and(|y| std::mem::discriminant(y) == std::mem::discriminant(x)) { o.insert(k.clone(), x.clone()); } })?; p.apply_lang(); p.push(); Value::Null }
         "syncPick" => { if let Some(f) = pick(tr!("Scegli una cartella dentro kDrive"), true, None).await { sync_to(f.join("archivio.plancia").to_string_lossy().into_owned()).await? } Value::Null }
         "syncOff" => { sync_to(String::new()).await?; Value::Null }
@@ -174,10 +181,14 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "snippetSave" => { let command = text(&v["command"], 8000)?.replace("\r\n", "\n").replace('\r', "\n"); if command.is_empty() { return Err(tr!("Scrivi il comando")) } if hidden(&command) { return Err(tr!("Il comando contiene caratteri invisibili")) }
             let id = p.store.get_as(s(v, "id"), "snippet").map_or_else(new_id, |o| s(&o, "id").into()); let name = text(&v["name"], 500)?; let name = if name.is_empty() { command.lines().next().unwrap().chars().take(60).collect() } else { name }; p.put(vec![json!({ "id": id, "type": "snippet", "updatedAt": 0, "name": name, "folder": text(&v["folder"], 500)?, "command": command })])?; json!(id) }
         "snippetDelete" => { p.remove(&a0)?; Value::Null }
-        "openSsh" => { let (c, r) = size(a, 2); term::open_ssh(p, a0.clone(), &a1, c, r).await.inspect_err(|e| ai::not_opened(p, &a0, e))?; Value::Null }
+        "openSsh" => { let (c, r) = size(a, 2); let i = a.get(4).filter(|x| x.is_object()).map(|x| (s(x, "run"), s(x, "name"))); if i.is_some_and(|i| i.0.is_empty() || i.1.is_empty() || hidden(i.1)) { return Err(invalid()) } term::open_ssh(p, a0.clone(), &a1, c, r, i).await.inspect_err(|e| ai::not_opened(p, &a0, e))?; Value::Null }
         // Stato del server: la seconda voce chiede anche i processi (dashboard aperta).
         "monStart" => { if let Some(t) = tab(&a0) { if t.kind == "ssh" { mon::start(p, &t, if a.get(1) == Some(&json!(true)) { mon::What::Detail } else { mon::What::Base }) } } Value::Null }
         "monStop" => { if let Some(t) = tab(&a0) { t.mons.stop(if a.get(1) == Some(&json!(true)) { mon::What::Detail } else { mon::What::Base }) } Value::Null }
+        // Pannelli di un server: lettura e azioni, nella connessione della scheda. "wake" accende una macchina spenta.
+        "peek" => { let t = tab(&a0).ok_or_else(|| tr!("Sessione disconnessa"))?; exec::read(&t, &a1, a.get(2).and_then(Value::as_u64).unwrap_or(60)).await? }
+        "act" => { let t = tab(&a0).ok_or_else(|| tr!("Sessione disconnessa"))?; exec::act(p, &t, a.get(1).unwrap_or(&Value::Null)).await? }
+        "wake" => { exec::wake(p, &a0, &a1).await?; Value::Null }
         "openLocal" => { let (c, r) = size(a, 1); term::open_local(p, a0, c, r, arg(a, 3))?; Value::Null }
         "openAgent" => { let (c, r) = size(a, 2); ai::open(p, a0, &a1, c, r).await?; Value::Null }
         "write" => { if let Some(t) = tab(&a0) && !t.send(Op::Write(a1.into_bytes())) && t.alive.load(SeqCst) { p.send("main", "notice", json!({ "message": tr!("{0} non sta ricevendo: il testo incollato non è partito", t.name), "bad": true })) } Value::Null }
@@ -287,7 +298,7 @@ async fn sync_to(f: String) -> Result<(), String> { app().set(|o| { o.insert("sy
 /// Quali comandi può dare una finestra. Quella di un desktop remoto può solo sbloccare Plancia e occuparsi della propria sessione.
 fn allowed(win: &str, method: &str, first: &str) -> bool {
     let Some(id) = win.strip_prefix("desk-") else { return win == "main" };
-    ["state", "unlock", "activity", "answer", "note", "logExport"].contains(&method) || ["rdp", "rdpSize", "vnc", "vncLogin", "vncTrust", "vncCopy", "vncPaste", "clipGet", "clipSet", "deskInfo", "deskFull", "deskCommand"].contains(&method) && first == id
+    ["state", "unlock", "helloUnlock", "activity", "answer", "note", "logExport"].contains(&method) || ["rdp", "rdpSize", "vnc", "vncLogin", "vncTrust", "vncCopy", "vncPaste", "clipGet", "clipSet", "deskInfo", "deskFull", "deskCommand"].contains(&method) && first == id
 }
 #[tauri::command]
 async fn call(window: WebviewWindow, method: String, args: Vec<Value>) -> Value {
@@ -301,6 +312,9 @@ fn bring(dir: &Path) {
     if dir.join("archivio.plancia").exists() || test("PLANCIA_DATA").is_some() { return } let Some(base) = dir.parent() else { return };
     for n in ["Plancia", "plancia"] { let f = base.join(n).join("archivio.plancia"); if f.is_file() { let _ = std::fs::copy(f, dir.join("archivio.plancia")); return } }
 }
+/// Partita insieme al PC: resta ridotta a icona e non chiede Windows Hello finché non la si apre.
+const QUIET: &str = "--avvio";
+pub fn quiet() -> bool { std::env::args().nth(1).as_deref() == Some(QUIET) }
 /// La finestra mostra solo l'interfaccia di Plancia: un link trascinato sopra o una pagina esterna non si aprono mai qui dentro, dove si potrebbero dare comandi.
 pub fn at_home(u: &tauri::Url) -> bool { u.scheme() == "tauri" || matches!(u.scheme(), "http" | "https") && u.host_str() == Some("tauri.localhost") || u.as_str() == "about:blank" }
 /// Se Plancia va in errore, il sistema non deve salvare su disco la sua memoria: con l'archivio aperto contiene password e chiavi.
@@ -315,12 +329,13 @@ fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default(); if std::env::args().nth(1).as_deref() == Some("mcp") { return mcp::bridge() }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|h, _, _| if let Some(w) = h.get_webview_window("main") { let _ = w.unminimize(); let _ = w.set_focus(); }))
+        .plugin(tauri_plugin_autostart::Builder::new().arg(QUIET).build())
         .plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![call, piece])
         .setup(|t| {
             let dir = match test("PLANCIA_DATA") { Some(d) => d.into(), None => t.path().app_config_dir()? }; std::fs::create_dir_all(&dir)?; trace::start(&dir); bring(&dir);
             let _ = APP.set(App::new(t.handle().clone(), dir)?);
-            let w = WebviewWindowBuilder::new(t, "main", WebviewUrl::App("index.html".into())).title("Plancia").inner_size(1440., 900.).min_inner_size(820., 520.).disable_drag_drop_handler().on_navigation(at_home).build()?;
+            let w = WebviewWindowBuilder::new(t, "main", WebviewUrl::App("index.html".into())).title("Plancia").inner_size(1440., 900.).min_inner_size(820., 520.).disable_drag_drop_handler().on_navigation(at_home).focused(!quiet()).build()?; if quiet() { let _ = w.minimize(); }
             let me = w.clone();
             w.on_window_event(move |e| match e {
                 WindowEvent::CloseRequested { api, .. } => {
@@ -330,7 +345,7 @@ fn main() {
                 }
                 WindowEvent::Destroyed => quit(), _ => {}
             });
-            update::outcome(app()); tauri::async_runtime::spawn(async { let _ = mcp::apply(app()).await; });
+            tauri::async_runtime::spawn(async { if heavy(|| app().hello.look()).await { app().push() } }); update::outcome(app()); tauri::async_runtime::spawn(async { let _ = mcp::apply(app()).await; });
             // Ognuno per conto suo: se kDrive o il disco si fermano, il blocco per inattività scatta lo stesso.
             let nap = || tokio::time::sleep(Duration::from_secs(5));
             tauri::async_runtime::spawn(async move { let (mut tick, mut looked) = (vault::now(), vault::now()); loop {
@@ -360,7 +375,7 @@ mod tests { use super::*;
         let src = include_str!("main.rs"); let (a, b) = (src.find("async fn run(").unwrap(), src.find("async fn save_as(").unwrap()); let mut all = BTreeSet::new();
         for l in src[a..b].lines() { for p in l.split("=> ") { let h = p.rsplit(['}', ',', '{']).next().unwrap_or(""); for w in h.split('|') { let w = w.trim().split(" if ").next().unwrap(); if let Some(w) = w.strip_prefix('"').and_then(|w| w.strip_suffix('"')) && w.bytes().all(|c| c.is_ascii_alphabetic()) { all.insert(w.to_string()); } } } }
         for m in ["Home", "List", "Read", "Mkdir", "Rename", "Write", "Remove", "Upload", "Download", "DropAsk", "DropDir", "DropStart", "DropEnd", "DropCancel"] { all.insert(format!("sftp{m}")); } assert!(all.len() > 75, "trovati solo {}", all.len());
-        let free = ["activity", "answer", "logExport", "note", "state", "unlock"]; let own = ["clipGet", "clipSet", "deskCommand", "deskFull", "deskInfo", "rdp", "rdpSize", "vnc", "vncCopy", "vncLogin", "vncPaste", "vncTrust"];
+        let free = ["activity", "answer", "helloUnlock", "logExport", "note", "state", "unlock"]; let own = ["clipGet", "clipSet", "deskCommand", "deskFull", "deskInfo", "rdp", "rdpSize", "vnc", "vncCopy", "vncLogin", "vncPaste", "vncTrust"];
         for m in &all { let m = &**m; assert!(allowed("main", m, "x"), "{m}"); assert_eq!(allowed("desk-1", m, "1"), free.contains(&m) || own.contains(&m), "{m}, propria"); assert_eq!(allowed("desk-1", m, "2"), free.contains(&m), "{m}, altrui"); assert!(!allowed("altra", m, "1"), "{m}, finestra sconosciuta") }
         for m in free.iter().chain(&own) { assert!(all.contains(*m), "{m} non esiste più") }
     }

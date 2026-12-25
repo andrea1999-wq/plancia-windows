@@ -14,16 +14,19 @@ export const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0
 const random = (n: number) => crypto.getRandomValues(new Uint8Array(n))
 const aad = (k: KdfParams) => new TextEncoder().encode(['plancia', 1, k.name, k.N, k.r, k.p, k.salt].join('|'))
 
+/** Due parametri uguali scritti in ordine diverso restano uguali. */
+export const kdfId = (k: KdfParams) => [k.name, k.N, k.r, k.p, k.salt].join('|')
 export const newKdf = (): KdfParams => ({ name: 'scrypt', N: 131072, r: 8, p: 1, salt: b64(random(16)) })
 
-export async function derive(password: string, params: KdfParams, kdf: Kdf): Promise<Unlocked> {
+/** La chiave in chiaro: serve solo a chi la mette da parte per lo sblocco con l'impronta. */
+export async function deriveRaw(password: string, params: KdfParams, kdf: Kdf): Promise<Uint8Array> {
   const { N, r, p } = params
   // Un file manomesso non deve poter indebolire la chiave né esaurire la memoria.
   if (params.name !== 'scrypt' || N < 65536 || N > 1048576 || (N & (N - 1)) || r !== 8 || p < 1 || p > 4) throw new Error(tr`Parametri di cifratura non validi`)
-  const raw = await kdf(password.normalize('NFKC'), unb64(params.salt), { N, r, p })
-  const key = await crypto.subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt'])
-  return { key, kdf: params }
+  return kdf(password.normalize('NFKC'), unb64(params.salt), { N, r, p })
 }
+export const withKey = async (raw: Uint8Array, params: KdfParams): Promise<Unlocked> => ({ key: await crypto.subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, ['encrypt', 'decrypt']), kdf: params })
+export const derive = async (password: string, params: KdfParams, kdf: Kdf) => withKey(await deriveRaw(password, params, kdf), params)
 
 export function parseEnvelope(text: string): Envelope {
   let e: any

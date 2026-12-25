@@ -7,6 +7,10 @@ export interface Session extends Base {
   /** Permette cifrature superate: solo per apparati che non ne hanno altre. */
   legacy?: boolean
   x11?: boolean; x11Clipboard?: boolean
+  /** SSH: il terminale vive dentro tmux e si riprende se cade la linea. */
+  tmux?: boolean
+  /** Indirizzo della scheda di rete, per accendere la macchina da spenta. */
+  mac?: string
   /** RDP e VNC: gli appunti di questo PC restano fuori dal desktop remoto. */
   noClip?: boolean
   /** VPN da usare quando il server non si raggiunge direttamente. */

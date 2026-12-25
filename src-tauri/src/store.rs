@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use std::{fs, io::Write, path::{Path, PathBuf}, sync::Mutex, time::UNIX_EPOCH};
 use zeroize::Zeroizing;
 
-struct Open { u: Unlocked, password: Zeroizing<String> }
+/// `password` manca dopo uno sblocco con Windows Hello: la chiave basta per tutto, tranne che per un file con un altro "sale".
+struct Open { u: Unlocked, password: Option<Zeroizing<String>> }
 #[derive(Default)]
 struct Inner { doc: Vec<Value>, open: Option<Open>, sync_file: String, seen: String, synced: Option<Vec<Value>>, sync: Value, /** Cambia a ogni sblocco, blocco o cambio di file: chi era a metà di una sincronizzazione se ne accorge. */ epoch: u64 }
 /// `turn`: una sincronizzazione alla volta. Si prende sempre prima di `i`, che invece resta occupato solo per un attimo.
@@ -35,12 +36,12 @@ impl Inner {
     fn save(&self, s: &Store) -> Result<(), Fail> { s.write(&self.doc, &self.unlocked()?.u) }
 }
 /// Quello che serve per leggere e scrivere il file condiviso senza tenere fermo l'archivio: kDrive può non rispondere per minuti.
-struct Trip { epoch: u64, file: PathBuf, u: Unlocked, password: Zeroizing<String>, seen: String, quiet: bool }
+struct Trip { epoch: u64, file: PathBuf, u: Unlocked, password: Option<Zeroizing<String>>, seen: String, quiet: bool }
 impl Trip {
     fn read(&self, f: &Path) -> Result<Vec<Value>, Fail> {
         let e = vault::parse(&fs::read_to_string(f).map_err(io)?)?;
         // Creato da un altro dispositivo con un altro "sale": la password è la stessa, la chiave no.
-        if e.kdf == self.u.kdf { vault::unseal(&e, &self.u) } else { vault::unseal(&e, &vault::derive(&self.password, &e.kdf)?) }
+        if e.kdf == self.u.kdf { return vault::unseal(&e, &self.u) } let p = self.password.as_ref().ok_or_else(|| Fail::Other(tr!("Il file su kDrive viene da un altro dispositivo: blocca Plancia e aprila una volta con la password")))?; vault::unseal(&e, &vault::derive(p, &e.kdf)?)
     }
 }
 
@@ -62,39 +63,44 @@ impl Store {
         write_atomic(&self.file, &text).map_err(io)
     }
 
-    fn open(&self, password: &str, u: Unlocked, doc: Vec<Value>) { let mut i = self.l(); i.open = Some(Open { u, password: Zeroizing::new(password.into()) }); i.doc = doc; i.seen.clear(); i.synced = None; i.epoch += 1 }
+    fn open(&self, password: Option<&str>, u: Unlocked, doc: Vec<Value>) { let mut i = self.l(); i.open = Some(Open { u, password: password.map(|p| Zeroizing::new(p.into())) }); i.doc = doc; i.seen.clear(); i.synced = None; i.epoch += 1 }
     fn fresh(&self) -> Result<(), Fail> { if self.status() == "nuovo" { Ok(()) } else { Err(Fail::Other(tr!("Esiste già un archivio su questo PC"))) } }
     pub fn create(&self, pw: &str) -> Result<(), Fail> {
         self.fresh()?; good(pw)?;
-        self.open(pw, vault::derive(pw, &vault::new_kdf()?)?, vec![]); self.l().save(self)
+        self.open(Some(pw), vault::derive(pw, &vault::new_kdf()?)?, vec![]); self.l().save(self)
     }
     /// Primo avvio su un altro PC: parte dal file già presente su kDrive.
     pub fn adopt(&self, file: &Path, pw: &str) -> Result<(), Fail> { self.fresh()?; self.load(file, pw)?; self.l().save(self) }
     pub fn unlock(&self, pw: &str) -> Result<(), Fail> { self.load(&self.file, pw) }
-    fn load(&self, f: &Path, pw: &str) -> Result<(), Fail> { let e = vault::parse(&fs::read_to_string(f).map_err(io)?)?; let u = vault::derive(pw, &e.kdf)?; let d = vault::unseal(&e, &u)?; self.open(pw, u, d); Ok(()) }
+    fn load(&self, f: &Path, pw: &str) -> Result<(), Fail> { let e = vault::parse(&fs::read_to_string(f).map_err(io)?)?; let u = vault::derive(pw, &e.kdf)?; let d = vault::unseal(&e, &u)?; self.open(Some(pw), u, d); Ok(()) }
+    /// Sblocco senza password: `key` dà la chiave per i parametri di questo archivio.
+    pub fn unlock_with(&self, key: impl FnOnce(&vault::Kdf) -> Result<Unlocked, Fail>) -> Result<(), Fail> { let e = vault::parse(&fs::read_to_string(&self.file).map_err(io)?)?; let u = key(&e.kdf)?; let d = vault::unseal(&e, &u)?; self.open(None, u, d); Ok(()) }
+    pub fn key(&self) -> Option<Unlocked> { self.l().open.as_ref().map(|o| o.u.clone()) }
     pub fn lock(&self) { let mut i = self.l(); i.open = None; i.epoch += 1; i.doc.iter_mut().for_each(vault::wipe); i.doc.clear(); if let Some(mut l) = i.synced.take() { l.iter_mut().for_each(vault::wipe) } }
     /// Cambia la password solo se quello che c'è su kDrive è già stato letto e unito: altrimenti si perderebbe il lavoro di un altro PC.
     /// Restituisce quante copie di prima sono rimaste com'erano.
     pub fn change_password(&self, old: &str, new: &str) -> Result<usize, Fail> {
-        if self.l().open.as_ref().is_none_or(|o| *o.password != old) { return Err(Fail::Password) }
+        let kdf = { let i = self.l(); let o = i.open.as_ref().ok_or(Fail::Password)?; if o.password.as_ref().is_some_and(|p| **p != old) { return Err(Fail::Password) } o.password.is_none().then(|| o.u.kdf.clone()) };
+        // Aperto con Windows Hello: la password di prima si controlla rifacendo la chiave. Da qui in poi la si conosce.
+        if let Some(k) = kdf { let u = vault::derive(old, &k)?; let mut i = self.l(); let o = i.open.as_mut().filter(|o| o.u.kdf == k && o.u.raw() == u.raw()).ok_or(Fail::Password)?; o.password = Some(Zeroizing::new(old.into())) }
         good(new)?; let _turn = self.turn.lock().unwrap(); let shared = PathBuf::from(&self.l().sync_file); let far = !shared.as_os_str().is_empty();
         if far {
             let mut still = false; for _ in 0..3 { self.trip().map_err(|e| Fail::Other(match e { Fail::Password => tr!("Password non cambiata: il file su kDrive ne usa già un'altra. Prima sistema la sincronizzazione nelle Impostazioni"), Fail::Other(m) => tr!("Password non cambiata: prima devo leggere il file su kDrive ({0})", m) }))?; still = self.l().seen == stamp(&shared); if still { break } }
             if !still { return Err(Fail::Other(tr!("Password non cambiata: il file su kDrive sta cambiando, riprova tra poco"))) }
         }
-        let epoch = self.l().epoch; let next = Open { u: vault::derive(new, &vault::new_kdf()?)?, password: Zeroizing::new(new.into()) }; let u = next.u.clone();
+        let epoch = self.l().epoch; let next = Open { u: vault::derive(new, &vault::new_kdf()?)?, password: Some(Zeroizing::new(new.into())) }; let u = next.u.clone();
         // Se nel frattempo Plancia si è bloccata non va riaperta da qui.
         let (was, doc) = { let mut i = self.l(); if i.epoch != epoch { return Err(Fail::Other(tr!("Archivio bloccato"))) } self.write(&i.doc, &next.u)?; i.epoch += 1; (i.open.replace(next).unwrap(), i.doc.clone()) };
         if far && let Err(e) = vault::seal(&doc, &u).and_then(|t| write_atomic(&shared, &t).map_err(io)) {
             // kDrive non accetta la scrittura: si torna alla password di prima anche qui.
             let mut i = self.l(); if i.open.is_some() { self.write(&i.doc, &was.u)?; i.open = Some(was); i.epoch += 1 } else { self.write(&doc, &was.u)? } return Err(e)
         }
-        if far { let mut i = self.l(); i.seen = stamp(&shared); i.synced = Some(doc) } Ok(self.rekey(&was, &u))
+        if far { let mut i = self.l(); i.seen = stamp(&shared); i.synced = Some(doc) } Ok(self.rekey(&was, old, &u))
     }
     /// Dopo un cambio di password anche le copie di prima passano a quella nuova: chi conosceva la vecchia non deve poterle aprire. Quelle che non si aprono non si toccano, ma si contano.
-    fn rekey(&self, was: &Open, now: &Unlocked) -> usize {
+    fn rekey(&self, was: &Open, old: &str, now: &Unlocked) -> usize {
         fs::read_dir(&self.backups).into_iter().flatten().flatten().map(|e| e.path()).chain([self.file.with_file_name("archivio.prima-dell-aggiornamento.plancia")]).filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "plancia")).filter(|f| {
-            let go = || -> Result<(), Fail> { let e = vault::parse(&fs::read_to_string(f).map_err(io)?)?; if e.kdf == now.kdf { return Ok(()) } let d = if e.kdf == was.u.kdf { vault::unseal(&e, &was.u) } else { vault::unseal(&e, &vault::derive(&was.password, &e.kdf)?) }?; write_atomic(f, &vault::seal(&d, now)?).map_err(io) }; go().is_err()
+            let go = || -> Result<(), Fail> { let e = vault::parse(&fs::read_to_string(f).map_err(io)?)?; if e.kdf == now.kdf { return Ok(()) } let d = if e.kdf == was.u.kdf { vault::unseal(&e, &was.u) } else { vault::unseal(&e, &vault::derive(old, &e.kdf)?) }?; write_atomic(f, &vault::seal(&d, now)?).map_err(io) }; go().is_err()
         }).count()
     }
 

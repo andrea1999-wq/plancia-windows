@@ -49,7 +49,7 @@ fn at_prompt(p: &str) -> bool {
 pub fn begin(t: &Arc<Tab>, command: &str) -> Result<String, String> {
     // Una tabulazione nel terminale completa i nomi: partirebbe un comando diverso da quello letto.
     if command.contains('\t') { return Err(tr!("Il comando contiene tabulazioni: sostituiscile con spazi")) }
-    if !t.alive.load(SeqCst) { return Err(tr!("La sessione è chiusa")) } let Some(m) = &t.mirror else { return Err(tr!("Sessione disconnessa")) }; let mut m = m.lock().unwrap();
+    if !t.alive.load(SeqCst) { return Err(tr!("La sessione è chiusa")) } let Some(m) = &t.mirror else { return Err(tr!("Sessione disconnessa")) }; if t.tmux { return Err(tr!("Questa sessione si riprende con tmux: lì dentro Plancia non vede quando un comando finisce. Per usare l'AI o l'invio a più server togli \"Riprendi se cade la linea\" dalla sessione e ricollegati")) } let mut m = m.lock().unwrap();
     if m.cap.is_some() { return Err(tr!("In questo terminale c'è già un comando in corso")) } if m.main.full_screen() { return Err(tr!("Il terminale è occupato da un programma a schermo intero (es. nano, htop)")) }
     let prompt = m.main.line(); if !at_prompt(&prompt) { return Err(tr!("Il terminale non è fermo a un prompt vuoto: finisci o annulla quello che c'è scritto")) }
     let mut cap = Screen::new(m.size.0, m.size.1, 10000); cap.feed(m.main.prompt().as_bytes()); m.cap = Some(cap); m.newline = false; m.last = Instant::now(); t.running.store(true, SeqCst);

@@ -3,10 +3,11 @@ import type { AuditRow, MultiResult, Proposal, PublicKey, PublicSession, PublicT
 import { kindOf, target } from './kinds'
 import { tinta } from '../shared/colori'
 import { getLang, setLang, tr } from '../shared/i18n'
+import { mac, wakeFrom } from '../shared/pannelli'
 
-export interface AppState { status: 'nuovo' | 'bloccato' | 'aperto'; sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }; settings: Settings; platform: string; lang: string; groups: string[]; /** Colore dei gruppi che ne hanno uno. */ colors: Record<string, string>; version: string; sessions: PublicSession[]; keys: PublicKey[]; tunnels: PublicTunnel[]; snippets: Snippet[]; x11: boolean; desks: string[]; vpns: PublicVpn[]; openvpn: boolean; update: UpdateState; /** Righe del registro AI che il disco non ha ancora accettato. */ auditWaiting?: number }
+export interface AppState { status: 'nuovo' | 'bloccato' | 'aperto'; sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }; settings: Settings; platform: string; lang: string; /** Sblocco con Windows Hello: "no" = non c'è. */ hello?: 'no' | 'spento' | 'acceso' | 'scaduto'; /** Parte insieme al PC. */ autostart: boolean; /** Questa volta è partita insieme al PC, ridotta a icona. */ quiet: boolean; groups: string[]; /** Colore dei gruppi che ne hanno uno. */ colors: Record<string, string>; version: string; sessions: PublicSession[]; keys: PublicKey[]; tunnels: PublicTunnel[]; snippets: Snippet[]; x11: boolean; desks: string[]; vpns: PublicVpn[]; openvpn: boolean; update: UpdateState; /** Righe del registro AI che il disco non ha ancora accettato. */ auditWaiting?: number }
 export interface AskQ { id: string; title: string; text?: string; danger?: boolean; fields?: { label: string; secret: boolean }[]; ok: string }
-export interface TabUi { id: string; kind: Session['kind'] | 'local'; sessionId?: string; title: string; sub: string; group: number; state: 'apre' | 'aperta' | 'chiusa'; message?: string; ai: boolean; files: boolean; aiSeen?: number; run: number; what?: string }
+export interface TabUi { id: string; kind: Session['kind'] | 'local'; sessionId?: string; title: string; sub: string; group: number; state: 'apre' | 'aperta' | 'chiusa'; message?: string; ai: boolean; files: boolean; aiSeen?: number; run: number; what?: string; /** Terminale che parte da un comando, per esempio dentro un container: è di quel server, ma non è il server. */ inside?: { run: string; name: string } }
 export interface Toast { id: number; text: string; bad: boolean }
 interface Native { call(m: string, ...a: any[]): Promise<{ value?: any; error?: string }>; on(f: (e: string, d: any) => void): void; pathOf(f: File): string; /** Solo in Rust: un pezzo di un file trascinato. */ piece?(id: string, b: Uint8Array): Promise<void> }
 declare global { interface Window { plancia: Native } }
@@ -31,7 +32,7 @@ export function useUi() { const [, f] = useState(0); useEffect(() => { const g =
 let toastId = 0
 for (const e of ['error', 'unhandledrejection'] as const) addEventListener(e, (x: any) => void call('note', `${e}: ${x.message ?? x.reason?.message ?? x.reason} ${x.filename ?? ''}:${x.lineno ?? ''}`).catch(() => { }))
 export const saveLog = () => attempt(async () => { if (await call('logExport')) toast(tr`Log salvato`) })
-export function toast(text: string, bad = false) { const id = ++toastId; set({ toasts: [...ui.toasts.slice(-3), { id, text, bad }] }); setTimeout(() => set({ toasts: ui.toasts.filter(t => t.id !== id) }), bad ? 9000 : 4000) }
+export function toast(text: string, bad = false) { const id = ++toastId; /* lo stesso avviso non si ripete in colonna */ set({ toasts: [...ui.toasts.filter(t => t.text !== text).slice(-3), { id, text, bad }] }); setTimeout(() => set({ toasts: ui.toasts.filter(t => t.id !== id) }), bad ? 9000 : 4000) }
 /** Esegue e mostra l'eventuale errore. Gli "Annullato" dell'utente non sono errori. */
 export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> { try { return await f() } catch (e: any) { if (e.message !== tr`Annullato`) toast(e.message, true) } }
 
@@ -44,12 +45,17 @@ on('ai-open', ({ session, tab }) => { const s = ui.app?.sessions.find(x => x.id 
 on('ai-seen', id => patchTab(id, { aiSeen: Date.now() }))
 export function patchTab(id: string, p: Partial<TabUi>) { set({ tabs: ui.tabs.map(t => t.id === id ? { ...t, ...p } : t) }) }
 
+/** Blocco chiesto a mano: chi l'ha chiesto non vuole vedersi proporre subito lo sblocco. */
+export const lock = { hand: false, first: true }
+export const lockNow = () => { lock.hand = true; void call('lock').catch(() => { }) }
+/** Accende una macchina spenta. Se c'è un server ponte il segnale parte da lì. */
+export const wake = (s: PublicSession) => attempt(async () => { await call('wake', s.id, s.jumpId ? wakeFrom(mac(s.mac ?? '')) : ''); toast(tr`Segnale di accensione mandato a ${s.name}: può metterci qualche minuto`) })
 export function openSession(s: PublicSession) {
   const { as } = kindOf(s.kind); if (as === 'ext') { set({ modal: null }); return void attempt(() => call('openExternal', s.id)) }
   if (as === 'desk' && !ui.app!.settings.rdpTabs) { set({ modal: null }); return void attempt(() => call('deskOpen', s.id)) }
   addTab({ kind: s.kind, sessionId: s.id, title: s.name, sub: target(s) })
 }
-export function addTab(t: Pick<TabUi, 'kind' | 'title' | 'sub'> & { id?: string; sessionId?: string; what?: string }) {
+export function addTab(t: Pick<TabUi, 'kind' | 'title' | 'sub'> & { id?: string; sessionId?: string; what?: string; inside?: TabUi['inside'] }) {
   const tab: TabUi = { id: crypto.randomUUID(), ...t, group: ui.focus, state: 'apre', ai: false, files: false, run: 0 }
   const active = [...ui.active]; active[ui.focus] = tab.id; set({ tabs: [...ui.tabs, tab], active, modal: null })
 }

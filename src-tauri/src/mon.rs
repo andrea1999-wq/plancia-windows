@@ -30,7 +30,7 @@ fn linux(t: &str, w: What) -> String { format!("{}\n{} < /dev/null\n", t.replace
 fn windows() -> String { format!("powershell -NoProfile -NonInteractive -EncodedCommand {}", B64.encode(WINDOWS.lines().collect::<Vec<_>>().join("\n").encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>())) }
 enum End { Nothing, Windows, Again, Done }
 /// Chiude il canale anche quando la lettura viene interrotta: sul server il programma finisce da solo.
-struct Shut(Option<russh::ChannelWriteHalf<russh::client::Msg>>);
+pub struct Shut(pub Option<russh::ChannelWriteHalf<russh::client::Msg>>);
 impl Drop for Shut { fn drop(&mut self) { if let Some(w) = self.0.take() { tauri::async_runtime::spawn(async move { let _ = w.close().await; }); } } }
 async fn follow(link: &std::sync::Weak<Link>, cmd: &str, stdin: Option<String>, what: What, show: &(impl Fn(Value) + Sync)) -> End {
     let Some(ch) = ({ let h = link.upgrade().map(|l| l.h.clone()); match h { Some(h) => h.channel_open_session().await.ok(), None => None } }) else { return End::Done };
