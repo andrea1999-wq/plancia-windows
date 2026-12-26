@@ -1,6 +1,6 @@
 [package]
 name = "plancia"
-version = "0.6.4"
+version = "0.7.0"
 description = "Client SSH, SFTP e desktop remoto"
 edition = "2024"
 publish = false
@@ -9,6 +9,7 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+plancia-motore = { path = "../motore" }
 aes-gcm = "0.10"
 anyhow = "1"
 arboard = "3"

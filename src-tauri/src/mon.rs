@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use std::{collections::HashMap, sync::{Arc, Mutex}, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-const LINUX: &str = include_str!("../../src/shared/mon/linux.sh"); const WINDOWS: &str = include_str!("../../src/shared/mon/windows.ps1");
+const LINUX: &str = include_str!("../../motore/dati/linux.sh"); const WINDOWS: &str = include_str!("../../motore/dati/windows.ps1");
 /// `Base` alimenta la barra; `Detail` (processi e servizi) gira solo a dashboard aperta.
 #[derive(Clone, Copy, PartialEq)] pub enum What { Base, Detail }
 /// Letture accese per una scheda.

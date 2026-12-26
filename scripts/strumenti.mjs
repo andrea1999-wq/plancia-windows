@@ -1,4 +1,4 @@
-// Scarica ciò che non sta nel repository, controllando le impronte. Uso: node scripts/strumenti.mjs [windows] [linux] [android] [jar] [firma]
+// Scarica ciò che non sta nel repository, controllando le impronte. Uso: node scripts/strumenti.mjs [windows] [linux] [android] [prove] [jar] [firma]
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -29,28 +29,30 @@ async function wireproxy(os, dir) {
   const v = /windtf\/wireproxy (v\S+)/.exec(readFileSync('wireproxy/go.mod', 'utf8'))[1]; mkdirSync(dir, { recursive: true })
   await go('wireproxy', os, 'amd64', `${dir}/wireproxy${os === 'windows' ? '.exe' : ''}`, 'github.com/windtf/wireproxy/cmd/wireproxy', ` -X main.version=${v}`); writeFileSync(dir + '/LICENSE', readFileSync(`${T}/gomod/pkg/mod/github.com/windtf/wireproxy@${v}/LICENSE`)); console.log('ok', dir)
 }
-if (all || want.includes('windows')) {
-  const v = 'v24.24.0'; mkdirSync('build/node', { recursive: true })
-  await get(`https://nodejs.org/dist/${v}/win-x64/node.exe`, 'sha256', '48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e', 'build/node/node.exe')
-  await wireproxy('windows', 'build/wireproxy')
-  writeFileSync('build/node/LICENSE', await (await fetch(`https://raw.githubusercontent.com/nodejs/node/${v}/LICENSE`)).text())
-}
-if (all || want.includes('linux')) {
-  const v = 'v24.24.0', L = 'build/linux'; mkdirSync(L + '/node', { recursive: true }); mkdirSync('build/strumenti', { recursive: true })
-  await get(`https://nodejs.org/dist/${v}/node-${v}-linux-x64.tar.xz`, 'sha256', 'e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17', 'build/strumenti/node-linux.tar.xz')
-  execFileSync('tar', ['-xJf', 'build/strumenti/node-linux.tar.xz', '-C', L + '/node', '--strip-components=2', `node-${v}-linux-x64/bin/node`]); execFileSync('tar', ['-xJf', 'build/strumenti/node-linux.tar.xz', '-C', L + '/node', '--strip-components=1', `node-${v}-linux-x64/LICENSE`])
-  await wireproxy('linux', L + '/wireproxy')
-}
-if (all || want.includes('firma')) { mkdirSync('build/strumenti', { recursive: true }); await get('https://github.com/ebourg/jsign/releases/download/7.4/jsign-7.4.jar', 'sha256', '2abf2ade9ea322acc2d60c24794eadc465ff9380938fca4c932d09e0b25f1c28', 'build/strumenti/jsign-7.4.jar') }
-if (all || want.includes('android') || want.includes('jar')) { mkdirSync(T + '/jdk', { recursive: true }); for (const [p, sum] of JARS) await get('https://repo.maven.apache.org/maven2/' + p, 'sha256', sum, `${T}/${p.split('/').pop()}`) }
-if (all || want.includes('android')) {
+const ci = f => existsSync(f)
+if ((all && ci('wireproxy')) || want.includes('windows')) await wireproxy('windows', 'build/wireproxy')
+if ((all && ci('wireproxy')) || want.includes('linux')) await wireproxy('linux', 'build/linux/wireproxy')
+if ((all && ci('src-tauri')) || want.includes('firma')) { mkdirSync('build/strumenti', { recursive: true }); await get('https://github.com/ebourg/jsign/releases/download/7.4/jsign-7.4.jar', 'sha256', '2abf2ade9ea322acc2d60c24794eadc465ff9380938fca4c932d09e0b25f1c28', 'build/strumenti/jsign-7.4.jar') }
+const tel = all && ci('android')
+if (tel || want.includes('android') || want.includes('jar')) { mkdirSync(T + '/jdk', { recursive: true }); for (const [p, sum] of JARS) await get('https://repo.maven.apache.org/maven2/' + p, 'sha256', sum, `${T}/${p.split('/').pop()}`) }
+if (tel || want.includes('android')) {
   const G = 'https://dl.google.com/android/repository'
   await get(`${G}/platform-36_r02.zip`, 'sha1', '2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576', T + '/platform.zip'); await get(`${G}/build-tools_r36_linux.zip`, 'sha1', 'b0b6376977657e8ad9b969bacf4093601da2c6fb', T + '/bt.zip')
   if (!existsSync(T + '/bt/aapt2')) execFileSync('sh', ['-c', `cd ${T} && unzip -qoj platform.zip '*/android.jar' && unzip -qo bt.zip && mv android-*/ bt`]); for (const f of ['aapt2', 'zipalign']) chmodSync(`${T}/bt/${f}`, 0o755)
   if (!existsSync(T + '/jdk/bin/java')) { await get('https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz', 'sha256', 'bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e', T + '/jdk.tgz'); execFileSync('tar', ['xzf', T + '/jdk.tgz', '-C', T + '/jdk', '--strip-components=1']) }
+  if (!existsSync(T + '/kotlinc/build.txt')) { await get('https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip', 'sha256', 'eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27', T + '/kotlinc.zip'); execFileSync('unzip', ['-qo', 'kotlinc.zip'], { cwd: T }) }
   // Motore VPN: si compila dal nostro codice, con moduli fissati da go.sum.
   if (!existsSync(T + '/libopenvpn.so')) execFileSync('bash', ['android/vpn/openvpn.sh'], { stdio: 'inherit' })
   if (!existsSync(T + '/libvpn.so')) {
     const V = 'android/vpn'; await go(V, 'linux', 'amd64', T + '/vpn-linux', '.'); await go(V, 'linux', 'amd64', T + '/rete-prova', './prova'); await go(V, 'android', 'arm64', T + '/libvpn.so', '.')
   }
+}
+// Robolectric e le sue librerie, per android/prove/prova.sh.
+if (want.includes('prove')) {
+  const R = T + '/robolectric', lista = []; for (const d of ['jar', 'lib']) mkdirSync(`${R}/${d}`, { recursive: true })
+  for (const r of readFileSync('android/prove/librerie.txt', 'utf8').trim().split('\n')) {
+    const [sum, url] = r.split(' '), n = url.split('/').pop(), sistema = n.startsWith('android-all-'), f = `${R}/${sistema ? 'jar' : 'lib'}/${n}`; await get(url, 'sha256', sum, f); if (sistema) continue
+    if (n.endsWith('.aar')) { const j = f.replace(/aar$/, 'jar'); if (!existsSync(j)) writeFileSync(j, execFileSync('unzip', ['-p', f, 'classes.jar'], { maxBuffer: 1 << 28 })); lista.push(resolve(j)) } else lista.push(resolve(f))
+  }
+  writeFileSync(R + '/lista.txt', lista.join('\n') + '\n')
 }

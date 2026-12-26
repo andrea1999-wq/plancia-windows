@@ -109,6 +109,7 @@ function Mcp() {
 }
 export function Settings() {
   const { app } = useUi(), s = app!.settings, save = (p: any) => attempt(() => call('settings', p)), [pw, setPw] = useState(['', '', ''])
+  const drives = useDrives()
   // L'avvio con il PC può essere cambiato fuori da Plancia, per esempio da Gestione attività.
   useEffect(() => { void call('state').then(app => set({ app }), () => { }) }, [])
   return <Modal title={tr`Impostazioni`} icon="gear" wide>
@@ -116,7 +117,8 @@ export function Settings() {
     <h3>{tr`Avvio`}</h3>
     <div class="set"><div><b>{app!.platform === 'win32' ? tr`Avvia all'avvio di Windows` : tr`Avvia all'accensione del PC`}</b><p>{tr`Plancia parte da sola quando accedi al PC, ridotta a icona e bloccata.`}</p></div><button class={app!.autostart ? 'btn' : 'btn main'} onClick={() => attempt(() => call('autostartSet', !app!.autostart))}>{app!.autostart ? tr`Spegni` : tr`Accendi`}</button></div>
     <h3>{tr`Sincronizzazione`}</h3>
-    <div class="set"><div><b>{tr`File condiviso su kDrive`}</b><p>{s.syncFile || tr`Spento. Scegli una cartella dentro kDrive: ci metto un solo file cifrato, lo stesso che apre l'app Android.`}</p>{app!.sync.message && <p class="err">{app!.sync.message}</p>}</div><div class="inline">{s.syncFile && <button class="btn" onClick={() => attempt(() => call('syncOff'))}>{tr`Spegni`}</button>}<button class="btn main" onClick={() => attempt(() => call('syncPick'))}>{s.syncFile ? tr`Cambia` : tr`Scegli cartella`}</button></div></div>
+    <div class="set"><div><b>{tr`File condiviso sul drive`}</b><p>{s.syncFile || tr`Spento. Va bene la cartella di qualsiasi drive: Google Drive, OneDrive, Dropbox, Nextcloud, kDrive e altri. Ci metto un solo file cifrato, lo stesso che apre l'app Android.`}</p>{app!.sync.message && <p class="err">{app!.sync.message}</p>}</div><div class="inline">{s.syncFile && <button class="btn" onClick={() => attempt(() => call('syncOff'))}>{tr`Spegni`}</button>}<button class={drives.length && !s.syncFile ? 'btn' : 'btn main'} onClick={() => attempt(() => call('syncPick'))}>{s.syncFile ? tr`Cambia` : drives.length ? tr`Altra cartella` : tr`Scegli cartella`}</button></div></div>
+    {drives.some(d => d.file !== s.syncFile) && <div class="inline drives">{drives.filter(d => d.file !== s.syncFile).map(d => <button class="btn" title={d.file} onClick={() => attempt(() => call('syncDrive', d.file))}>{tr`Usa ${d.name}`}</button>)}</div>}
     <h3>{tr`Sicurezza`}</h3>
     <div class="set"><div><b>{tr`Blocco automatico`}</b><p>{app!.platform === 'win32' ? tr`Si blocca anche quando blocchi Windows. Le sessioni aperte restano collegate.` : tr`Si blocca anche quando sospendi il PC. Le sessioni aperte restano collegate.`}</p></div><select value={s.lockMinutes} onChange={e => save({ lockMinutes: Number(e.currentTarget.value) })}>{[5, 15, 30, 60, 240].map(m => <option value={m}>{tr`Dopo ${m} minuti`}</option>)}<option value={0}>{tr`Mai`}</option></select></div>
     {!!app!.hello && app!.hello !== 'no' && <div class="set"><div><b>Windows Hello</b><p>{tr`Sblocca con il viso, l'impronta o il PIN di Windows: chi conosce quel PIN potrà aprire Plancia. La password resta, e te la chiedo ogni 30 giorni.`}</p></div><button class={app!.hello === 'spento' ? 'btn main' : 'btn'} onClick={() => attempt(() => call('helloSet', app!.hello === 'spento'))}>{app!.hello === 'spento' ? tr`Accendi` : tr`Spegni`}</button></div>}
@@ -209,20 +211,25 @@ export function ProposalCard({ p }: { p: Proposal }) {
   </div>
 }
 
+/** I drive installati su questo PC, con il posto dell'archivio di Plancia e se c'è già. */
+interface Drive { name: string; file: string; here: boolean }
+function useDrives() { const [l, setL] = useState<Drive[]>([]); useEffect(() => { void call<Drive[]>('drives').then(setL, () => { }) }, []); return l }
+
 export function Gate() {
   const { app } = useUi(), fresh = app!.status === 'nuovo', [mode, setMode] = useState<'crea' | 'apri'>('crea'), [a, setA] = useState(''), [b, setB] = useState(''), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
-  const creating = fresh && mode === 'crea', first = useRef<HTMLInputElement>(null)
+  const drives = useDrives().filter(d => d.here), creating = fresh && mode === 'crea', first = useRef<HTMLInputElement>(null)
   // Appena la finestra è davanti si può già scrivere la password.
   useEffect(() => { const f = () => { if (!document.activeElement || document.activeElement === document.body) first.current?.focus() }; f(); window.addEventListener('focus', f); return () => window.removeEventListener('focus', f) }, [])
   const hello = !fresh && app!.hello === 'acceso', tried = useRef(false), byHello = async () => { tried.current = true; setErr(''); setBusy(true); try { await call('helloUnlock') } catch (x: any) { if (x.message !== tr`Annullato`) setErr(x.message) } setBusy(false) }
   // All'avvio la richiesta di Windows parte da sola, ma se Plancia è partita con il PC aspetta che la si apra. Dopo un blocco aspetta che qualcuno torni davanti al PC; dopo un blocco a mano la chiede solo il pulsante.
   useEffect(() => { if (!hello || location.hash) return; const f = () => { if (!tried.current) void byHello() }; if (lock.first && !app!.quiet) return f(); if (lock.hand) return; const l = ['focus', 'pointermove']; l.forEach(e => window.addEventListener(e, f)); return () => l.forEach(e => window.removeEventListener(e, f)) }, [hello])
   useEffect(() => () => { lock.first = lock.hand = false }, [])
-  const go = async (e: Event) => { e.preventDefault(); setErr(''); if (creating && a !== b) return setErr(tr`Le due password non coincidono`); setBusy(true); try { await call(!fresh ? 'unlock' : mode === 'crea' ? 'create' : 'adopt', a) } catch (x: any) { setErr(x.message) } setBusy(false) }
+  const go = async (e: Event, file = '') => { e.preventDefault(); setErr(''); if (creating && a !== b) return setErr(tr`Le due password non coincidono`); setBusy(true); try { await call(!fresh ? 'unlock' : mode === 'crea' ? 'create' : 'adopt', a, file) } catch (x: any) { setErr(x.message) } setBusy(false) }
   return <div class="gate"><form onSubmit={go}><Logo s={56} /><h1>{fresh ? tr`Benvenuto in Plancia` : tr`Plancia è bloccata`}</h1>
-    <p>{creating ? tr`Scegli la password principale. Protegge server, password e chiavi. Se la perdi non posso recuperarli.` : fresh ? tr`Scrivi la password principale che usi già, poi scegli il file archivio.plancia su kDrive.` : tr`Le sessioni aperte sono ancora collegate.`}</p>
+    <p>{creating ? tr`Scegli la password principale. Protegge server, password e chiavi. Se la perdi non posso recuperarli.` : fresh ? tr`Scrivi la password principale che usi già, poi scegli il file archivio.plancia nel tuo drive.` : tr`Le sessioni aperte sono ancora collegate.`}</p>
     <input type="password" ref={first} placeholder={tr`Password principale`} aria-label={tr`Password principale`} value={a} onInput={e => setA(e.currentTarget.value)} />{creating && <input type="password" placeholder={tr`Ripeti la password`} aria-label={tr`Ripeti la password`} value={b} onInput={e => setB(e.currentTarget.value)} />}
     {err && <p class="err">{err}</p>}<button class="btn main big" disabled={busy || !a || (creating && a.length < 10)}>{busy ? tr`Un momento…` : creating ? tr`Crea archivio` : fresh ? tr`Scegli il file e apri` : tr`Sblocca`}</button>{hello && <button type="button" class="btn big" disabled={busy} onClick={() => void byHello()}><Icon n="finger" />{tr`Usa Windows Hello`}</button>}{app!.hello === 'scaduto' && !fresh && <small>{tr`Questa volta serve la password: te la chiedo ogni 30 giorni, così non la dimentichi`}</small>}
-    {creating && a.length > 0 && a.length < 10 && <small>{tr`Almeno 10 caratteri`}</small>}{fresh && <button type="button" class="link" onClick={() => { setMode(mode === 'crea' ? 'apri' : 'crea'); setErr('') }}>{mode === 'crea' ? tr`Ho già un archivio su kDrive` : tr`Crea un archivio nuovo`}</button>}
+    {fresh && !creating && drives.map(d => <button type="button" class="btn big" title={d.file} disabled={busy || !a} onClick={e => void go(e, d.file)}><Icon n="cloud" />{tr`Apri da ${d.name}`}</button>)}
+    {creating && a.length > 0 && a.length < 10 && <small>{tr`Almeno 10 caratteri`}</small>}{fresh && <button type="button" class="link" onClick={() => { setMode(mode === 'crea' ? 'apri' : 'crea'); setErr('') }}>{mode === 'crea' ? tr`Ho già un archivio` : tr`Crea un archivio nuovo`}</button>}
   </form></div>
 }

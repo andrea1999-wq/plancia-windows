@@ -1,16 +1,16 @@
 // Interfaccia e dizionario per il motore in Rust: stessi file della versione Electron, più src/ui/tauri.ts.
 import { build } from 'esbuild'
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-rmSync('dist-rust', { recursive: true, force: true }); mkdirSync('dist-rust/ui', { recursive: true }); mkdirSync('src-tauri/gen', { recursive: true })
+rmSync('dist-rust', { recursive: true, force: true }); mkdirSync('dist-rust/ui', { recursive: true }); mkdirSync('motore/dati', { recursive: true })
 const { metafile } = await build({ bundle: true, metafile: true, minify: true, logLevel: 'warning', define: { 'process.env.NODE_ENV': '"production"' }, entryPoints: { ponte: 'src/ui/tauri.ts', app: 'src/ui/app.tsx' }, outdir: 'dist-rust/ui', format: 'esm', splitting: true, chunkNames: '[name]-[hash]', target: ['chrome120', 'safari17'], jsx: 'automatic', jsxImportSource: 'preact', loader: { '.woff2': 'dataurl' } })
 writeFileSync('dist-rust/ui/index.html', readFileSync('src/ui/index.html', 'utf8').replace('<script type="module" src="app.js">', '<script type="module" src="ponte.js"></script>$&').replace("connect-src 'self'", "connect-src 'self' ipc: http://ipc.localhost")); cpSync('build/icon.png', 'dist-rust/ui/icon.png')
 const { outputFiles: [f] } = await build({ entryPoints: ['src/shared/testi.ts'], bundle: true, format: 'esm', write: false })
-const { TESTI } = await import('data:text/javascript;base64,' + Buffer.from(f.contents).toString('base64')); writeFileSync('src-tauri/gen/testi.json', JSON.stringify(TESTI))
+const { TESTI } = await import('data:text/javascript;base64,' + Buffer.from(f.contents).toString('base64')); writeFileSync('motore/dati/testi.json', JSON.stringify(TESTI))
 
 // Le regole sui comandi rischiosi e sui segreti restano scritte in un posto solo; gli esempi servono a controllare che in Rust diano lo stesso risultato.
 const { outputFiles: [g] } = await build({ entryPoints: ['src/shared/risk.ts'], bundle: true, format: 'esm', write: false })
 const R = await import('data:text/javascript;base64,' + Buffer.from(g.contents).toString('base64')), re = r => (r.flags.includes('i') ? '(?i)' : '') + r.source.replaceAll('\\/', '/')
 const lines = [...readFileSync('test/unit.ts', 'utf8').matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(m => m[1].replace(/\\n/g, '\n').replace(/\\(.)/g, '$1')), more = ['èrm x', 'rmdir x', 'iptables -L -n', 'iptables -A x', 'nft list ruleset', 'ufw status', 'echo caffè', 'kill 1', 'chmod -R 777 /', 'chmod 600 x', 'ls\u00a0rm x', 'git push -f', 'token=abc password: "x y" è', '-----BEGIN RSA PRIVATE KEY-----\nabc']
-writeFileSync('src-tauri/gen/rischi.json', JSON.stringify({ danger: R.DANGER.map(re), read: re(R.READ), writes: re(R.WRITES), secrets: R.SECRETS.map(([r, to]) => [re(r), to]), esempi: [...lines, ...more].map(c => [c, R.classify(c), R.hiddenChars(c), R.redact(c)]) }))
+writeFileSync('motore/dati/rischi.json', JSON.stringify({ danger: R.DANGER.map(re), read: re(R.READ), writes: re(R.WRITES), secrets: R.SECRETS.map(([r, to]) => [re(r), to]), esempi: [...lines, ...more].map(c => [c, R.classify(c), R.hiddenChars(c), R.redact(c)]) }))
 
 const names = new Set(Object.keys(metafile.inputs).map(f => /.*node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(f)?.[1]).filter(Boolean)); writeFileSync('dist-rust/LICENZE.txt', [...names].sort().map(n => { const d = `node_modules/${n}`, p = JSON.parse(readFileSync(d + '/package.json', 'utf8')), l = readdirSync(d).filter(f => /^(licen[sc]e|notice|copying)/i.test(f)); return `${'='.repeat(70)}\n${n} ${p.version} (${p.license ?? '?'})\n${p.repository?.url ?? p.repository ?? p.homepage ?? ''}\n\n${l.map(f => readFileSync(`${d}/${f}`, 'utf8').trim()).join('\n\n')}\n` }).join('\n'))

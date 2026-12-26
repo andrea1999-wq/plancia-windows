@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Plancia: comandi dell'interfaccia e finestre.
-mod ai; mod app; mod audit; mod clip; mod desk; mod exec; mod ext; mod files; mod ftp; mod guard; mod hello; mod i18n; mod ident; mod lines; mod mcp; mod mirror; mod moba; mod mon; mod rdp; mod risk; mod s3; mod ssh; mod store; mod term; mod trace; mod tunnels; mod update; mod vault; mod vpn; mod vpnconf; mod x11;
+mod ai; mod app; mod audit; mod clip; mod desk; mod exec; mod ext; mod files; mod ftp; mod guard; mod hello; mod ident; mod lines; mod mcp; mod mirror; mod moba; mod mon; mod rdp; mod s3; mod ssh; mod term; mod trace; mod tunnels; mod update; mod vpn; mod x11;
+use plancia_motore::{drive, i18n, risk, store, tr, vault, vpnconf};
 use app::{App, Q, defaults, invalid, test};
 use serde_json::{Value, json};
 use tokio_rustls::rustls;
@@ -127,7 +128,7 @@ async fn rdp_start(win: &str, id: &str) -> R {
 
 // ---------- comandi dell'interfaccia ----------
 async fn opened() -> R { app().touch(); app().push();
-    // Se kDrive non risponde l'archivio di questo PC si usa lo stesso: la lettura finisce per conto suo.
+    // Se il drive non risponde l'archivio di questo PC si usa lo stesso: la lettura finisce per conto suo.
     let _ = tokio::time::timeout(Duration::from_secs(10), tokio::spawn(heavy(|| { if app().store.sync() { app().push() } audit::seal(app(), true) }))).await; tunnels::autostart(app()); tokio::spawn(app().updater.check(app(), true)); OK }
 /// Chiude tunnel e VPN prima di uscire, e aspetta che i programmi delle VPN abbiano rimesso a posto le rotte.
 fn quit() {
@@ -148,7 +149,8 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "state" => return Ok(p.snapshot()), "activity" => { p.touch(); return OK }
         "create" => { heavy(move || p.store.create(&a0)).await?; return opened().await }
         "unlock" => { heavy(move || p.store.unlock(&a0).inspect(|()| p.hello.typed())).await?; return opened().await } "helloUnlock" => { heavy(|| p.store.unlock_with(|k| p.hello.key(k))).await.inspect_err(|_| p.push())?; return opened().await }
-        "adopt" => { let Some(f) = pick(tr!("Scegli il file Plancia su kDrive"), false, Some((tr!("Archivio Plancia"), &["plancia"]))).await else { return OK }; let g = f.to_string_lossy().into_owned(); heavy(move || p.store.adopt(&f, &a0)).await?; p.set(|o| { o.insert("syncFile".into(), json!(g)); })?; p.store.set_sync_file(&g); return opened().await }
+        "drives" => { let l = heavy(|| drive::find(&home()).into_iter().map(|d| { let f = d.file(); json!({ "name": d.name, "file": f.to_string_lossy(), "here": f.is_file() }) }).collect::<Vec<_>>()).await; return Ok(json!(l)) }
+        "adopt" => { let f = if a1.is_empty() { pick(tr!("Scegli il file archivio.plancia nel tuo drive"), false, Some((tr!("Archivio Plancia"), &["plancia"]))).await } else { Some(on_drive(a1).await?) }; let Some(f) = f else { return OK }; let g = f.to_string_lossy().into_owned(); heavy(move || p.store.adopt(&f, &a0)).await?; p.set(|o| { o.insert("syncFile".into(), json!(g)); })?; p.store.set_sync_file(&g); return opened().await }
         _ if p.store.status() != "aperto" => return Err(tr!("Plancia è bloccata")), _ => {}
     }
     Ok(match m {
@@ -161,7 +163,8 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "helloSet" => { if a.first() == Some(&json!(true)) { heavy(|| p.store.key().ok_or_else(|| tr!("Plancia è bloccata")).and_then(|u| p.hello.set(&u).map_err(String::from))).await? } else { p.hello.off() } p.push(); Value::Null }
         "autostartSet" => { let l = p.h.autolaunch(); if a.first() == Some(&json!(true)) { l.enable() } else { l.disable() }.map_err(|e| e.to_string())?; p.push(); Value::Null }
         "settings" => { let d = defaults(); p.set(|o| for (k, x) in v.as_object().into_iter().flatten() { if k != "syncFile" && k != "desks" && k != "mcp" && d.get(k).is_some_and(|y| std::mem::discriminant(y) == std::mem::discriminant(x)) { o.insert(k.clone(), x.clone()); } })?; p.apply_lang(); p.push(); Value::Null }
-        "syncPick" => { if let Some(f) = pick(tr!("Scegli una cartella dentro kDrive"), true, None).await { sync_to(f.join("archivio.plancia").to_string_lossy().into_owned()).await? } Value::Null }
+        "syncPick" => { if let Some(f) = pick(tr!("Scegli una cartella dentro il tuo drive"), true, None).await { sync_to(f.join("archivio.plancia").to_string_lossy().into_owned()).await? } Value::Null }
+        "syncDrive" => { let f = on_drive(a0).await?; let g = f.clone(); heavy(move || std::fs::create_dir_all(g.parent().unwrap())).await.map_err(|e| e.to_string())?; sync_to(f.to_string_lossy().into_owned()).await?; Value::Null }
         "syncOff" => { sync_to(String::new()).await?; Value::Null }
         "syncNow" => { heavy(|| p.store.sync()).await; p.push(); Value::Null }
         "mcpSet" => {
@@ -293,6 +296,9 @@ async fn piece(window: WebviewWindow, request: tauri::ipc::Request<'_>) -> Resul
 }
 fn size(a: &[Value], i: usize) -> (u16, u16) { let n = |i: usize, d: u64| a.get(i).and_then(Value::as_u64).unwrap_or(d).clamp(2, 2000) as u16; (n(i, 80), n(i + 1, 24)) }
 fn tab(id: &str) -> Option<std::sync::Arc<term::Tab>> { app().tabs.lock().unwrap().get(id).cloned() }
+fn home() -> PathBuf { dirs::home_dir().unwrap_or_default() }
+/// L'interfaccia può indicare solo un file dentro uno dei drive trovati, mai un percorso qualunque.
+async fn on_drive(f: String) -> Result<PathBuf, String> { heavy(move || drive::find(&home()).into_iter().map(|d| d.file()).find(|x| x.to_string_lossy() == f)).await.ok_or_else(|| tr!("Questo drive non c'è più")) }
 async fn sync_to(f: String) -> Result<(), String> { app().set(|o| { o.insert("syncFile".into(), json!(f)); })?; app().store.set_sync_file(&f); heavy(|| app().store.sync()).await; app().push(); Ok(()) }
 
 /// Quali comandi può dare una finestra. Quella di un desktop remoto può solo sbloccare Plancia e occuparsi della propria sessione.
@@ -346,7 +352,7 @@ fn main() {
                 WindowEvent::Destroyed => quit(), _ => {}
             });
             tauri::async_runtime::spawn(async { if heavy(|| app().hello.look()).await { app().push() } }); update::outcome(app()); tauri::async_runtime::spawn(async { let _ = mcp::apply(app()).await; });
-            // Ognuno per conto suo: se kDrive o il disco si fermano, il blocco per inattività scatta lo stesso.
+            // Ognuno per conto suo: se il drive o il disco si fermano, il blocco per inattività scatta lo stesso.
             let nap = || tokio::time::sleep(Duration::from_secs(5));
             tauri::async_runtime::spawn(async move { let (mut tick, mut looked) = (vault::now(), vault::now()); loop {
                 nap().await; let a = app(); let t = vault::now(); let min = a.settings()["lockMinutes"].as_f64().unwrap_or(15.);

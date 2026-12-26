@@ -64,7 +64,7 @@ pub fn ended(app: &'static App, t: &Arc<Tab>, message: String) {
     t.tx.0.stop.cancel(); t.ai.store(false, SeqCst); ai::drop_tab(app, &t.id); app.send("main", "closed", json!({ "id": t.id, "message": message }))
 }
 
-const TMUX: &str = include_str!("../../src/shared/tmux.sh");
+const TMUX: &str = include_str!("../../motore/dati/tmux.sh");
 /// Il comando che riapre la sessione tmux di questa scheda. Senza tmux sul server lo dice e apre il terminale normale.
 fn tmux(id: &str) -> String { let name: String = id.chars().filter(char::is_ascii_alphanumeric).take(12).collect(); format!("sh -c '{}' plancia p{name} '{}'", TMUX.replace('\r', ""), tr!("tmux non è installato su questo server: se cade la linea il lavoro non si può riprendere").replace('\'', "'\\''")) }
 /// `inside`: comando con cui parte il terminale e nome da mostrare, per esempio la shell di un container di quel server.

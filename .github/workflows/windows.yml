@@ -1,0 +1,73 @@
+name: Windows
+# Prove su un Windows vero, a mano: app, desktop remoto, X11, VPN, poi installer senza firma. La firma si mette dopo, sul PC di chi pubblica.
+on:
+  workflow_dispatch:
+    inputs:
+      da: { description: "Etichetta della versione pubblicata da aggiornare con il nuovo installer, per esempio v0.6.4", type: string, default: "" }
+permissions: { contents: read }
+jobs:
+  prova:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env: { SHOTS: "${{ github.workspace }}/uscita/schermate" }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node scripts/strumenti.mjs windows
+      - run: node scripts/rust-ui.mjs
+      - id: app
+        run: cargo build --manifest-path src-tauri/Cargo.toml
+      - name: Utente di prova per il desktop remoto
+        shell: pwsh
+        run: |
+          $p = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | % { [char]$_ }) + 'a1!'; "::add-mask::$p"
+          New-LocalUser provardp -Password (ConvertTo-SecureString $p -AsPlainText -Force) | Out-Null; Add-LocalGroupMember Administrators provardp
+          $t = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'; Set-ItemProperty $t fDenyTSConnections 0; Set-ItemProperty "$t\WinStations\RDP-Tcp" UserAuthentication 1; Set-ItemProperty "$t\WinStations\RDP-Tcp" SecurityLayer 2
+          Set-Service TermService -StartupType Manual; Start-Service TermService; Start-Sleep 5; Get-NetTCPConnection -LocalPort 3389 -State Listen | Format-Table LocalAddress, LocalPort
+          "RDP_USER=provardp" >> $env:GITHUB_ENV; "RDP_PASS=$p" >> $env:GITHUB_ENV
+      - name: OpenSSH di Windows
+        if: always() && steps.app.outcome == 'success'
+        shell: pwsh
+        run: |
+          if (!(Get-Service sshd -ErrorAction SilentlyContinue)) { Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0 | Out-Null }
+          Set-Service sshd -StartupType Manual; Start-Service sshd; Start-Sleep 3; Get-NetTCPConnection -LocalPort 22 -State Listen | Format-Table LocalAddress, LocalPort
+      - name: VcXsrv
+        if: always() && steps.app.outcome == 'success'
+        shell: pwsh
+        run: |
+          choco install vcxsrv -y --no-progress | Select-Object -Last 3; Test-Path "$env:ProgramFiles\VcXsrv\vcxsrv.exe"
+      - name: OpenVPN
+        if: always() && steps.app.outcome == 'success'
+        shell: pwsh
+        run: |
+          choco install openvpn -y --no-progress | Select-Object -Last 3; $b = "$env:ProgramFiles\OpenVPN\bin"; & "$b\openvpn.exe" --version | Select-Object -First 1; Get-Service OpenVPNServiceInteractive
+          & "$b\tapctl.exe" create --hwid root\tap0901 --name plancia-srv; exit 0
+      - name: Accesso, terminale, RDP
+        if: always() && steps.app.outcome == 'success'
+        run: node test/rust.cjs
+      - name: File, tunnel, AI, X11, VPN
+        if: always() && steps.app.outcome == 'success'
+        run: node test/rust-windows.cjs
+      - name: Prove interne
+        if: always() && steps.app.outcome == 'success'
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Installer
+        id: pacchetto
+        if: always() && steps.app.outcome == 'success'
+        run: node scripts/rust-pacchetti.mjs
+      - name: Installazione, avvio, disinstallazione
+        if: always() && steps.pacchetto.outcome == 'success'
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}", PRIMA: "${{ inputs.da }}" }
+        run: |
+          if ($env:PRIMA) { if ($env:PRIMA -notmatch '^v[0-9a-z.-]+$') { throw 'Etichetta non valida' }; gh release download $env:PRIMA -R $env:GITHUB_REPOSITORY -D prima -p '*.exe'; if ($LASTEXITCODE) { exit 1 } }
+          ./test/rust-installer.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always() && steps.pacchetto.outcome == 'success'
+        with: { name: installer-rust, path: uscita/*.exe, retention-days: 14 }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: schermate-rust, path: uscita/schermate, retention-days: 14 }

@@ -3671,7 +3671,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plancia"
-version = "0.6.4"
+version = "0.7.0"
 dependencies = [
  "aes-gcm 0.10.3",
  "alacritty_terminal",
@@ -3688,6 +3688,7 @@ dependencies = [
  "hyper-util",
  "jiff",
  "libc",
+ "plancia-motore",
  "png",
  "portable-pty",
  "rand 0.9.5",
@@ -3716,6 +3717,22 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.61.2",
  "zbus",
+ "zeroize",
+]
+
+[[package]]
+name = "plancia-motore"
+version = "0.7.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "base64 0.22.1",
+ "fancy-regex",
+ "jiff",
+ "rand 0.9.5",
+ "scrypt 0.11.0",
+ "serde",
+ "serde_json",
+ "unicode-normalization",
  "zeroize",
 ]
 
