@@ -1,7 +1,7 @@
 // Scarica ciò che non sta nel repository, controllando le impronte. Uso: node scripts/strumenti.mjs [windows] [linux] [android] [prove] [jar] [firma]
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 const JARS = [
   ['com/github/mwiede/jsch/2.28.9/jsch-2.28.9.jar', 'c474d2eaebc8b7d9ff019d9bec37ede5d8d9a102ceae5fcec39b79cee0402c98'], ['org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar', '12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa'],
@@ -10,13 +10,17 @@ const JARS = [
 const want = process.argv.slice(2), all = !want.length
 async function get(url, algo, sum, file) {
   if (existsSync(file)) return
-  let r; for (let i = 0; i < 4; i++) { r = await fetch(url).catch(e => ({ status: e.message })); if (r.ok) break; await new Promise(f => setTimeout(f, 3000 * (i + 1))) }
+  // Maven limita chi scarica tanto (429): a turno si prova la copia di Google. L'impronta si controlla comunque.
+  const altra = url.replace(/^https:\/\/(repo1\.maven\.org|repo\.maven\.apache\.org)\//, 'https://maven-central.storage-download.googleapis.com/')
+  let r; for (let i = 0; i < 6; i++) { r = await fetch(i % 2 ? altra : url).catch(e => ({ status: e.message })); if (r.ok) break; await new Promise(f => setTimeout(f, 3000 * (i + 1))) }
   if (!r.ok) throw new Error(`Scaricamento non riuscito (${r.status}): ${url}`)
   const b = Buffer.from(await r.arrayBuffer()); if (createHash(algo).update(b).digest('hex') !== sum) throw new Error('Impronta errata: ' + url)
   writeFileSync(file, b); console.log('ok', file)
 }
 // Go: sta in android/strumenti, serve alla VPN del telefono e a wireproxy.
 const T = 'android/strumenti', D = resolve(T)
+// Gli archivi zip li apre Python: `unzip` non c'è su tutti i sistemi.
+const apri = f => execFileSync('python3', ['-I', '-m', 'zipfile', '-e', `${T}/${f}`, T]), dentro = (f, fine) => execFileSync('python3', ['-I', '-c', 'import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nsys.stdout.buffer.write(z.read(next(n for n in z.namelist() if n.endswith(sys.argv[2]))))', f, fine], { maxBuffer: 1 << 28 })
 async function go(cwd, os, arch, out, pkg, ld = '') {
   const win = process.platform === 'win32'; mkdirSync(T, { recursive: true })
   if (win) await get('https://go.dev/dl/go1.27.5.windows-amd64.zip', 'sha256', 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847', T + '/go.tgz')
@@ -38,9 +42,9 @@ if (tel || want.includes('android') || want.includes('jar')) { mkdirSync(T + '/j
 if (tel || want.includes('android')) {
   const G = 'https://dl.google.com/android/repository'
   await get(`${G}/platform-36_r02.zip`, 'sha1', '2c1a80dd4d9f7d0e6dd336ec603d9b5c55a6f576', T + '/platform.zip'); await get(`${G}/build-tools_r36_linux.zip`, 'sha1', 'b0b6376977657e8ad9b969bacf4093601da2c6fb', T + '/bt.zip')
-  if (!existsSync(T + '/bt/aapt2')) execFileSync('sh', ['-c', `cd ${T} && unzip -qoj platform.zip '*/android.jar' && unzip -qo bt.zip && mv android-*/ bt`]); for (const f of ['aapt2', 'zipalign']) chmodSync(`${T}/bt/${f}`, 0o755)
+  if (!existsSync(T + '/bt/aapt2')) { apri('bt.zip'); renameSync(`${T}/${readdirSync(T).find(f => /^android-\d+$/.test(f))}`, T + '/bt'); writeFileSync(T + '/android.jar', dentro(T + '/platform.zip', '/android.jar')) }; for (const f of ['aapt2', 'zipalign']) chmodSync(`${T}/bt/${f}`, 0o755)
   if (!existsSync(T + '/jdk/bin/java')) { await get('https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_x64_linux_hotspot_21.0.13.1_2.tar.gz', 'sha256', 'bb8a93f9ae6e7a693b2b721e85dbeff26ae1a77447985a8d7afcdd9c7cf6222e', T + '/jdk.tgz'); execFileSync('tar', ['xzf', T + '/jdk.tgz', '-C', T + '/jdk', '--strip-components=1']) }
-  if (!existsSync(T + '/kotlinc/build.txt')) { await get('https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip', 'sha256', 'eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27', T + '/kotlinc.zip'); execFileSync('unzip', ['-qo', 'kotlinc.zip'], { cwd: T }) }
+  if (!existsSync(T + '/kotlinc/build.txt')) { await get('https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip', 'sha256', 'eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27', T + '/kotlinc.zip'); apri('kotlinc.zip') }
   // Motore VPN: si compila dal nostro codice, con moduli fissati da go.sum.
   if (!existsSync(T + '/libopenvpn.so')) execFileSync('bash', ['android/vpn/openvpn.sh'], { stdio: 'inherit' })
   if (!existsSync(T + '/libvpn.so')) {
@@ -52,7 +56,7 @@ if (want.includes('prove')) {
   const R = T + '/robolectric', lista = []; for (const d of ['jar', 'lib']) mkdirSync(`${R}/${d}`, { recursive: true })
   for (const r of readFileSync('android/prove/librerie.txt', 'utf8').trim().split('\n')) {
     const [sum, url] = r.split(' '), n = url.split('/').pop(), sistema = n.startsWith('android-all-'), f = `${R}/${sistema ? 'jar' : 'lib'}/${n}`; await get(url, 'sha256', sum, f); if (sistema) continue
-    if (n.endsWith('.aar')) { const j = f.replace(/aar$/, 'jar'); if (!existsSync(j)) writeFileSync(j, execFileSync('unzip', ['-p', f, 'classes.jar'], { maxBuffer: 1 << 28 })); lista.push(resolve(j)) } else lista.push(resolve(f))
+    if (n.endsWith('.aar')) { const j = f.replace(/aar$/, 'jar'); if (!existsSync(j)) writeFileSync(j, dentro(f, 'classes.jar')); lista.push(resolve(j)) } else lista.push(resolve(f))
   }
   writeFileSync(R + '/lista.txt', lista.join('\n') + '\n')
 }

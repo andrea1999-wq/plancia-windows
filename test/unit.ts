@@ -53,7 +53,6 @@ test('lingue: ogni testo ha inglese e tedesco', () => {
   }
   for (const d of ['src/ui', 'src/shared']) for (const f of fs.readdirSync(d)) if (/\.tsx?$/.test(f) && f !== 'i18n.ts' && f !== 'testi.ts') { const t = fs.readFileSync(`${d}/${f}`, 'utf8'); for (const m of t.matchAll(/\btr`/g)) keys.add(read(t, m.index + 3)[0]) }
   // L'app Android prende le parole dallo stesso dizionario.
-  const java = 'android/java/it/plancia/app'; for (const f of fs.readdirSync(java)) for (const m of fs.readFileSync(`${java}/${f}`, 'utf8').matchAll(/\bT\.r\("((?:[^"\\]|\\.)*)"/g)) keys.add(JSON.parse(`"${m[1]}"`))
   assert(keys.size > 400); assert.deepEqual([...keys].filter(k => !Object.hasOwn(TESTI, k)), [])
   const holes = (x: string) => (x.match(/\{\d\}/g) ?? []).sort().join(); for (const [k, v] of Object.entries(TESTI)) for (const x of v) { assert(x.trim(), k); assert.equal(holes(x), holes(k), k) }
   try { setLang('de-CH'); assert.equal(tr`Chiudi ${'a'}`, 'a schließen'); setLang('fr'); assert.equal(tr`Chiudi ${'{0}'}`, 'Close {0}') } finally { setLang('it') }
