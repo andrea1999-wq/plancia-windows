@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       da: { description: "Etichetta della versione pubblicata da aggiornare con il nuovo installer, per esempio v0.6.4", type: string, default: "" }
+      solo: { description: "Solo alcune parti, per esempio vpn,openvpn: salta tutto il resto", type: string, default: "" }
 permissions: { contents: read }
 jobs:
   prova:
     runs-on: windows-latest
     timeout-minutes: 60
-    env: { SHOTS: "${{ github.workspace }}/uscita/schermate" }
+    env: { SHOTS: "${{ github.workspace }}/uscita/schermate", SOLO: "${{ inputs.solo }}" }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false, submodules: true }
@@ -47,7 +48,7 @@ jobs:
           & "$b\tapctl.exe" create --hwid root\tap0901 --name plancia-srv; exit 0
       - name: Accesso, terminale, RDP
         if: always() && steps.app.outcome == 'success'
-        run: node test/rust.cjs
+        run: if ($env:SOLO) { 'saltato' } else { node test/rust.cjs }
       - name: File, tunnel, AI, X11, VPN
         if: always() && steps.app.outcome == 'success'
         run: node test/rust-windows.cjs
@@ -56,7 +57,7 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Installer
         id: pacchetto
-        if: always() && steps.app.outcome == 'success'
+        if: always() && steps.app.outcome == 'success' && !inputs.solo
         run: node scripts/rust-pacchetti.mjs
       - name: Installazione, avvio, disinstallazione
         if: always() && steps.pacchetto.outcome == 'success'

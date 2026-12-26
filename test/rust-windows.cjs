@@ -1,6 +1,6 @@
 // Prova in Rust ciò che su Windows è diverso: File e tunnel verso OpenSSH di Windows, AI da .cmd, VcXsrv, WireGuard, porte seriali, WSL. Ogni parte è indipendente. Su Linux gira con sshd e il server X di prova.
 const { avvia, T, WIN, kids, sleep, ok, run, shot, until, execFileSync, fs, os, path, assert, Server, utils } = require('./rust-base.cjs'), http = require('http'), crypto = require('crypto')
-const only = process.env.SOLO?.split(','), bad = [], part = async (n, f) => { if (only && !only.includes(n)) return; console.log(n); try { await f() } catch (e) { bad.push(n); console.log('  NO  ' + n + ':', e.stack?.split('\n').slice(0, 4).join('\n')); shot('errore-' + n); await tidy().catch(() => { }) } }; let tidy = async () => { }
+const only = process.env.SOLO ? process.env.SOLO.split(',') : undefined, bad = [], part = async (n, f) => { if (only && !only.includes(n)) return; console.log(n); try { await f() } catch (e) { bad.push(n); console.log('  NO  ' + n + ':', e.stack?.split('\n').slice(0, 4).join('\n')); shot('errore-' + n); try { console.log(fs.readFileSync(path.join(T, 'dati', 'log.txt'), 'utf8').split('\n').slice(-60).join('\n')) } catch { } await tidy().catch(() => { }) } }; let tidy = async () => { }
 const ps = c => execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', "$ErrorActionPreference='Stop';" + c], { encoding: 'utf8' }).trim()
 ;(async () => {
   try {

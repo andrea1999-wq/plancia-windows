@@ -216,10 +216,11 @@ async fn connect(app: &'static App, win: &str, c: &Value, sock: Boxed, handler: 
 
 #[cfg(test)]
 mod attesa { use super::*;
+    /// Windows impiega due secondi per dire che una porta è chiusa: i tempi ne tengono conto.
     #[tokio::test] async fn primo_tentativo_troppo_presto() {
         let free = || std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(); let p = free();
-        tokio::spawn(async move { tokio::time::sleep(Duration::from_secs(2)).await; let l = tokio::net::TcpListener::bind(("127.0.0.1", p)).await.unwrap(); let _c = l.accept().await; tokio::time::sleep(Duration::from_secs(9)).await });
+        tokio::spawn(async move { tokio::time::sleep(Duration::from_secs(4)).await; let l = tokio::net::TcpListener::bind(("127.0.0.1", p)).await.unwrap(); let _c = l.accept().await; tokio::time::sleep(Duration::from_secs(9)).await });
         assert!(tcp("127.0.0.1", p).await.is_err()); let up = Instant::now(); assert!(patient(up, "127.0.0.1", p).await.is_ok()); assert!(up.elapsed() > Duration::from_secs(1));
-        let up = Instant::now() - SETTLE; let t = Instant::now(); assert!(patient(up, "127.0.0.1", free()).await.is_err()); assert!(t.elapsed() < Duration::from_secs(1));
+        let up = Instant::now() - SETTLE; let t = Instant::now(); assert!(patient(up, "127.0.0.1", free()).await.is_err()); assert!(t.elapsed() < Duration::from_secs(4));
     }
 }
