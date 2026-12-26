@@ -2,7 +2,7 @@
 
 [English](SELFHOSTING.md)
 
-Gli installer si compilano su un PC Linux, si firmano con le proprie chiavi e, se si vogliono gli aggiornamenti automatici, si pubblicano sul proprio GitLab. Le copie installate chiedono solo a quel server e accettano solo file firmati con la tua chiave.
+Gli installer si compilano su un PC Linux, si firmano con le proprie chiavi e, se si vogliono gli aggiornamenti automatici, si pubblicano in un proprio repository GitHub. Le copie installate leggono solo quello e accettano solo file firmati con la tua chiave.
 
 Vuoi solo usarla, senza aggiornamenti? Fai i passi 1, 2, 4 e 5.
 
@@ -25,29 +25,18 @@ npm run strumenti -- linux windows firma    # strumenti esterni, controllati con
 npm test
 ```
 
-## 3. Il server degli aggiornamenti (facoltativo)
-Serve un GitLab ospitato da te, raggiungibile in **HTTPS**. gitlab.com non va: Plancia non segue i rinvii, e gitlab.com li usa per i file da scaricare. Va bene anche se il server risponde solo in casa o con la VPN.
+## 3. Da dove si aggiorna (facoltativo)
+Serve un repository GitHub **pubblico** con almeno un commit, per esempio `plancia-download`: le copie installate leggono le sue release senza accesso. Può anche contenere il codice, ma **mai una chiave**.
 
-1. Crea un progetto solo per gli installer, per esempio `plancia/download`, con un README, così ha un ramo predefinito. **Mai metterci il codice o una chiave.**
-2. Le copie installate lo leggono senza accesso: metti il progetto **Pubblico** e lascia *Release* e *Registro dei pacchetti* aperti a tutti. Chi raggiunge il server può scaricare gli installer.
-3. In quel progetto crea un token (*Impostazioni → Token di accesso*) con ruolo **Maintainer** e ambito `api`. Salvalo, da solo, in `firma/gitlab-download.txt`:
-   ```sh
-   mkdir -p -m 700 firma
-   nano firma/gitlab-download.txt && chmod 600 firma/gitlab-download.txt
-   ```
-4. Compila `casa/server.json`. In `api` la barra nel percorso del progetto si scrive `%2F`:
-   ```json
-   {
-     "privato": false,
-     "api": "https://gitlab.example.com/api/v4/projects/plancia%2Fdownload",
-     "pagina": "https://gitlab.example.com/plancia/download",
-     "chiave": ""
-   }
-   ```
-   Lascia vuota `chiave`: la scrive il passo 4. Con `"privato": true` la pubblicazione si ferma se il tuo repository del codice su GitHub non è privato (serve `gh`).
-5. Il certificato è fatto in casa? Mettilo (PEM, solo il certificato, **non** la sua chiave) in `casa/server.pem`: Plancia accetterà quello e nessun altro. Se viene da un'autorità pubblica come Let's Encrypt, lascia il file vuoto.
-
-> Il certificato in `casa/server.pem` finisce dentro il programma. Se cambia, le copie installate non si aggiornano più e vanno reinstallate a mano: fallo durare a lungo.
+Scrivilo in `src/shared/canale.json`, e svuota `chiave`: la riempie il passo 4.
+```json
+{
+  "pc": "https://github.com/tu/plancia-download",
+  "android": "https://github.com/tu/plancia-download",
+  "chiave": ""
+}
+```
+Senza aggiornamenti lascia vuoti tutti e tre. Se non cambi niente, la tua copia si aggiorna alle versioni pubblicate qui.
 
 ## 4. Le chiavi
 ```sh
@@ -61,7 +50,7 @@ Crea solo quello che manca e non sostituisce mai una chiave:
 | `firma/plancia-windows.p12`, `firma/password.txt` | firmano l'installer Windows | serve un certificato nuovo |
 | `android/firma/` (creata dalla prima compilazione Android) | firma l'APK | l'app va disinstallata e reinstallata |
 
-Scrive anche la chiave pubblica in `casa/server.json`. **Copia `firma/` e `android/firma/` in un posto sicuro, per esempio un gestore di password.** Git le ignora: non vanno mai salvate nel repository. Chi le ha può firmare programmi e aggiornamenti che i tuoi dispositivi accettano.
+Scrive anche la chiave pubblica in `src/shared/canale.json`. **Copia `firma/` e `android/firma/` in un posto sicuro, per esempio un gestore di password.** Git le ignora: non vanno mai salvate nel repository. Chi le ha può firmare programmi e aggiornamenti che i tuoi dispositivi accettano.
 
 Con un certificato comprato scrivi in `firma/jsign.txt` le opzioni di [jsign](https://ebourg.github.io/jsign/), una per riga, e metti il certificato pubblico in `uscita/Plancia.cer`.
 
@@ -80,27 +69,22 @@ npm run android
 Tutto finisce in `uscita/`. Prova i pacchetti prima di pubblicarli. Per non avere l'avviso di SmartScreen sui tuoi PC, importa `uscita/Plancia.cer` nelle autorità attendibili, solo sui PC che gestisci tu.
 
 ## 6. Pubblicare
-`pubblica` vuole un repository pulito e già spinto: tieni la tua copia in un repository **privato** tuo.
+`pubblica` usa [gh](https://cli.github.com) già collegato (`gh auth login`), vuole il codice salvato in git e tutti i pacchetti della versione in `uscita/`: Windows, Linux e Android.
 ```sh
-git remote rename origin upstream
-git remote add origin git@gitlab.example.com:tu/plancia.git
-git add casa && git commit -m "Il mio server" && git push -u origin main
+git add src/shared/canale.json && git commit -m "Il mio canale"
 
 echo "Prima versione" > uscita/note.md
 npm run pubblica -- uscita/note.md
 ```
-Firma le schede degli aggiornamenti, carica i pacchetti, li riscarica per confrontarli e crea la release. Da quel momento le copie installate propongono l'aggiornamento. Rilanciato, aggiunge i pacchetti che mancavano. I file già usciti non cambiano mai.
-
-Se il certificato è fatto in casa, Plancia e `pubblica` se la cavano da soli; per git serve `git config http.sslCAInfo "$PWD/casa/server.pem"`, oppure usa SSH.
+Firma le schede degli aggiornamenti, carica i pacchetti in una bozza, li riscarica per confrontarli e apre la release. Da quel momento le copie installate propongono l'aggiornamento.
 
 ## 7. Versioni nuove
 ```sh
 git pull upstream main
 npm ci && npm test
 ```
-Poi i passi 5 e 6. L'app Android non si aggiorna da sola: installa il nuovo APK sopra il vecchio.
+Poi i passi 5 e 6. Sul telefono: Impostazioni → Cerca aggiornamenti; Android chiede conferma.
 
 ## Sicurezza in breve
-- Chi entra nel tuo GitLab non può distribuire un aggiornamento falso: gli manca `firma/aggiornamenti.pem`, che non lascia mai il tuo PC.
-- Il token può toccare solo il progetto degli installer. Dagli una scadenza.
+- Chi entra nel tuo GitHub non può distribuire un aggiornamento falso: gli manca `firma/aggiornamenti.pem`, che non lascia mai il tuo PC.
 - Archivi, password e profili VPN non passano mai dal server degli aggiornamenti.

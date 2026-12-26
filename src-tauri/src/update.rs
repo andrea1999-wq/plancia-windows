@@ -1,4 +1,4 @@
-//! Versioni nuove dal GitLab di casa, raggiungibile solo dalla rete di casa o con la VPN. Vale solo ciò che è firmato con la chiave di Plancia.
+//! Versioni nuove dalle release di GitHub. Vale solo ciò che è firmato con la chiave di Plancia.
 use crate::{app::{App, test}, ssh::s, tr, vault};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use reqwest::{Client, Response, redirect::Policy};
@@ -7,11 +7,8 @@ use sha2::{Digest, Sha256};
 use std::{path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, AtomicI64, Ordering::SeqCst}}, time::Duration};
 use tokio::io::AsyncWriteExt;
 
-/// Server degli aggiornamenti di chi ha compilato questa copia (`casa/server.json`). `api`: progetto GitLab con i soli installer, leggibile senza chiavi; vuoto = nessun aggiornamento.
-/// `chiave`: quella pubblica degli aggiornamenti. Quella privata non sta su GitLab, quindi nemmeno chi entra lì può farne uno valido.
-static CASA: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../casa/server.json")).expect("casa/server.json"));
-/// Certificato del server, se è fatto in casa. Vuoto = si usano le autorità del sistema.
-const CERT: &[u8] = include_bytes!("../../casa/server.pem");
+/// Da dove si aggiorna questa copia. `pc`: pagina del progetto su GitHub, vuota = nessun aggiornamento. `chiave`: quella pubblica di chi firma le versioni.
+static CANALE: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../src/shared/canale.json")).expect("canale.json"));
 #[derive(Clone, Copy, PartialEq, Debug)] enum Kind { Exe, AppImage, Deb }
 impl Kind {
     /// Ogni tipo di installazione ha la sua scheda firmata: il nome del file impedisce di scambiarle.
@@ -23,7 +20,7 @@ fn installed() -> Option<Kind> {
     if let Some(k) = setup("kind") { return Some(match &*k { "appimage" => Kind::AppImage, "deb" => Kind::Deb, _ => Kind::Exe }) } if cfg!(debug_assertions) { return None } if cfg!(windows) { return Some(Kind::Exe) } if std::env::var_os("APPIMAGE").is_some() { return Some(Kind::AppImage) }
     (std::env::current_exe().is_ok_and(|p| p.starts_with("/usr/bin")) && Path::new("/var/lib/dpkg/info/plancia.list").exists()).then_some(Kind::Deb)
 }
-/// Solo per le prove: un finto GitLab su questo PC.
+/// Solo per le prove: un finto GitHub su questo PC.
 fn setup(k: &str) -> Option<String> { serde_json::from_str::<Value>(&test("PLANCIA_UPDATE")?).ok()?[k].as_str().map(String::from) }
 #[derive(Clone)] struct Found { version: String, file: String, size: u64, sha: String, notes: String, url: String }
 pub struct Updater { state: Mutex<Value>, found: Mutex<Option<Found>>, busy: AtomicBool, last: AtomicI64 }
@@ -39,26 +36,30 @@ fn manifest(raw: &str, key: &str, kind: Kind) -> Result<Found, String> {
         (number(&r.version).is_some() && r.file == kind.file(&r.version) && r.sha.len() == 64 && r.sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) && (1..400 << 20).contains(&r.size)).then_some(r) };
     f().ok_or_else(|| tr!("Aggiornamento rifiutato: la firma non è valida"))
 }
-fn api() -> String { setup("api").unwrap_or_else(|| s(&CASA, "api").into()) }
-/// Solo quel server: nessun rinvio verso altri indirizzi e, se il certificato è fatto in casa, nessuno diverso dal suo.
+/// Indirizzo delle release. Vuoto = questa copia non si aggiorna.
+fn base() -> String { setup("base").unwrap_or_else(|| Some(s(&CANALE, "pc")).filter(|x| !x.is_empty()).map(|x| format!("{x}/releases")).unwrap_or_default()) }
+/// GitHub tiene i file su altri indirizzi e ci manda con un rinvio: si segue solo se resta cifrato. Di chi risponde non ci si fida comunque: conta la firma.
 async fn get(url: &str) -> Result<Response, String> {
-    if !url.starts_with(&(api() + "/")) { return Err(tr!("Indirizzo inatteso da GitLab")) }
-    let mut c = Client::builder(); if CERT.starts_with(b"-----") { c = c.tls_certs_only([reqwest::Certificate::from_pem(CERT).map_err(|e| e.to_string())?]).no_proxy() }
-    let c = c.redirect(Policy::none()).connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(60)).user_agent("Plancia").build().map_err(|e| e.to_string())?;
-    let r = c.get(url).send().await.map_err(silent)?; match r.status().as_u16() { 200..=299 => Ok(r), n => Err(tr!("GitLab ha risposto con errore {0}", n)) }
+    if !url.starts_with(&(base() + "/")) { return Err(tr!("Indirizzo inatteso da GitHub")) } let prova = setup("base").is_some();
+    let go = Policy::custom(move |a| if a.previous().len() > 5 || a.url().scheme() != "https" && !prova { a.error("rinvio rifiutato") } else { a.follow() });
+    let c = Client::builder().redirect(go).connect_timeout(Duration::from_secs(10)).read_timeout(Duration::from_secs(60)).user_agent("Plancia").build().map_err(|e| e.to_string())?;
+    let r = c.get(url).send().await.map_err(silent)?; match r.status().as_u16() { 200..=299 => Ok(r), 429 => Err(tr!("GitHub ha ricevuto troppe richieste da questa rete: riprova tra un'ora")), n => Err(tr!("GitHub ha risposto con errore {0}", n)) }
 }
-fn silent(_: reqwest::Error) -> String { tr!("GitLab non risponde: sei a casa o con la VPN accesa?") }
+fn silent(_: reqwest::Error) -> String { tr!("GitHub non risponde: controlla la rete") }
+/// Scheda dell'ultima versione e, se è più recente di `me`, il file da scaricare.
+async fn latest(kind: Kind, me: &str) -> Result<Option<Found>, String> {
+    let mut r = get(&format!("{}/latest/download/{}", base(), kind.card())).await?; let mut raw = Vec::new();
+    while let Some(b) = r.chunk().await.map_err(silent)? { raw.extend_from_slice(&b); if raw.len() > 20000 { return Err(tr!("Aggiornamento rifiutato: la firma non è valida")) } }
+    let mut m = manifest(&String::from_utf8_lossy(&raw), &setup("key").unwrap_or_else(|| s(&CANALE, "chiave").into()), kind)?;
+    // `manifest` ha già controllato versione e nome del file: qui dentro non ci sono barre.
+    m.url = format!("{}/download/v{}/{}", base(), m.version, m.file); Ok(newer(&m.version, me).then_some(m))
+}
 impl Updater {
     pub fn state(&self) -> Value { self.state.lock().unwrap().clone() }
     fn set(&self, a: &'static App, v: Value) { *self.state.lock().unwrap() = v; a.push_soon() }
     async fn look(&self) -> Result<Option<Found>, String> {
-        if api().is_empty() { return Err(tr!("Questa copia non ha un server degli aggiornamenti")) }
-        let kind = installed().unwrap_or(if cfg!(windows) { Kind::Exe } else { Kind::AppImage }); let l: Value = get(&format!("{}/releases?per_page=20", api())).await?.json().await.map_err(|e| e.to_string())?; let has = |r: &Value, n: &str| r["assets"]["links"].as_array().into_iter().flatten().any(|x| x["name"] == n);
-        let best = l.as_array().into_iter().flatten().filter(|r| r["upcoming_release"] != true && has(r, kind.card())).filter_map(|r| Some((number(s(r, "tag_name").strip_prefix('v')?)?, r))).max_by_key(|x| x.0).map(|x| x.1); let Some(best) = best.filter(|r| newer(&s(r, "tag_name")[1..], env!("CARGO_PKG_VERSION"))) else { return Ok(None) };
-        // `number` ha già accettato l'etichetta: qui dentro ci sono solo cifre e punti.
-        let v = &s(best, "tag_name")[1..]; let url = |f: &str| format!("{}/packages/generic/plancia/{v}/{f}", api());
-        let raw = get(&url(kind.card())).await?; if raw.content_length().is_some_and(|n| n > 20000) { return Err(tr!("Aggiornamento rifiutato: la firma non è valida")) } let mut m = manifest(&raw.text().await.map_err(|e| e.to_string())?, &setup("key").unwrap_or_else(|| s(&CASA, "chiave").into()), kind)?;
-        if m.version != v || !has(best, &m.file) { return Err(tr!("Aggiornamento rifiutato: i file della release non corrispondono")) } m.url = url(&m.file); Ok(Some(m))
+        if base().is_empty() { return Err(tr!("Questa copia non ha un server degli aggiornamenti")) }
+        latest(installed().unwrap_or(if cfg!(windows) { Kind::Exe } else { Kind::AppImage }), env!("CARGO_PKG_VERSION")).await
     }
     /// `auto`: al massimo una volta l'ora e senza mostrare errori.
     pub async fn check(&self, a: &'static App, auto: bool) {
@@ -114,6 +115,14 @@ mod tests { use super::*; use ring::signature::{Ed25519KeyPair, KeyPair};
         assert!(newer("0.5.0", "0.5.0-prova.1") && newer("0.10.0", "0.9.9") && !newer("0.4.0", "0.4.0") && !newer("x", "0.1.0") && !newer("0.4.9", "0.5.0-prova.1"));
         let k = Ed25519KeyPair::from_seed_unchecked(&[5; 32]).unwrap(); let mut der = vec![0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0]; der.extend(k.public_key().as_ref()); let key = B64.encode(der);
         let card = |file: &str| { let d = json!({ "versione": "0.6.0", "file": file, "byte": 9, "sha256": "a".repeat(64), "note": "x" }).to_string(); json!({ "dati": d, "firma": B64.encode(k.sign(format!("plancia-aggiornamento-1\n{d}").as_bytes())) }).to_string() }; let ok = card("Plancia-Installa-0.6.0.exe");
-        assert_eq!(manifest(&ok, &key, Kind::Exe).unwrap().version, "0.6.0"); assert!(manifest(&ok, &key, Kind::Deb).is_err() && manifest(&ok, s(&CASA, "chiave"), Kind::Exe).is_err() && manifest(&ok.replace("0.6.0", "0.7.0"), &key, Kind::Exe).is_err() && manifest(&card("../x.exe"), &key, Kind::Exe).is_err());
+        assert_eq!(manifest(&ok, &key, Kind::Exe).unwrap().version, "0.6.0"); assert!(manifest(&ok, &key, Kind::Deb).is_err() && manifest(&ok, s(&CANALE, "chiave"), Kind::Exe).is_err() && manifest(&ok.replace("0.6.0", "0.7.0"), &key, Kind::Exe).is_err() && manifest(&card("../x.exe"), &key, Kind::Exe).is_err());
+    }
+    /// Contro la release vera, dopo averla pubblicata: cargo test -- --ignored canale_vero
+    #[tokio::test] #[ignore] async fn canale_vero() {
+        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        for k in [Kind::Exe, Kind::AppImage, Kind::Deb] {
+            let f = latest(k, "0.0.1").await.unwrap().expect("nessuna versione"); let b = get(&f.url).await.unwrap().bytes().await.unwrap(); let h: String = Sha256::digest(&b).iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!((b.len() as u64, h), (f.size, f.sha.clone())); println!("{} {} byte: ok", f.file, f.size); assert!(latest(k, &f.version).await.unwrap().is_none());
+        }
     }
 }

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { Session, Snippet, SshKey, Vpn } from '../shared/types'
 import { getLang, LANGS, tr } from '../shared/i18n'
 import { classify } from '../shared/risk'
-import { accepted, far, hopOf, hue, language, lookalike, N, on, shellRoute, speak, vault, wake } from './core'
+import { ask, accepted, far, hopOf, hue, language, lookalike, N, on, shellRoute, speak, vault, wake } from './core'
 import { ownId } from '../shared/identita'
 import { Icon, Logo } from '../ui/icons'
 import { Kind, kindOf, target } from '../ui/kinds'
@@ -172,7 +172,19 @@ function Prefs() {
     <label><span>{tr`Lingua`}</span><select value={language()} onChange={e => { speak(e.currentTarget.value); bump() }}><option value="auto">{tr`Come il telefono`}</option>{LANGS.map(([k, n]) => <option value={k}>{n}</option>)}</select></label>
     <div class="row"><span>{tr`Testo del terminale`}<small class="mono" style={{ fontSize: S.size }}>root@server:~#</small></span><button class="btn" aria-label={tr`Testo più piccolo`} disabled={S.size <= 8} onClick={() => zoom(-1)}>A−</button><button class="btn" aria-label={tr`Testo più grande`} disabled={S.size >= 24} onClick={() => zoom(1)}>A+</button></div>
     <h2>{tr`Informazioni`}</h2>
-    <p class="row"><span>{tr`Versione`}</span><b>{N.version()}</b></p><button class="btn" onClick={about}>{tr`Informazioni e licenze`}</button></div></div>
+    <p class="row"><span>{tr`Versione`}</span><b>{N.version()}</b></p>{N.updates() && <button class="btn" onClick={() => void update()}>{tr`Cerca aggiornamenti`}</button>}<button class="btn" onClick={about}>{tr`Informazioni e licenze`}</button></div></div>
+}
+/** `quiet`: da sola, al massimo ogni 6 ore; la stessa versione non si propone due volte e gli errori non si mostrano. */
+async function update(quiet = false) {
+  if (quiet && Date.now() - Number(localStorage.getItem('cercato') ?? 0) < 6 * 36e5) return
+  if (!quiet) toast(tr`Cerco…`)
+  try {
+    const u = await ask<{ version: string; notes: string } | null>(r => N.updateLook(r)); localStorage.setItem('cercato', String(Date.now()))
+    if (!u) return quiet ? undefined : toast(tr`Hai l'ultima versione.`)
+    if (quiet && localStorage.getItem('proposta') === u.version) return
+    localStorage.setItem('proposta', u.version); if (!await prompt(tr`È pronta la ${u.version}.`, undefined, tr`Aggiorna`, { text: u.notes })) return
+    toast(tr`Scarico la ${u.version}…`); await ask(r => N.updateRun(r))
+  } catch (e: any) { if (!quiet) toast(e.message) }
 }
 /** Per accendere lo sblocco con l'impronta si scrive di nuovo la password: la chiave in chiaro non resta mai in memoria. */
 async function finger(yes: boolean) {
@@ -214,8 +226,8 @@ function Commands() {
 }
 function App() {
   const [, f] = useState(0); useEffect(() => { bump = () => f(n => n + 1); void vault.init().catch(e => toast(e.message)) }, [])
+  const isOpen = vault.state === 'aperto'; useEffect(() => { if (isOpen && N.updates()) void update(true) }, [isOpen])
   if (vault.state === 'carica') return null
-  const isOpen = vault.state === 'aperto'
   const d = desk(), fl = file(), st = S.tabs.find(t => t.id === S.dash)
   return <><div style={{ display: isOpen ? 'contents' : 'none' }}>{isOpen && !S.cur && !S.desk && !S.file && !S.edit && (S.prefs ? <Prefs /> : <List />)}{fl && isOpen && !d && <FilesView key={fl.id} t={fl} set={updFile(fl)} back={() => set({ file: null })} shut={() => shutFiles(fl.id)} again={() => void againFiles(fl)} tools={{ toast, prompt: async (title, label, ok, value) => (await prompt(title, [{ label, secret: false, value }], ok))?.[0].trim() || null, sure: async (title, text, ok) => !!await prompt(title, undefined, ok, { text, danger: true }) }} />}{d && isOpen && <DeskView key={d.id} t={d} free={!S.qs.length} bump={() => bump()} back={() => set({ desk: null })} shut={() => shutDesk(d.id)} again={b => againDesk(d, b)} />}{st && isOpen && !d && !fl && <StatPage key={st.id} t={st} tools={tools} back={() => set({ dash: null })} term={() => set({ dash: null })} />}{S.cmds && isOpen && <Commands />}{S.edit && isOpen && <Edit key={S.edit.id} s={S.edit} />}<Term />{S.qs[0] && isOpen && <Ask key={S.qs[0].ask} q={S.qs[0]} />}</div>{!isOpen && <Gate />}{S.toast && <div class="toast" role="status">{S.toast}</div>}</>
 }

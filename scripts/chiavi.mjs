@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process'
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-const F = 'firma', KS = `${F}/plancia-windows.p12`, PW = `${F}/password.txt`, OWN = `${F}/jsign.txt`, UP = `${F}/aggiornamenti.pem`, SRV = 'casa/server.json', bin = n => existsSync('android/strumenti/jdk/bin/' + n) ? 'android/strumenti/jdk/bin/' + n : n, file = process.argv[2]
+const F = 'firma', KS = `${F}/plancia-windows.p12`, PW = `${F}/password.txt`, OWN = `${F}/jsign.txt`, UP = `${F}/aggiornamenti.pem`, SRV = 'src/shared/canale.json', bin = n => existsSync('android/strumenti/jdk/bin/' + n) ? 'android/strumenti/jdk/bin/' + n : n, file = process.argv[2]
 mkdirSync(F, { recursive: true, mode: 0o700 })
 if (!existsSync(UP)) { writeFileSync(UP, generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 }); console.log('creata', UP, '(firma degli aggiornamenti)') }
 const pub = createPublicKey(createPrivateKey(readFileSync(UP))).export({ format: 'der', type: 'spki' }).toString('base64'), c = JSON.parse(readFileSync(SRV, 'utf8'))

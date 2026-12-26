@@ -17,6 +17,7 @@ interface Nativo {
   connect(id: string, json: string, c: number, r: number): void; answer(k: string, v: string): void; write(id: string, d: string): void; resize(id: string, c: number, r: number): void; close(id: string): void
   exec(r: string, id: string, script: string, secs: number): void; far(r: string, id: string, json: string, script: string, secs: number): void; wake(r: string, mac: string, host: string): void; watch(key: string, id: string, cmd: string, stdin: string): void; unwatch(key: string): void
   lockMinutes(): number; lockMinutesSet(n: number): void; version(): string
+  /** Aggiornamenti dell'app. */ updates(): boolean; updateLook(r: string): void; updateRun(r: string): void
   /** Perché l'impronta non si può usare. Vuoto = si può. */ fingerWhy(): '' | 'vecchio' | 'manca' | 'nessuna' | 'riprova'; fingerAdd(): void; fingerState(kdf: string): Finger; fingerOn(r: string, key: string, kdf: string): void; fingerOpen(r: string, kdf: string): void; fingerTyped(kdf: string): void; fingerOff(): void
 }
 /** Sblocco con l'impronta. "vecchio" = la password principale è cambiata, "scaduto" = sono passati 30 giorni: tutti e due tornano a posto scrivendo la password. */

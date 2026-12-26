@@ -851,8 +851,7 @@ export const TESTI: Record<string, [string, string]> = {
   "Mostra le licenze": ["Show the licences", "Lizenzen anzeigen"],
   "Il file delle licenze non c'è in questa installazione": ["The licence file is missing from this installation", "Die Lizenzdatei fehlt in dieser Installation"],
   "Informazioni e licenze": ["About and licences", "Info und Lizenzen"],
-  "Cerca versioni nuove sul GitLab di casa ogni 6 ore: serve la rete di casa o la VPN.": ["Checks the home GitLab for new versions every 6 hours: needs the home network or the VPN.", "Sucht alle 6 Stunden im GitLab zu Hause nach neuen Versionen: Heimnetz oder VPN nötig."],
-  "Indirizzo inatteso da GitLab": ["Unexpected address from GitLab", "Unerwartete Adresse von GitLab"],
+  "Cerca versioni nuove su GitHub ogni 6 ore.": ["Checks GitHub for new versions every 6 hours.", "Sucht alle 6 Stunden auf GitHub nach neuen Versionen."],
   "Troppo facile da indovinare: usa una frase o più parole": ["Too easy to guess: use a sentence or several words", "Zu leicht zu erraten: Nimm einen Satz oder mehrere Wörter"],
   "Il comando contiene tabulazioni: sostituiscile con spazi": ["The command contains tabs: replace them with spaces", "Der Befehl enthält Tabulatoren: Ersetze sie durch Leerzeichen"],
   "Il terminale è cambiato mentre leggevi: controlla dove partirà il comando e conferma di nuovo": ["The terminal changed while you were reading: check where the command will run and confirm again", "Das Terminal hat sich inzwischen geändert: Prüfe, wo der Befehl läuft, und bestätige erneut"],
@@ -875,8 +874,6 @@ export const TESTI: Record<string, [string, string]> = {
   "Copia": ["Copy", "Kopieren"],
   "Copiato": ["Copied", "Kopiert"],
   "Questa copia non ha un server degli aggiornamenti": ["This copy has no update server", "Diese Kopie hat keinen Update-Server"],
-  "GitLab non risponde: sei a casa o con la VPN accesa?": ["GitLab is not responding: are you at home or on the VPN?", "GitLab antwortet nicht: Bist du zu Hause oder per VPN verbunden?"],
-  "GitLab ha risposto con errore {0}": ["GitLab answered with error {0}", "GitLab hat mit Fehler {0} geantwortet"],
   "Indirizzo inatteso da GitHub": ["Unexpected address from GitHub", "Unerwartete Adresse von GitHub"],
   "GitHub non risponde: controlla la rete": ["GitHub is not responding: check the network", "GitHub antwortet nicht: Prüfe das Netzwerk"],
   "GitHub ha ricevuto troppe richieste da questa rete: riprova tra un'ora": ["GitHub received too many requests from this network: try again in an hour", "GitHub hat zu viele Anfragen aus diesem Netzwerk erhalten: Versuche es in einer Stunde erneut"],
@@ -1025,5 +1022,7 @@ export const TESTI: Record<string, [string, string]> = {
   "Se è spento, server e password non finiscono in schermate, registrazioni e app recenti.": ["When off, servers and passwords do not end up in screenshots, recordings or recent apps.", "Wenn aus, landen Server und Passwörter nicht in Screenshots, Aufnahmen oder der App-Übersicht."],
   "Sincronizzo…": ["Syncing…", "Wird synchronisiert …"],
   "Aspetto": ["Appearance", "Darstellung"],
-  "Testo del terminale": ["Terminal text", "Terminaltext"]
+  "Testo del terminale": ["Terminal text", "Terminaltext"],
+  "Cerca aggiornamenti": ["Check for updates", "Nach Updates suchen"],
+  "Scarico la {0}…": ["Downloading {0}…", "{0} wird geladen …"]
 }

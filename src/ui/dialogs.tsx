@@ -93,7 +93,7 @@ export function GroupEditor({ path, parent = '' }: { path: string; parent?: stri
 }
 function Updates() {
   const { app } = useUi(), a = app!.update
-  const text = a.state === 'cerca' ? tr`Cerco…` : a.state === 'aggiornata' ? tr`Hai l'ultima versione.` : a.state === 'disponibile' ? tr`È pronta la ${a.version}.` : a.state === 'scarica' ? tr`Scarico la ${a.version}: ${a.percent}%. Poi Plancia si chiude e si riapre da sola.` : a.state === 'errore' ? '' : tr`Cerca versioni nuove sul GitLab di casa ogni 6 ore: serve la rete di casa o la VPN.`
+  const text = a.state === 'cerca' ? tr`Cerco…` : a.state === 'aggiornata' ? tr`Hai l'ultima versione.` : a.state === 'disponibile' ? tr`È pronta la ${a.version}.` : a.state === 'scarica' ? tr`Scarico la ${a.version}: ${a.percent}%. Poi Plancia si chiude e si riapre da sola.` : a.state === 'errore' ? '' : tr`Cerca versioni nuove su GitHub ogni 6 ore.`
   return <><h3>{tr`Aggiornamenti`}</h3><div class="set"><div><b>Plancia {app!.version}</b><p>{text}</p>{a.message && <p class="err">{a.message}</p>}</div>
     <div class="inline">{a.state === 'disponibile' ? <button class="btn main" onClick={() => attempt(() => call('updateInstall'))}>{tr`Aggiorna`}</button> : <button class="btn" disabled={a.state === 'cerca' || a.state === 'scarica'} onClick={() => attempt(() => call('updateCheck'))}>{tr`Cerca ora`}</button>}</div></div>
     {a.state === 'disponibile' && a.notes && <p class="pre muted notes">{a.notes}</p>}

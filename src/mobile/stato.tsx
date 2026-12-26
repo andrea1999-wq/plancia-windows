@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks'
-import LINUX from '../../src-tauri/src/mon/linux.sh'
-import WINDOWS from '../../src-tauri/src/mon/windows.ps1'
+import LINUX from '../shared/mon/linux.sh'
+import WINDOWS from '../shared/mon/windows.ps1'
 import { tr } from '../shared/i18n'
 import { type Act, type Out, type Panel, panels, PROBE } from '../shared/pannelli'
 import { type Detail, fromWindows, KEEP, linux, type Point, point, powershell, Reader, type Stat } from '../shared/stato'

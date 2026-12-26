@@ -3,13 +3,13 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import type { UpdateState } from '../shared/types'
-import casa from '../../casa/server.json'
+import canale from '../shared/canale.json'
 import { tr } from '../shared/i18n'
 
 /** Repository pubblico con i soli installer: il codice sta altrove, qui non serve nessuna chiave. */
 export const REPO = 'esempio/plancia-download'
 /** Chiave pubblica degli aggiornamenti: quella privata sta solo in firma/, quindi nemmeno chi entra su GitHub può farne uno valido. */
-export const KEY = casa.chiave
+export const KEY = canale.chiave
 const CONTEXT = 'plancia-aggiornamento-1\n', MAX = 400 << 20
 export type Kind = 'exe' | 'appimage' | 'deb'
 /** Ogni tipo di installazione ha la sua scheda firmata: il nome del file impedisce di scambiarle. */

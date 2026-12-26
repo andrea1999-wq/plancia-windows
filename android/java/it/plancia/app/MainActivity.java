@@ -21,6 +21,7 @@ public class MainActivity extends Activity {
   private Web web; private SharedPreferences prefs; private final Handler main = new Handler(Looper.getMainLooper());
   private final ExecutorService files = Executors.newSingleThreadExecutor();
   private final Map<String, Shell> shells = new ConcurrentHashMap<>(); private final Map<String, Feed> feeds = new ConcurrentHashMap<>(); private final Map<String, Store> stores = new ConcurrentHashMap<>(); private final Map<String, SynchronousQueue<String>> waits = new ConcurrentHashMap<>(); private final Map<String, Watch> watches = new ConcurrentHashMap<>();
+  /** Versione nuova trovata, da installare se la persona dice di sì. */ private volatile Update fresh;
   private volatile boolean typing; private interface Picked { void go(Intent d) throws Exception; } private Picked picked;
 
   /** Il blocco automatico vale anche se l'app resta in secondo piano senza essere riaperta. */
@@ -74,7 +75,7 @@ public class MainActivity extends Activity {
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
       @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
     });
-    web.addJavascriptInterface(new Bridge(), "Nativo"); setContentView(web);
+    Update.say = m -> emit("notice", m); web.addJavascriptInterface(new Bridge(), "Nativo"); setContentView(web);
     if (Build.VERSION.SDK_INT >= 30) web.setOnApplyWindowInsetsListener((v, i) -> { Insets x = i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime() | WindowInsets.Type.displayCutout()); ((ViewGroup.MarginLayoutParams) v.getLayoutParams()).setMargins(x.left, x.top, x.right, x.bottom); v.requestLayout(); return WindowInsets.CONSUMED; });
     getWindow().getDecorView().setBackgroundColor(0xFF0C0E14); web.loadUrl("https://plancia.local/index.html");
   }
@@ -159,6 +160,10 @@ public class MainActivity extends Activity {
     @JavascriptInterface public int lockMinutes() { return lockAfter(); }
     @JavascriptInterface public void lockMinutesSet(int n) { prefs.edit().putInt("blocco", Math.max(1, Math.min(60, n))).apply(); }
     @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (android.content.pm.PackageManager.NameNotFoundException e) { return ""; } }
+    /** Vuoto se chi ha compilato l'app non ha un posto da cui aggiornarla. */
+    @JavascriptInterface public boolean updates() { return !Canale.BASE.isEmpty(); }
+    @JavascriptInterface public void updateLook(String req) { new Thread(() -> MainActivity.this.answer(req, () -> { Update u = Update.look(version()); fresh = u; return u == null ? null : obj("version", u.version, "notes", u.notes); }), "aggiornamenti").start(); }
+    @JavascriptInterface public void updateRun(String req) { new Thread(() -> MainActivity.this.answer(req, () -> { Update u = fresh; if (u != null) u.install(MainActivity.this); return u != null; }), "aggiornamenti").start(); }
     @JavascriptInterface public boolean screenshotsOn() { return prefs.getBoolean("schermate", false); }
     @JavascriptInterface public void screenshots(boolean on) { prefs.edit().putBoolean("schermate", on).apply(); main.post(MainActivity.this::shield); }
     @JavascriptInterface public void leave() { main.post(() -> moveTaskToBack(true)); }
