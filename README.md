@@ -1,29 +1,72 @@
+<div align="center">
+
+<img src="docs/icon.png" width="96" alt="">
+
 # Plancia for Windows and Linux
 
-**English** · [Italiano](README.it.md)
+**Your servers in one window: terminal, files, remote desktop and VPN.**
 
-A modern remote client for Windows and Linux, in the spirit of MobaXterm, written in Rust. Interface in English, German and Italian.
+[![Latest release](https://img.shields.io/github/v/release/andrea1999-wq/plancia-windows?label=release&color=0a64f0)](https://github.com/andrea1999-wq/plancia-windows/releases/latest)
+[![Tests](https://github.com/andrea1999-wq/plancia-windows/actions/workflows/tests.yml/badge.svg)](https://github.com/andrea1999-wq/plancia-windows/actions/workflows/tests.yml)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%C2%B7%2011-0078d4)
+![Linux](https://img.shields.io/badge/Linux-AppImage%20%C2%B7%20deb-f2b705)
+![Rust](https://img.shields.io/badge/app-Rust%20%C2%B7%20Tauri-b7410e)
+![English, German, Italian](https://img.shields.io/badge/languages-EN%20%C2%B7%20DE%20%C2%B7%20IT-2e7d32)
+[![PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial-lightgrey)](LICENSE)
 
-| Repository | What it holds |
+**English** · [Italiano](#plancia-per-windows-e-linux)
+
+<img src="docs/desktop.png" width="840" alt="Servers in coloured groups and an open terminal">
+
+<img src="docs/dashboard.png" width="415" alt="The dashboard of a server"> <img src="docs/proxmox.png" width="415" alt="The Proxmox panel in the light look">
+
+<sub>The servers in the pictures are invented.</sub>
+
+</div>
+
+A remote client in the spirit of MobaXterm. There is no Plancia server and no account: your data stays in one encrypted file, on the drive you already use.
+
+## Install
+
+64-bit PCs. Everything is on the **[download page](https://github.com/andrea1999-wq/plancia-windows/releases/latest)**.
+
+- **Windows**: download `Plancia-Installa-….exe` and open it. The signature is self-made, so SmartScreen warns the first time.
+- **Linux**: download the `.AppImage`, make it executable (`chmod +x Plancia-*.AppImage`) and open it; or install the `.deb` on Debian and Ubuntu.
+
+At the first start choose a main password. Nobody can recover it, so keep it safe.
+
+| The family | |
 |---|---|
-| **plancia-windows** (this one) | the program for Windows and Linux |
-| [plancia-android](https://github.com/andrea1999-wq/plancia-android) | the native Android app, on the same vault |
-| [plancia-api](https://github.com/andrea1999-wq/plancia-api) | the shared engine: encrypted vault, sync, VPN profiles, command risk rules |
+| **plancia-windows** | the program for Windows and Linux (this one) · [download](https://github.com/andrea1999-wq/plancia-windows/releases/latest) |
+| [plancia-android](https://github.com/andrea1999-wq/plancia-android) | the app for Android, on the same vault · [download](https://github.com/andrea1999-wq/plancia-android/releases/latest) |
+| [plancia-api](https://github.com/andrea1999-wq/plancia-api) | the shared engine: a library, there is no server |
 
-- **Sessions**: SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, serial, WSL and web pages, sorted in groups, each with its own colour
-- **Built-in VPN**: WireGuard and OpenVPN profiles per session, switched on only when the server does not answer directly
-- **RDP** in its own window, across several monitors, with the clipboard shared only where you want
-- **Server dashboard**: CPU, memory, temperatures, disks, network and services over the SSH connection you already have, nothing to install on the server
-- **AI panel**: Claude Code and Codex with your own account; they see only the sessions you allow and every command needs your approval
-- **MCP server**: use the same sessions from Claude Code, Claude Desktop, Codex or any other MCP client ([how](MCP.md))
-- **Tunnels, X11 windows, saved commands**, also on several servers at once
-- **Encrypted vault** (scrypt + AES-256-GCM), synced between PC and phone through the drive you already use: Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive and others, or any folder. There is no Plancia server
-- **Signed updates** from GitHub releases: no account, no telemetry
+## What it does
 
-## Download
-**[Latest version](https://github.com/andrea1999-wq/plancia-windows/releases/latest)**: installer for Windows, AppImage and `.deb` for Linux. They update themselves from this page. The Android app has [its own page](https://github.com/andrea1999-wq/plancia-android/releases/latest).
+| | |
+|---|---|
+| 🖥️ **Every kind of session** | SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, serial, WSL (on Windows) and web pages, in coloured groups |
+| 🪟 **Remote desktop** | RDP in its own window, across several monitors, with the clipboard shared only where you want |
+| 🔀 **Built-in VPN** | WireGuard and OpenVPN profiles per session, switched on only when the server does not answer directly |
+| 📊 **Dashboard** | CPU, memory, temperatures, disks, network and services over the SSH connection you already have: nothing to install on the server |
+| 📦 **Panels** | Proxmox machines and snapshots, Docker and Podman containers, disk health |
+| 🤖 **AI, if you want it** | Claude Code and Codex with your own account; they see only the sessions you allow and every command needs your approval |
+| 🔌 **MCP server** | the same sessions from Claude Code, Claude Desktop, Codex or another MCP client ([how](MCP.md)) |
+| ⚡ **Everyday tools** | tunnels, Linux windows (X11), Wake-on-LAN, saved commands, also on several servers at once; import from MobaXterm |
+| 🔄 **PC and phone** | one vault synced through Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive and others, or any folder |
+
+- **Encrypted**: servers, passwords and keys are in one file (scrypt + AES-256-GCM), with a daily copy kept for the last 14 days of use.
+- **Private**: no account and no telemetry.
+- **Up to date**: it updates itself from this page and installs only what is signed with this project's key.
+
+## Good to know
+
+- The AI risk rating and the masking of secrets help, but they are no guarantee: always read the command.
+- OpenVPN works for the whole PC, WireGuard only for Plancia.
+- How Plancia protects your servers, and what it does not protect from: [SECURITY.md](SECURITY.md).
 
 ## Building your own
+
 On 64-bit Linux (Debian or Ubuntu), with Node.js 22 or newer and [Rust](https://rustup.rs):
 
 ```sh
@@ -41,13 +84,102 @@ npm run rust:pacchetti -- windows
 ```
 **With your own updates.** Write your public repository in `pc` inside `src/shared/channel.json`, empty `chiave`, and run `npm run chiavi`: it creates your keys in `firma/`, which git ignores, and writes the public one there. For no updates leave `pc` empty. Keep `firma/` somewhere safe: whoever has it can sign updates your PCs accept, and without it installed copies stop updating. `npm run firma -- FILE.exe` signs the installer, `scripts/schede.mjs` writes the signed update cards to put in the release next to the packages.
 
-## Security
-How Plancia protects your servers, and how to report a problem: [SECURITY.md](SECURITY.md).
+Code comments and script messages are in Italian.
 
-## Good to know
-- Code comments and script messages are in Italian.
-- On Windows the installer is signed with a self-made certificate, so SmartScreen warns on first start.
-- The AI risk rating and secret masking help, but they are no guarantee: always read the command.
+## License
 
-## Licence
 [PolyForm Noncommercial 1.0.0](LICENSE): source-available, **not** open source. Free to read, build, modify, share and use for any noncommercial purpose; commercial use isn't allowed.
+Found a security problem? [Report it privately](https://github.com/andrea1999-wq/plancia-windows/security/advisories/new).
+
+---
+
+<div align="center">
+
+<img src="docs/icon.png" width="96" alt="">
+
+# Plancia per Windows e Linux
+
+**I tuoi server in una finestra: terminale, file, desktop remoto e VPN.**
+
+[![Latest release](https://img.shields.io/github/v/release/andrea1999-wq/plancia-windows?label=release&color=0a64f0)](https://github.com/andrea1999-wq/plancia-windows/releases/latest)
+[![Tests](https://github.com/andrea1999-wq/plancia-windows/actions/workflows/tests.yml/badge.svg)](https://github.com/andrea1999-wq/plancia-windows/actions/workflows/tests.yml)
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%C2%B7%2011-0078d4)
+![Linux](https://img.shields.io/badge/Linux-AppImage%20%C2%B7%20deb-f2b705)
+![Rust](https://img.shields.io/badge/app-Rust%20%C2%B7%20Tauri-b7410e)
+![English, German, Italian](https://img.shields.io/badge/languages-EN%20%C2%B7%20DE%20%C2%B7%20IT-2e7d32)
+[![PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial-lightgrey)](LICENSE)
+
+[English](#plancia-for-windows-and-linux) · **Italiano**
+
+<img src="docs/desktop.png" width="840" alt="I server in gruppi colorati e un terminale aperto">
+
+<img src="docs/dashboard.png" width="415" alt="La dashboard di un server"> <img src="docs/proxmox.png" width="415" alt="Il pannello Proxmox con l’aspetto chiaro">
+
+<sub>I server nelle immagini sono inventati.</sub>
+
+</div>
+
+Un client per collegarsi ai server, sulla scia di MobaXterm. Non esiste un server di Plancia e non serve un account: i dati stanno in un solo file cifrato, sul drive che usi già.
+
+## Installazione
+
+Per PC a 64 bit. Tutto si trova nella **[pagina di scaricamento](https://github.com/andrea1999-wq/plancia-windows/releases/latest)**.
+
+- **Windows**: scarica `Plancia-Installa-….exe` e aprilo. La firma è fatta in casa, quindi SmartScreen avvisa la prima volta.
+- **Linux**: scarica l'`.AppImage`, rendila eseguibile (`chmod +x Plancia-*.AppImage`) e aprila; oppure installa il `.deb` su Debian e Ubuntu.
+
+Al primo avvio si sceglie una password principale. Nessuno può recuperarla: conservala bene.
+
+| La famiglia | |
+|---|---|
+| **plancia-windows** | il programma per Windows e Linux (questo) · [scarica](https://github.com/andrea1999-wq/plancia-windows/releases/latest) |
+| [plancia-android](https://github.com/andrea1999-wq/plancia-android) | l’app per Android, sullo stesso archivio · [scarica](https://github.com/andrea1999-wq/plancia-android/releases/latest) |
+| [plancia-api](https://github.com/andrea1999-wq/plancia-api) | il motore comune: una libreria, non c’è un server |
+
+## Che cosa fa
+
+| | |
+|---|---|
+| 🖥️ **Ogni tipo di sessione** | SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, seriale, WSL (su Windows) e pagine web, in gruppi colorati |
+| 🪟 **Desktop remoto** | RDP in una finestra sua, su più schermi, con gli appunti condivisi solo dove vuoi |
+| 🔀 **VPN inclusa** | profili WireGuard e OpenVPN per sessione, accesi solo se il server non risponde direttamente |
+| 📊 **Dashboard** | processore, memoria, temperature, dischi, rete e servizi dalla connessione SSH già aperta: sul server non si installa niente |
+| 📦 **Pannelli** | macchine e snapshot di Proxmox, container Docker e Podman, salute dei dischi |
+| 🤖 **AI, se la vuoi** | Claude Code e Codex con il tuo account; vedono solo le sessioni che permetti e ogni comando va approvato |
+| 🔌 **Server MCP** | le stesse sessioni da Claude Code, Claude Desktop, Codex o un altro programma MCP ([come si fa](MCP.md#italiano)) |
+| ⚡ **Strumenti di ogni giorno** | tunnel, finestre Linux (X11), accensione dalla rete, comandi salvati, anche su più server insieme; importa da MobaXterm |
+| 🔄 **PC e telefono** | un solo archivio, sincronizzato con Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive e altri, o con una cartella qualsiasi |
+
+- **Cifrata**: server, password e chiavi stanno in un solo file (scrypt + AES-256-GCM), con una copia al giorno per gli ultimi 14 giorni d'uso.
+- **Privata**: nessun account e nessuna telemetria.
+- **Aggiornata**: si aggiorna da questa pagina e installa solo ciò che è firmato con la chiave di questo progetto.
+
+## Da sapere
+
+- La valutazione del rischio dell'AI e l'oscuramento dei segreti aiutano, ma non sono una garanzia: leggi sempre il comando.
+- OpenVPN vale per tutto il PC, WireGuard solo per Plancia.
+- Come Plancia protegge i tuoi server, e da che cosa non protegge: [SECURITY.md](SECURITY.md#italiano).
+
+## Compilarla da sé
+
+Su Linux a 64 bit (Debian o Ubuntu), con Node.js 22 o più nuovo e [Rust](https://rustup.rs):
+
+```sh
+sudo apt install build-essential curl file unzip binutils xz-utils libssl-dev libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev
+git clone --recurse-submodules https://github.com/andrea1999-wq/plancia-windows.git && cd plancia-windows
+npm ci && npm run strumenti -- linux windows firma     # strumenti esterni, controllati con l'impronta
+npm test && npm start                                  # prove, poi l'app dal codice
+npm run rust:pacchetti                                 # AppImage e deb, in uscita/
+```
+L'installer per Windows si crea su Windows con lo stesso comando, oppure da Linux:
+
+```sh
+sudo apt install nsis mingw-w64 default-jre-headless && rustup target add x86_64-pc-windows-gnu   # NSIS 3.11 o più nuovo
+npm run rust:pacchetti -- windows
+```
+**Con i propri aggiornamenti.** Scrivi il tuo repository pubblico in `pc`, dentro `src/shared/channel.json`, svuota `chiave` e lancia `npm run chiavi`: crea le tue chiavi in `firma/`, che git ignora, e scrive lì quella pubblica. Per non avere aggiornamenti lascia vuoto `pc`. Tieni `firma/` al sicuro: chi ce l'ha può firmare aggiornamenti che i tuoi PC accettano, e senza le copie installate non si aggiornano più. `npm run firma -- FILE.exe` firma l'installer, `scripts/schede.mjs` scrive le schede firmate da mettere nella release accanto ai pacchetti.
+
+## Licenza
+
+[PolyForm Noncommercial 1.0.0](LICENSE): il codice si può leggere, compilare, modificare, condividere e usare gratis, ma non per scopi commerciali.
+Un problema di sicurezza? [Segnalazione privata](https://github.com/andrea1999-wq/plancia-windows/security/advisories/new).
