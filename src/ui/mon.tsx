@@ -18,7 +18,7 @@ on('mon-detail', d => { if (ui.tabs.some(t => t.id === d.id)) { of(d.id).det = d
 function useLive() { const [, f] = useState(0); useEffect(() => { const g = () => f(n => n + 1); subs.add(g); return () => { subs.delete(g) } }, []) }
 
 /** Un server intero: non un container aperto dentro a un server, e non un apparato vecchio. */
-const whole = (t: TabUi) => t.kind === 'ssh' && !t.inside && !ui.app!.sessions.find(s => s.id === t.sessionId)?.legacy
+export const whole = (t: TabUi) => t.kind === 'ssh' && !t.inside && !ui.app!.sessions.find(s => s.id === t.sessionId)?.legacy
 /** La barra c'è per le sessioni SSH. Gli apparati vecchi (cifrature superate) spesso accettano un solo canale: lì non si prova. */
 export function watched(t: TabUi) { return whole(t) && ui.app!.settings.monitor !== false && !live.get(t.id)?.none }
 /** Come `watched`, ma si aggiorna quando il server risponde che non ha dati. */

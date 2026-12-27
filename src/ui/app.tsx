@@ -8,7 +8,7 @@ import { Icon, Logo } from './icons'
 import { activate, addTab, attempt, call, closeTab, fullTab, lockNow, moveTab, on, openSession, patchTab, PublicSession, set, split, TabUi, tint, tinted, toast, ui, useUi, wake } from './lib'
 import { DeskView, DeskWindow } from './desk'
 import { kindOf, target } from './kinds'
-import { Dashboard, MonBar, useWatched } from './mon'
+import { Dashboard, MonBar, useWatched, whole } from './mon'
 import { TermView } from './term'
 import { Multi, Snippets, Tunnels, VpnView } from './tools'
 import { tinta } from '../shared/colors'
@@ -56,14 +56,14 @@ function TabStrip({ g }: { g: number }) {
   </div>
 }
 function TabBody({ t }: { t: TabUi }) {
-  const { active, groups, app, focus, full: fs } = useUi(), full = fs === t.id, visible = active[t.group] === t.id, mon = useWatched(t), [row, col, , span] = cell(t.group, groups), [step, setStep] = useState('')
+  const { active, groups, app, focus, full: fs } = useUi(), full = fs === t.id, visible = active[t.group] === t.id, mon = useWatched(t), [row, col, , span] = cell(t.group, groups), [step, setStep] = useState(''), box = useRef<HTMLElement>(null)
   useEffect(() => on('progress', m => { if (m.id === t.id) setStep(m.text) }), [])
   const start = async (c: number, r: number) => {
-    try { await (t.kind === 'local' ? call('openLocal', t.id, c, r, t.what) : kindOf(t.kind).as === 'file' ? call('openFiles', t.id, t.sessionId) : t.kind === 'ssh' ? call('openSsh', t.id, t.sessionId, c, r, t.inside) : call('openSession', t.id, t.sessionId, c, r)); if (!ui.tabs.some(x => x.id === t.id)) return void call('close', t.id); const now = (window as any).__terms?.[t.id]; if (now) void call('resize', t.id, now.cols, now.rows); if (ui.tabs.find(x => x.id === t.id)?.state === 'apre') patchTab(t.id, { state: 'aperta' }) }
+    try { await (t.kind === 'local' ? call('openLocal', t.id, c, r, t.what) : kindOf(t.kind).as === 'file' ? call('openFiles', t.id, t.sessionId) : t.kind === 'ssh' ? call('openSsh', t.id, t.sessionId, c, r, t.inside) : call('openSession', t.id, t.sessionId, c, r)); if (!ui.tabs.some(x => x.id === t.id)) return void call('close', t.id); const now = (window as any).__terms?.[t.id]; if (now) void call('resize', t.id, now.cols, now.rows); if (ui.tabs.find(x => x.id === t.id)?.state === 'apre') patchTab(t.id, { state: 'aperta', /* I file si aprono da soli, ma non dove coprirebbero il terminale (stessa misura di style.css). */ files: whole(t) && (box.current?.offsetWidth ?? 0) > 640 }) }
     catch (e: any) { patchTab(t.id, { state: 'chiusa', message: e.message }) }
   }
   const files = t.kind !== 'local' && kindOf(t.kind).as === 'file', off = app!.sessions.find(s => s.id === t.sessionId && s.mac), again = () => { setStep(''); patchTab(t.id, { state: 'apre', message: undefined, run: t.run + 1 }) }
-  return <section class={'view' + (full ? ' full' : '') + (mon ? ' mon' : '')} style={{ gridRow: row * 2, gridColumn: `${col} / span ${span}`, visibility: visible ? 'visible' : 'hidden', zIndex: visible ? 1 : 0 }} onMouseDown={() => { if (ui.focus !== t.group) set({ focus: t.group }) }}>
+  return <section ref={box} class={'view' + (full ? ' full' : '') + (mon ? ' mon' : '')} style={{ gridRow: row * 2, gridColumn: `${col} / span ${span}`, visibility: visible ? 'visible' : 'hidden', zIndex: visible ? 1 : 0 }} onMouseDown={() => { if (ui.focus !== t.group) set({ focus: t.group }) }}>
     {files ? <FileTab key={t.run} t={t} start={() => void start(80, 24)} /> : t.kind !== 'local' && kindOf(t.kind).as === 'desk' ? <DeskView key={t.run} tab={t} visible={visible} full={full} refit={again} /> : <TermView key={t.run} id={t.id} visible={visible && t.state !== 'chiusa'} focused={focus === t.group} start={start} theme={app!.settings.theme} fontSize={app!.settings.fontSize} />}
     {t.files && t.state === 'aperta' && <Files tabId={t.id} />}{mon && <MonBar t={t} />}
     {t.state === 'apre' && t.kind !== 'local' && <div class="over"><div class="spin" /><b>{tr`Mi collego a`} {t.title}</b><small>{step || t.sub}</small></div>}

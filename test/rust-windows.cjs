@@ -43,7 +43,7 @@ const ps = c => execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-C
         assert.equal(await val('sftpUpload', a, F, null), 1); assert.equal(fs.readFileSync(here + '/carica.txt', 'utf8'), 'dal PC'); ok('caricamento')
         fs.mkdirSync(here + '/giù'); const big = crypto.randomBytes(20 << 20); fs.writeFileSync(here + '/giù/grande', big); await ev('async (...a) => { window.__p = window.plancia.call(...a); return 1 }', ['sftpDownload', a, F + '/giù']); await until(() => fs.existsSync(path.join(salva, 'giù', 'grande')) && !fs.existsSync(path.join(salva, 'giù', 'grande.parziale')), 'scaricamento', 60000); await sleep(300); assert(big.equals(fs.readFileSync(path.join(salva, 'giù', 'grande')))); ok('cartella con 20 MB scaricata')
         await ev(`async (id, to) => { const c = (...a) => window.plancia.call(...a).then(r => { if (r.error) throw new Error(r.error); return r.value }); const b = new Uint8Array(3 << 20).map((_, i) => i * 7); const k = await c('sftpDropStart', id, to, b.length); for (let o = 0; o < b.length; o += 1 << 20) await window.plancia.piece(k, b.slice(o, o + (1 << 20))); await c('sftpDropEnd', id, k) }`, [a, F + '/trascinato']); assert.equal(fs.statSync(here + '/trascinato').size, 3 << 20); ok('trascinamento')
-        await ev('() => { [...document.querySelectorAll("button.chip")].find(b => b.innerText.trim() === "File").click() }'); await until(() => has('Mostra i file nascosti'), 'pannello File'); shot('w-file')
+        await until(() => has('Mostra i file nascosti'), 'pannello File aperto da solo'); shot('w-file')
       } finally { fs.rmSync(here, { recursive: true, force: true }) }
     })
     await part('tunnel', async () => {
