@@ -47,7 +47,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 |---|---|
 | 🖥️ **Every kind of session** | SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, serial, WSL (on Windows) and web pages, in coloured groups |
 | 🪟 **Remote desktop** | RDP in its own window, across several monitors, with the clipboard shared only where you want |
-| 🔀 **Built-in VPN** | WireGuard and OpenVPN profiles per session, switched on only when the server does not answer directly |
+| 🔀 **Built-in VPN** | WireGuard, Headscale and OpenVPN per session, switched on only when the server does not answer directly |
 | 📊 **Dashboard** | CPU, memory, temperatures, disks, network and services over the SSH connection you already have: nothing to install on the server |
 | 📦 **Panels** | Proxmox machines and snapshots, Docker and Podman containers, disk health |
 | 🤖 **AI, if you want it** | Claude Code and Codex with your own account; they see only the sessions you allow and every command needs your approval |
@@ -62,7 +62,8 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 ## Good to know
 
 - The AI risk rating and the masking of secrets help, but they are no guarantee: always read the command.
-- OpenVPN works for the whole PC, WireGuard only for Plancia.
+- OpenVPN works for the whole PC, WireGuard and Headscale only for Plancia.
+- Headscale: VPN → "Add Headscale", then your server's address and an optional access key. The engine is Tailscale's own open source library, without logging or telemetry; it only talks to the server you choose and to the relays that server lists.
 - How Plancia protects your servers, and what it does not protect from: [SECURITY.md](SECURITY.md).
 
 ## Building your own
@@ -142,7 +143,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 |---|---|
 | 🖥️ **Ogni tipo di sessione** | SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, seriale, WSL (su Windows) e pagine web, in gruppi colorati |
 | 🪟 **Desktop remoto** | RDP in una finestra sua, su più schermi, con gli appunti condivisi solo dove vuoi |
-| 🔀 **VPN inclusa** | profili WireGuard e OpenVPN per sessione, accesi solo se il server non risponde direttamente |
+| 🔀 **VPN inclusa** | WireGuard, Headscale e OpenVPN per sessione, accesi solo se il server non risponde direttamente |
 | 📊 **Dashboard** | processore, memoria, temperature, dischi, rete e servizi dalla connessione SSH già aperta: sul server non si installa niente |
 | 📦 **Pannelli** | macchine e snapshot di Proxmox, container Docker e Podman, salute dei dischi |
 | 🤖 **AI, se la vuoi** | Claude Code e Codex con il tuo account; vedono solo le sessioni che permetti e ogni comando va approvato |
@@ -157,7 +158,8 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 ## Da sapere
 
 - La valutazione del rischio dell'AI e l'oscuramento dei segreti aiutano, ma non sono una garanzia: leggi sempre il comando.
-- OpenVPN vale per tutto il PC, WireGuard solo per Plancia.
+- OpenVPN vale per tutto il PC, WireGuard e Headscale solo per Plancia.
+- Headscale: VPN → "Aggiungi Headscale", poi l'indirizzo del tuo server e, se vuoi, una chiave di accesso. Il motore è la libreria open source di Tailscale, senza registri né telemetria; parla solo con il server che scegli e con i ponti che quel server elenca.
 - Come Plancia protegge i tuoi server, e da che cosa non protegge: [SECURITY.md](SECURITY.md#italiano).
 
 ## Compilarla da sé

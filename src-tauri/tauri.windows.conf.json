@@ -5,6 +5,7 @@
     ],
     "resources": {
       "../build/wireproxy/wireproxy.exe": "wireproxy.exe",
+      "../build/headscale/plancia-headscale.exe": "plancia-headscale.exe",
       "../dist-rust/LICENZE.txt": "LICENZE.txt"
     },
     "windows": {

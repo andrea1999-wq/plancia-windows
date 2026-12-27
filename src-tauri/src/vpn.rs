@@ -7,7 +7,8 @@ use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}, pr
 use tokio_util::sync::CancellationToken;
 
 pub enum Route { /// La rete è raggiungibile da tutto il PC (OpenVPN).
-    System(Instant), Proxy(Box<Proxy>) }
+    System(Instant), Proxy(Box<Proxy>), /// Rete Headscale, solo per Plancia.
+    Mesh(Mesh) }
 #[derive(Default)] struct Slot { cell: OnceCell<Arc<Route>>, stop: CancellationToken, manual: AtomicBool }
 /// `turn` cambia a ogni uso: chi voleva spegnerla dopo mezzo minuto di quiete se ne accorge. `system`: vale per tutto il PC.
 struct Live { state: &'static str, message: Option<String>, uses: usize, turn: u64, system: bool, slot: Option<Arc<Slot>> }
@@ -48,11 +49,11 @@ fn rest(l: &mut Live, slot: &Arc<Slot>, turn: u64) -> bool { let go = l.uses == 
 pub async fn acquire(app: &'static App, win: &str, id: &str) -> Result<Use, String> { app.vpns.at(id, |l| { l.uses += 1; l.turn += 1 }); let mut c = Count(app, id.into()); let route = engine(app, win, id, false).await?; c.1.clear(); app.push_soon(); Ok(Use { app, id: id.into(), route }) }
 pub async fn start(app: &'static App, id: &str) -> Result<(), String> { engine(app, "main", id, true).await.map(|_| ()) }
 async fn engine(app: &'static App, win: &str, id: &str, manual: bool) -> Result<Arc<Route>, String> {
-    let v = app.store.get_as(id, "vpn").ok_or_else(|| tr!("La VPN scelta non esiste più: modificala nella sessione"))?; let system = v["kind"] != "wireguard"; let slot = app.vpns.at(id, |l| { l.system = system; let x = l.slot.get_or_insert_default().clone(); if manual { x.manual.store(true, SeqCst) } x });
+    let v = app.store.get_as(id, "vpn").ok_or_else(|| tr!("La VPN scelta non esiste più: modificala nella sessione"))?; let (system, mesh) = (v["kind"] == "openvpn", v["kind"] == "headscale"); let slot = app.vpns.at(id, |l| { l.system = system; let x = l.slot.get_or_insert_default().clone(); if manual { x.manual.store(true, SeqCst) } x });
     let r = slot.cell.get_or_try_init(|| async {
         mark(app, id, &slot, "apre", None, false); let (over, ended) = watch::channel(None);
         // OpenVPN si chiude da sé quando la si ferma a metà: interromperla da fuori lascerebbe il programma acceso.
-        let r = if system { let _one = tokio::select! { x = app.vpns.one.lock() => x, () = slot.stop.cancelled() => return Err(cancelled()) }; tokio::select! { r = alone(app, win, id, s(&v, "name")) => r?, () = slot.stop.cancelled() => return Err(cancelled()) } openvpn(app, win, &v, &slot.stop, over).await? } else { tokio::select! { r = wireguard(app, &v, &slot.stop, over) => r?, () = slot.stop.cancelled() => return Err(cancelled()) } };
+        let r = if system { let _one = tokio::select! { x = app.vpns.one.lock() => x, () = slot.stop.cancelled() => return Err(cancelled()) }; tokio::select! { r = alone(app, win, id, s(&v, "name")) => r?, () = slot.stop.cancelled() => return Err(cancelled()) } openvpn(app, win, &v, &slot.stop, over).await? } else if mesh { tokio::select! { r = headscale(app, id, &v, &slot, over) => r?, () = slot.stop.cancelled() => return Err(cancelled()) } } else { tokio::select! { r = wireguard(app, &v, &slot.stop, over) => r?, () = slot.stop.cancelled() => return Err(cancelled()) } };
         mark(app, id, &slot, "accesa", None, false); let (slot, id, mut ended) = (slot.clone(), id.to_string(), ended);
         tokio::spawn(async move { let m: Option<String> = ended.wait_for(Option::is_some).await.ok().and_then(|x| x.clone()); let m = m.filter(|x| !x.is_empty()); mark(app, &id, &slot, if m.is_some() { "errore" } else { "spenta" }, m, true) }); Ok(Arc::new(r))
     }).await.cloned();
@@ -83,7 +84,7 @@ pub fn clean(dir: &Path) {
         if n.strip_prefix("x11-").is_some_and(hex) || n.strip_prefix("vpn-").and_then(|x| x.strip_suffix(".conf").or(x.strip_suffix(".gestione"))).is_some_and(hex) || n.starts_with("claude-mcp-") && n.ends_with(".json") { let _ = std::fs::remove_file(f.path()); }
         let Some(pid) = n.strip_prefix("vpn-").and_then(|x| x.strip_suffix(".pid")).and_then(|x| x.parse::<u32>().ok()) else { continue }; let _ = std::fs::remove_file(f.path());
         let name = if cfg!(windows) { quiet("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).stdout(Stdio::piped()).output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase()).unwrap_or_default() } else { std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default() };
-        if name.contains("wireproxy") || name.contains("openvpn") { kill(pid) }
+        if name.contains("wireproxy") || name.contains("plancia-heads") || name.contains("openvpn") { kill(pid) }
     }
 }
 
@@ -118,6 +119,45 @@ async fn socks(p: &Proxy, host: &str, port: u16) -> std::io::Result<TcpStream> {
     let mut m = vec![1, p.user.len() as u8]; m.extend(p.user.bytes()); m.push(p.password.len() as u8); m.extend(p.password.bytes()); c.write_all(&m).await?; c.read_exact(&mut r).await?; if r[1] != 0 { return Err(no()) }
     let mut m = vec![5, 1, 0]; match host.parse::<IpAddr>() { Ok(IpAddr::V4(a)) => { m.push(1); m.extend(a.octets()) } Ok(IpAddr::V6(a)) => { m.push(4); m.extend(a.octets()) } Err(_) => { if host.len() > 255 { return Err(no()) } m.extend([3, host.len() as u8]); m.extend(host.bytes()) } } m.extend(port.to_be_bytes()); c.write_all(&m).await?;
     let mut h = [0; 4]; c.read_exact(&mut h).await?; if h[1] != 0 { return Err(no()) } let n = match h[3] { 1 => 6, 4 => 18, _ => c.read_u8().await? as usize + 2 }; c.read_exact(&mut vec![0; n]).await?; Ok(c)
+}
+
+// ---------- Headscale ----------
+/// Il motore (headscale/main.go) vive finché ha stdin aperto: chiuso quello, si spegne da solo.
+pub struct Mesh { port: u16, token: String, name: String }
+fn mesh_program() -> PathBuf {
+    let n = if cfg!(windows) { "plancia-headscale.exe" } else { "plancia-headscale" }; if let Some(p) = test("HEADSCALE") { return p.into() } if cfg!(debug_assertions) { return Path::new(env!("CARGO_MANIFEST_DIR")).join(if cfg!(windows) { "../build/headscale" } else { "../build/linux/headscale" }).join(n) }
+    use tauri::Manager; crate::app().h.path().resource_dir().unwrap_or_default().join(n)
+}
+/// Cartella con l'identità di questo dispositivo, cifrata. Ogni PC ha la sua: non si sincronizza.
+pub fn mesh_dir(app: &App, id: &str) -> PathBuf { app.dir.join(format!("headscale-{}", id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>())) }
+fn device() -> String { std::env::var("COMPUTERNAME").ok().or_else(|| std::fs::read_to_string("/etc/hostname").ok()).unwrap_or_default().trim().to_string() }
+async fn headscale(app: &'static App, id: &str, v: &Value, slot: &Arc<Slot>, over: Over) -> Result<Route, String> {
+    use tokio::io::AsyncBufReadExt; let conf = vpnconf::headscale(s(v, "server"), s(v, "config"), s(v, "password"), &device())?; let token = vault::hex::<24>()?;
+    let mut c = Command::new(mesh_program()); c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true); #[cfg(windows)] c.creation_flags(0x0800_0000);
+    let mut kid = c.spawn().map_err(|e| tr!("il motore Headscale non parte ({0})", e))?; let (pid, alive) = (kid.id().map(|i| note(app, i)), Alive::new(app, false)); let mut life = kid.stdin.take().unwrap(); let mut out = tokio::io::BufReader::new(kid.stdout.take().unwrap()).lines();
+    life.write_all(format!("token={token}\ndir={}\n{conf}\n", mesh_dir(app, id).display()).as_bytes()).await.map_err(|_| tr!("non parte"))?; let mut end = Instant::now() + Duration::from_secs(45); let mut asked = false;
+    let port = loop {
+        let Ok(l) = tokio::time::timeout_at(end, out.next_line()).await else { return Err(if asked { tr!("il dispositivo non è stato approvato in tempo: riprova") } else { tr!("il server Headscale non risponde") }) }; let l = l.ok().flatten().ok_or_else(|| tr!("si è chiusa da sola"))?;
+        match l.split_once(' ').unwrap_or((&l, "")) {
+            ("porta", p) => break p.parse().map_err(|_| tr!("non parte"))?,
+            ("accesso", u) if u.starts_with("https://") || u.starts_with("http://") => { asked = true; end = Instant::now() + Duration::from_secs(600); mark(app, id, slot, "apre", Some(tr!("Approva questo dispositivo: {0}", u)), false); use tauri_plugin_opener::OpenerExt; let _ = app.h.opener().open_url(u, None::<&str>); }
+            ("attesa", _) => { asked = true; end = Instant::now() + Duration::from_secs(600); mark(app, id, slot, "apre", Some(tr!("In attesa che il server approvi questo dispositivo")), false) }
+            ("errore", w) => return Err(mesh_error(w)), _ => {}
+        }
+    };
+    let stop = slot.stop.clone(); tokio::spawn(async move { let (_pid, _alive, _life) = (pid, alive, life); tokio::select! { l = out.next_line() => { over.send_replace(Some(l.ok().flatten().and_then(|l| l.strip_prefix("errore ").map(mesh_error)).unwrap_or_else(|| tr!("si è chiusa da sola")))); } () = stop.cancelled() => { let _ = kid.kill().await; over.send_replace(Some(String::new())); } } });
+    Ok(Route::Mesh(Mesh { port, token, name: s(v, "name").into() }))
+}
+fn mesh_error(w: &str) -> String {
+    let (why, more) = w.split_once(' ').unwrap_or((w, "")); let more: String = B64.decode(more).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default().chars().take(200).collect(); trace::note("headscale", &format!("{why} {more}"));
+    match why { "scaduto" => tr!("questo dispositivo è stato tolto dalla rete o è scaduto: riaccendi la VPN per approvarlo di nuovo"), "rifiutato" => tr!("il server Headscale rifiuta l'accesso: {0}", more), "configurazione" => tr!("configurazione rifiutata"), "chiusa" => tr!("si è chiusa da sola"), _ => tr!("non parte") }
+}
+impl Mesh {
+    pub async fn dial(&self, host: &str, port: u16) -> Result<Boxed, String> {
+        let h = host.trim_matches(['[', ']']); if h.is_empty() || h.contains(char::is_whitespace) { return Err(tr!("Nome non trovato: {0}", host)) }
+        let f = async { let mut c = TcpStream::connect(("127.0.0.1", self.port)).await.ok()?; c.set_nodelay(true).ok()?; c.write_all(format!("{} {h} {port}\n", self.token).as_bytes()).await.ok()?; let mut r = String::new(); while r.len() < 20 { match c.read_u8().await.ok()? { b'\n' => break, b => r.push(b as char) } } Some((c, r)) };
+        match timeout(Duration::from_secs(25), f).await.ok().flatten() { Some((c, r)) if r == "ok" => Ok(Box::new(c)), Some((_, r)) if r == "no rotta" => Err(tr!("{0} non fa parte della rete \"{1}\": controlla che quel dispositivo sia collegato a Headscale", host, self.name)), Some((_, r)) if r == "no rete" => Err(tr!("{0}:{1} non risponde attraverso la VPN", host, port)), _ => Err(tr!("La VPN {0} non è collegata: il server Headscale non risponde", self.name)) }
+    }
 }
 
 // ---------- OpenVPN ----------

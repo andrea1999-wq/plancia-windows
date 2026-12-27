@@ -18,6 +18,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: node scripts/strumenti.mjs windows
+      - run: node test/headscale-starts.cjs
       - run: node scripts/rust-ui.mjs
       - id: app
         run: cargo build --manifest-path src-tauri/Cargo.toml

@@ -94,7 +94,7 @@ async fn serve(app: &'static App, c: TcpStream) {
     let mut path = String::new(); let Ok(Ok(mut ws)) = timeout(Duration::from_secs(15), accept_hdr_async(c, |q: &Request, r: Response| { path = q.uri().path().to_string(); Ok(r) })).await else { return };
     if let Some(t) = path.strip_prefix("/vnc/") {
         let Some((x, _)) = app.rdp.tickets.lock().unwrap().remove(t).filter(|t| t.1.elapsed().as_secs() < 60 && t.0["kind"] == "vnc") else { return }; let id = s(&x, "id"); let win = app.window_of(id);
-        let r = async { let way = Way::open(app, &win, &x).await?; let c = way.dial(s(&x, "host"), x["port"].as_u64().unwrap_or(5900) as u16).await?; let _live = Counted::new(app); pipe(&mut ws, c).await; Ok::<_, String>(()) }.await;
+        let r = async { let way = Way::open(app, &win, &x).await?; let c = way.dial(s(&x, "host"), x["port"].as_u64().unwrap_or(5900) as u16).await?; let _live = Counted::new(app); pipe(&mut ws, c, 0).await; Ok::<_, String>(()) }.await;
         if let Err(m) = r { for w in ["main".into(), format!("desk-{id}")] { app.send(&w, "vnc-error", json!({ "id": id, "message": m })) } } let _ = ws.close(None).await; return
     }
     let early = async {
@@ -128,12 +128,31 @@ async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) ->
     let chain: Vec<Vec<u8>> = sec.get_ref().1.peer_certificates().unwrap_or_default().iter().map(|c| c.to_vec()).collect(); if chain.is_empty() { return Err(tr!("Il server RDP non ha presentato un certificato")) }
     let fp = fingerprint(&chain[0]);
     if !trust(app, &win, session, &fp, &tr!("l'identità del certificato RDP")).await { return Err(tr!("Certificato di {0} non accettato", label)) }
-    ws.send(Message::binary(der::response(&answer, &chain, host))).await.map_err(|e| e.to_string())?; let _live = Counted::new(app); pipe(ws, sec).await; Ok(())
+    ws.send(Message::binary(der::response(&answer, &chain, host))).await.map_err(|e| e.to_string())?; let _live = Counted::new(app); pipe(ws, sec, 60).await; Ok(())
+}
+/// xrdp entra da solo solo se il client lo chiede (INFO_AUTOLOGON): IronRDP nel browser non lo fa e il server mostrerebbe la sua finestra, senza la password che ha già ricevuto.
+/// Accende quel segnale nel pacchetto con utente e password, se ci sono tutti e due. `true` = pacchetto trovato, non serve più cercare.
+fn autologon(d: &mut [u8]) -> bool {
+    let mut i = 0;
+    while i + 15 < d.len() && d[i] == 3 {
+        let n = u16::from_be_bytes([d[i + 2], d[i + 3]]) as usize; if n < 16 || i + n > d.len() { return false } let p = &mut d[i..i + n]; i += n; if p[4..7] != [2, 0xf0, 0x80] || p[7] != 0x64 { continue }
+        let o = if p[13] & 0x80 != 0 { 15 } else { 14 }; if p.len() < o + 22 || p[o] & 0x40 == 0 { continue } let size = |k: usize| u16::from_le_bytes([p[o + k], p[o + k + 1]]); if size(14) > 0 && size(16) > 0 { p[o + 8] |= 8 } return true
+    }
+    false
 }
 /// I due versi sono indipendenti e ognuno aspetta chi riceve: niente code senza limite.
-async fn pipe<S: AsyncRead + AsyncWrite>(ws: &mut Ws, sec: S) {
+async fn pipe<S: AsyncRead + AsyncWrite>(ws: &mut Ws, sec: S, mut logon: u8) {
     let (mut out, mut inp) = ws.split(); let (mut r, mut w) = tokio::io::split(sec);
     let down = async { let mut b = vec![0; 65536]; while let Ok(n) = r.read(&mut b).await { if n == 0 || out.send(Message::binary(b[..n].to_vec())).await.is_err() { break } } };
-    let up = async { while let Some(Ok(m)) = inp.next().await { match m { Message::Binary(d) => if w.write_all(&d).await.is_err() || w.flush().await.is_err() { break }, Message::Close(_) => break, _ => {} } } };
+    let up = async { while let Some(Ok(m)) = inp.next().await { match m { Message::Binary(d) => { let mut d = Vec::from(d); if logon > 0 { logon = if autologon(&mut d) { 0 } else { logon - 1 } } if w.write_all(&d).await.is_err() || w.flush().await.is_err() { break } } Message::Close(_) => break, _ => {} } } };
     tokio::select! { () = down => {} () = up => {} }
+}
+
+#[cfg(test)]
+#[test]
+fn accesso_da_solo() {
+    let info = |user: u16, pass: u16, big: bool| { let mut b = vec![0x64, 0, 6, 3, 0xeb, 0x70]; let mut x = vec![0x40, 0, 0, 0, 0, 0, 0, 0, 0x33, 1, 0, 0, 0, 0]; x.extend(user.to_le_bytes()); x.extend(pass.to_le_bytes()); x.extend([0; 90]); if big { b.push(0x80) } b.push(x.len() as u8); b.extend(x); let mut p = vec![3, 0]; p.extend((b.len() as u16 + 7).to_be_bytes()); p.extend([2, 0xf0, 0x80]); p.extend(b); p };
+    for big in [false, true] { let o = if big { 23 } else { 22 }; let mut p = info(12, 16, big); let was = p.clone(); assert!(autologon(&mut p)); assert_eq!(p[o], 0x3b); p[o] = 0x33; assert_eq!(p, was); let mut p = info(12, 0, big); assert!(autologon(&mut p)); assert_eq!(p, info(12, 0, big)) }
+    let mut two = [vec![3, 0, 0, 16, 2, 0xf0, 0x80, 0x38, 0, 6, 3, 0xeb, 0, 0, 0, 0], info(2, 2, false)].concat(); assert!(autologon(&mut two)); assert_eq!(two[16 + 22], 0x3b);
+    for x in [vec![], vec![0x30, 5, 1, 2], vec![3, 0, 0xff, 0xff, 2, 0xf0, 0x80, 0x64], info(2, 2, false)[..30].to_vec()] { let mut y = x.clone(); assert!(!autologon(&mut y)); assert_eq!(x, y) }
 }

@@ -6,6 +6,7 @@
     ],
     "resources": {
       "../build/linux/wireproxy/wireproxy": "wireproxy",
+      "../build/linux/headscale/plancia-headscale": "plancia-headscale",
       "../dist-rust/LICENZE.txt": "LICENZE.txt"
     },
     "linux": {

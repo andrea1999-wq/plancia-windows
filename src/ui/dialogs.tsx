@@ -8,7 +8,7 @@ import { classify, exposes } from '../shared/risk'
 import { addTab, AskQ, attempt, AuditRow, call, groupsOf, lock, lockNow, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, tinted, toast, ui, useUi, wake } from './lib'
 import { Icon, Logo } from './icons'
 import { available, type Kind, kindOf, target } from './kinds'
-import { activeSsh, importVpn, RISK } from './tools'
+import { activeSsh, importVpn, RISK, VPN_KIND } from './tools'
 import { pves } from './mon'
 import { SnapFirst } from './snapshot'
 import { getLang, LANGS, tr, trs } from '../shared/i18n'
@@ -66,7 +66,7 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
     {rdp && <Field label={tr`Risoluzione`}><select value={f.size ?? ''} onChange={e => up({ size: e.currentTarget.value })}><option value="">{tr`Automatica, segue la finestra`}</option>{RDP_SIZES.map(v => <option value={v}>{v.replace('x', ' × ')}</option>)}</select></Field>}
     {open && !f.jumpId && !f.vpnId && <p class="hint">{tr`Viaggia senza cifratura: fuori da una rete fidata usa una VPN o un server ponte.`}</p>}
     {is('mosh') && <p class="hint">{app!.platform === 'win32' ? tr`Serve mosh sul server e dentro WSL.` : <>{tr`Serve mosh sul server e su questo PC.`} {setup('mosh', 'Mosh')}</>}</p>}{is('xdmcp') && app!.platform !== 'win32' && <p class="hint">{tr`Usa Xephyr.`} {setup('xephyr', 'Xephyr')}</p>}
-    {!is('wsl', 'seriale') && <Field label="VPN" hint={f.vpnId ? tr`Plancia l'accende solo se serve e la spegne da sola` : undefined}><div class="inline"><select value={f.vpnId ?? ''} onChange={e => up({ vpnId: e.currentTarget.value })}><option value="">{tr`Nessuna`}</option>{app!.vpns.map(v => <option value={v.id}>{v.name} ({v.kind === 'wireguard' ? 'WireGuard' : 'OpenVPN'})</option>)}</select><button class="btn" onClick={() => attempt(async () => { const id = await importVpn(); if (id) up({ vpnId: id }) })}>{tr`Importa…`}</button></div></Field>}
+    {!is('wsl', 'seriale') && <Field label="VPN" hint={f.vpnId ? tr`Plancia l'accende solo se serve e la spegne da sola` : undefined}><div class="inline"><select value={f.vpnId ?? ''} onChange={e => up({ vpnId: e.currentTarget.value })}><option value="">{tr`Nessuna`}</option>{app!.vpns.map(v => <option value={v.id}>{v.name} ({VPN_KIND[v.kind]})</option>)}</select><button class="btn" onClick={() => attempt(async () => { const id = await importVpn(); if (id) up({ vpnId: id }) })}>{tr`Importa…`}</button></div></Field>}
     {!is('wsl', 'seriale', 'mosh', 'xdmcp') && <Field label={tr`Passa prima da un altro server SSH`} hint={tr`Solo se questo server si raggiunge unicamente da un altro (server ponte)`}><select value={f.jumpId ?? ''} onChange={e => up({ jumpId: e.currentTarget.value })}><option value="">{tr`No, collegati direttamente`}</option>{app!.sessions.filter(x => x.kind === 'ssh' && x.id !== s.id).map(x => <option value={x.id}>{x.name} ({x.host})</option>)}</select></Field>}
     {(ssh || rdp || is('vnc')) && <details class="more" open={!!(s.legacy || s.x11 || s.noClip || s.tmux || s.mac)}><summary>{tr`Altre opzioni`}</summary>
       {is('ssh') && <><label class="check"><input type="checkbox" checked={!!f.x11} onChange={e => up({ x11: e.currentTarget.checked })} />{tr`Mostra le finestre grafiche del server (X11)`}</label>

@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 const JARS = [
   ['com/github/mwiede/jsch/2.28.9/jsch-2.28.9.jar', 'c474d2eaebc8b7d9ff019d9bec37ede5d8d9a102ceae5fcec39b79cee0402c98'], ['org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar', '12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa'],
   ['org/bouncycastle/bctls-jdk18on/1.87/bctls-jdk18on-1.87.jar', '63319e1721859d4c97b11489457aae7823a4f88d70e49ac92058ebae04183ec7'], ['org/bouncycastle/bcutil-jdk18on/1.87/bcutil-jdk18on-1.87.jar', 'af46dd381553fdc466cd0c18f8bf2144c7dbcb7337eee3e16cab15e96613ddf0'],
@@ -21,21 +21,30 @@ async function get(url, algo, sum, file) {
 const T = 'android/strumenti', D = resolve(T)
 // Gli archivi zip li apre Python: `unzip` non c'è su tutti i sistemi.
 const apri = f => execFileSync('python3', ['-I', '-m', 'zipfile', '-e', `${T}/${f}`, T]), dentro = (f, fine) => execFileSync('python3', ['-I', '-c', 'import sys,zipfile\nz=zipfile.ZipFile(sys.argv[1])\nsys.stdout.buffer.write(z.read(next(n for n in z.namelist() if n.endswith(sys.argv[2]))))', f, fine], { maxBuffer: 1 << 28 })
-async function go(cwd, os, arch, out, pkg, ld = '') {
+async function go(cwd, os, arch, out, pkg, ld = '', tags = []) {
   const win = process.platform === 'win32'; mkdirSync(T, { recursive: true })
   if (win) await get('https://go.dev/dl/go1.27.5.windows-amd64.zip', 'sha256', 'd32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847', T + '/go.tgz')
   else await get('https://go.dev/dl/go1.27.5.linux-amd64.tar.gz', 'sha256', '174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91', T + '/go.tgz')
   if (!existsSync(T + '/go/bin')) execFileSync('tar', ['-xf', 'go.tgz'], { cwd: T })
-  execFileSync(`${D}/go/bin/go${win ? '.exe' : ''}`, ['build', '-trimpath', '-ldflags', '-s -w -buildid=' + ld, '-o', resolve(out), pkg], { cwd, stdio: 'inherit', env: { ...process.env, GOPATH: resolve(T, 'gomod'), GOCACHE: resolve(T, 'gocache'), GOTOOLCHAIN: 'local', GOFLAGS: '-modcacherw', CGO_ENABLED: '0', GOOS: os, GOARCH: arch } })
+  execFileSync(`${D}/go/bin/go${win ? '.exe' : ''}`, ['build', '-tags', tags.join(','), '-trimpath', '-ldflags', '-s -w -buildid=' + ld, '-o', resolve(out), pkg], { cwd, stdio: 'inherit', env: { ...process.env, GOPATH: resolve(T, 'gomod'), GOCACHE: resolve(T, 'gocache'), GOTOOLCHAIN: 'local', GOFLAGS: '-modcacherw', CGO_ENABLED: '0', GOOS: os, GOARCH: arch } })
 }
 // wireproxy: codice originale degli autori, compilato qui con Go e librerie aggiornate (wireproxy/go.mod, impronte in go.sum). I programmi già pronti degli autori restano indietro con le correzioni.
 async function wireproxy(os, dir) {
   const v = /windtf\/wireproxy (v\S+)/.exec(readFileSync('wireproxy/go.mod', 'utf8'))[1]; mkdirSync(dir, { recursive: true })
   await go('wireproxy', os, 'amd64', `${dir}/wireproxy${os === 'windows' ? '.exe' : ''}`, 'github.com/windtf/wireproxy/cmd/wireproxy', ` -X main.version=${v}`); writeFileSync(dir + '/LICENSE', readFileSync(`${T}/gomod/pkg/mod/github.com/windtf/wireproxy@${v}/LICENSE`)); console.log('ok', dir)
 }
+// Motore Headscale: libreria originale di Tailscale, senza le parti che qui non servono (registri, SSH, aggiornamenti, cartelle condivise…). Accanto, le licenze di tutto quello che contiene.
+const VIA = 'logtail netlog acme advertiseexitnode advertiseroutes appconnectors aws bird capture clientupdate cloud completion completion_scripts conn25 debug debugeventbus debugportmapper desktop_sessions doctor drive flashappliance identityfederation kube linkspeed linuxdnsfight networkmanager oauthkey outboundproxy portlist posture qrcodes relayserver remoteconfig resolved sdnotify serve serviceclientprefs ssh synology syslog systray taildrop tailnetlock tap tpm wakeonlan webbrowser webclient clientmetrics usermetrics c2n'.split(' ').map(x => 'ts_omit_' + x)
+async function headscale(os, arch, out, licenze) {
+  mkdirSync(dirname(out), { recursive: true }); await go('headscale', os, arch, out, '.', '', VIA)
+  const l = execFileSync(`${D}/go/bin/go${process.platform === 'win32' ? '.exe' : ''}`, ['list', '-deps', '-tags', VIA.join(','), '-f', '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}{{end}}', '.'], { cwd: 'headscale', encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, GOPATH: resolve(T, 'gomod'), GOCACHE: resolve(T, 'gocache'), GOTOOLCHAIN: 'local', GOFLAGS: '-modcacherw', CGO_ENABLED: '0', GOOS: os, GOARCH: arch } }), testi = new Map()
+  for (const r of new Set(l.split('\n').map(x => x.trim()).filter(Boolean))) { const [n, d] = r.split('\t'), f = readdirSync(d, { withFileTypes: true }).filter(f => f.isFile() && /^(licen[sc]e|notice|copying|patents)/i.test(f.name)).map(f => f.name); if (!f.length) throw new Error('Senza licenza: ' + n); for (const x of f) { const t = readFileSync(`${d}/${x}`, 'utf8').trim(); testi.set(t, [...testi.get(t) ?? [], n]) } }
+  { const t = readFileSync(`${D}/go/LICENSE`, 'utf8').trim(); testi.set(t, [...testi.get(t) ?? [], 'Go']) }
+  writeFileSync(licenze, [...testi].map(([t, n]) => `${'='.repeat(70)}\nMotore Headscale: ${[...new Set(n)].sort().join(', ')}\n\n${t}`).join('\n\n') + '\n'); console.log('ok', out)
+}
 const ci = f => existsSync(f)
-if ((all && ci('wireproxy')) || want.includes('windows')) await wireproxy('windows', 'build/wireproxy')
-if ((all && ci('wireproxy')) || want.includes('linux')) await wireproxy('linux', 'build/linux/wireproxy')
+if ((all && ci('wireproxy')) || want.includes('windows')) { await wireproxy('windows', 'build/wireproxy'); await headscale('windows', 'amd64', 'build/headscale/plancia-headscale.exe', 'build/headscale/LICENSE') }
+if ((all && ci('wireproxy')) || want.includes('linux')) { await wireproxy('linux', 'build/linux/wireproxy'); await headscale('linux', 'amd64', 'build/linux/headscale/plancia-headscale', 'build/linux/headscale/LICENSE') }
 if ((all && ci('src-tauri')) || want.includes('firma')) { mkdirSync('build/strumenti', { recursive: true }); await get('https://github.com/ebourg/jsign/releases/download/7.4/jsign-7.4.jar', 'sha256', '2abf2ade9ea322acc2d60c24794eadc465ff9380938fca4c932d09e0b25f1c28', 'build/strumenti/jsign-7.4.jar') }
 const tel = all && ci('android')
 if (tel || want.includes('android') || want.includes('jar')) { mkdirSync(T + '/jdk', { recursive: true }); for (const [p, sum] of JARS) await get('https://repo.maven.apache.org/maven2/' + p, 'sha256', sum, `${T}/${p.split('/').pop()}`) }
@@ -47,6 +56,7 @@ if (tel || want.includes('android')) {
   if (!existsSync(T + '/kotlinc/build.txt')) { await get('https://github.com/JetBrains/kotlin/releases/download/v2.5.0/kotlin-compiler-2.5.0.zip', 'sha256', 'eed3e0c994d7588d27f74e80c5623a97118006d78ed2c5bb756af97903815a27', T + '/kotlinc.zip'); apri('kotlinc.zip') }
   // Motore VPN: si compila dal nostro codice, con moduli fissati da go.sum.
   if (!existsSync(T + '/libopenvpn.so')) execFileSync('bash', ['android/vpn/openvpn.sh'], { stdio: 'inherit' })
+  if (!['so', 'txt'].every(x => existsSync(`${T}/libheadscale.${x}`))) await headscale('android', 'arm64', T + '/libheadscale.so', T + '/libheadscale.txt')
   if (!existsSync(T + '/libvpn.so')) {
     const V = 'android/vpn'; await go(V, 'linux', 'amd64', T + '/vpn-linux', '.'); await go(V, 'linux', 'amd64', T + '/rete-prova', './test'); await go(V, 'android', 'arm64', T + '/libvpn.so', '.')
   }

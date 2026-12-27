@@ -4,6 +4,7 @@ dist-test
 uscita
 build/node
 build/wireproxy
+build/headscale
 android/uscita
 android/strumenti
 android/firma

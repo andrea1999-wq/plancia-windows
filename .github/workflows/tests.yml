@@ -16,5 +16,5 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev libssl-dev > /dev/null
       - run: npm ci --ignore-scripts
       - run: node_modules/.bin/tsc -p . && npm test
-      - run: node scripts/strumenti.mjs linux && node scripts/rust-ui.mjs
+      - run: node scripts/strumenti.mjs linux && node test/headscale-starts.cjs && node scripts/rust-ui.mjs
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml

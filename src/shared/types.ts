@@ -32,8 +32,8 @@ export interface Tunnel extends Base { type: 'tunnel'; name: string; sessionId: 
 export interface Snippet extends Base { type: 'snippet'; name: string; folder: string; command: string }
 /** Sigillo del registro AI di un PC: la chiave e il punto a cui era arrivato. */
 export interface Seal extends Base { type: 'sigillo'; key: string; count: number; last: string }
-/** Profilo VPN: config contiene le chiavi e non esce mai verso l'interfaccia. split = internet fuori dalla VPN (solo OpenVPN). */
-export interface Vpn extends Base { type: 'vpn'; kind: 'wireguard' | 'openvpn'; name: string; server: string; config: string; login?: boolean; user?: string; password?: string; split?: boolean; /** Mai senza VPN, nemmeno quando il server risponde già. */ always?: boolean }
+/** Profilo VPN: config contiene le chiavi (Headscale: quella che cifra l'identità del dispositivo; password = chiave di accesso) e non esce mai verso l'interfaccia. split = internet fuori dalla VPN (solo OpenVPN). */
+export interface Vpn extends Base { type: 'vpn'; kind: 'wireguard' | 'openvpn' | 'headscale'; name: string; server: string; config: string; login?: boolean; user?: string; password?: string; split?: boolean; /** Mai senza VPN, nemmeno quando il server risponde già. */ always?: boolean }
 export interface VpnState { state: 'spenta' | 'apre' | 'accesa' | 'errore'; message?: string; uses: number }
 export type PublicVpn = Omit<Vpn, 'config' | 'password'> & { hasPassword: boolean; live: VpnState }
 /** Chiave GitHub usata fino alla 0.3.0: non serve più, resta solo negli archivi che ce l'hanno. */

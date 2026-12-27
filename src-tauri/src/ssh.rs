@@ -124,7 +124,7 @@ impl Way {
     }
     pub async fn dial(&self, host: &str, port: u16) -> Result<Boxed, String> { match &self.link { Some(l) => l.forward(host, port).await, None => first(&self.vpn, host, port).await } }
     /// Il server si raggiunge dalla rete di questo PC? Con un ponte o con WireGuard no: lì passa solo TCP aperto da Plancia.
-    pub fn system(&self) -> bool { self.link.is_none() && !matches!(self.vpn.as_ref().map(|v| &*v.route), Some(Route::Proxy(_))) }
+    pub fn system(&self) -> bool { self.link.is_none() && !matches!(self.vpn.as_ref().map(|v| &*v.route), Some(Route::Proxy(_) | Route::Mesh(_))) }
     /// La VPN è accesa da così poco che un errore può dipendere da lei.
     pub fn fresh(&self) -> bool { self.link.is_none() && matches!(self.vpn.as_ref().map(|v| &*v.route), Some(Route::System(up)) if up.elapsed() < SETTLE) }
     /// Nessun ponte e nessuna VPN.
@@ -132,7 +132,7 @@ impl Way {
 }
 fn opening(x: &Value, jump: bool, vpn: bool) { trace::note("sessione", &format!("{} {}:{}{}{}", s(x, "kind"), s(x, "host"), x["port"], if jump { ", da un ponte" } else { "" }, if vpn { ", con VPN" } else { "" })) }
 /// Primo tratto verso un server: diretto oppure dentro la VPN.
-pub async fn first(v: &Option<vpn::Use>, host: &str, port: u16) -> Result<Boxed, String> { match v.as_ref().map(|v| &*v.route) { Some(Route::Proxy(p)) => p.dial(host, port).await, Some(Route::System(up)) if up.elapsed() < SETTLE => Ok(Box::new(patient(*up, host, port).await?)), _ => Ok(Box::new(tcp(host, port).await?)) } }
+pub async fn first(v: &Option<vpn::Use>, host: &str, port: u16) -> Result<Boxed, String> { match v.as_ref().map(|v| &*v.route) { Some(Route::Proxy(p)) => p.dial(host, port).await, Some(Route::Mesh(m)) => m.dial(host, port).await, Some(Route::System(up)) if up.elapsed() < SETTLE => Ok(Box::new(patient(*up, host, port).await?)), _ => Ok(Box::new(tcp(host, port).await?)) } }
 impl Link {
     pub async fn open(app: &'static App, win: &str, session: Value, vpn: Option<&str>) -> Result<Arc<Link>, String> {
         let own = session["vpnId"].as_str().map(String::from); let mut chain = vec![session];
@@ -152,7 +152,7 @@ impl Link {
     pub async fn forward(&self, host: &str, port: u16) -> Result<Boxed, String> { forward(&self.h, host, port).await }
     pub fn has_vpn(&self) -> bool { self._vpn.is_some() }
     /// Collegato dalla rete di questo PC, senza ponti né WireGuard?
-    pub fn system(&self) -> bool { self.hops.is_empty() && !matches!(self._vpn.as_ref().map(|v| &*v.route), Some(Route::Proxy(_))) }
+    pub fn system(&self) -> bool { self.hops.is_empty() && !matches!(self._vpn.as_ref().map(|v| &*v.route), Some(Route::Proxy(_) | Route::Mesh(_))) }
     pub async fn close(&self) { bye(std::iter::once(&self.h).chain(self.hops.iter().rev()).cloned().collect()).await }
 }
 async fn forward(h: &Handle<Client>, host: &str, port: u16) -> Result<Boxed, String> {
