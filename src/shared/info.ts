@@ -5,4 +5,4 @@ import { tr } from './i18n'
 export const OWNER = di.titolare, YEAR = di.anno
 /** Pagina da cui si scarica Plancia, vuota se chi l'ha compilata non ne ha una. */
 export const HOME: string = canale.pc
-export const terms = () => tr`Si usa e si modifica gratis, anche per lavoro. Non si può rivendere. È fornita così com'è, senza garanzia.`
+export const terms = () => tr`Si usa e si modifica gratis, ma non per scopi commerciali (PolyForm Noncommercial 1.0.0). È fornita così com'è, senza garanzia.`

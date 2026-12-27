@@ -50,4 +50,4 @@ How Plancia protects your servers, and how to report a problem: [SECURITY.md](SE
 - The AI risk rating and secret masking help, but they are no guarantee: always read the command.
 
 ## Licence
-Source-available, **not** open source: free to read, build, modify, share and use, also at work. No reselling. See [LICENSE](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE): source-available, **not** open source. Free to read, build, modify, share and use for any noncommercial purpose; commercial use isn't allowed.
