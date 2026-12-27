@@ -14,8 +14,8 @@ firma
 build/linux
 src-tauri/target
 src-tauri/gen
-motore/target
-motore/android/target
+engine/target
+engine/android/target
 dist-rust
 /target
 /android/target

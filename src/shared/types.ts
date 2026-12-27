@@ -39,7 +39,7 @@ export type PublicVpn = Omit<Vpn, 'config' | 'password'> & { hasPassword: boolea
 /** Chiave GitHub usata fino alla 0.3.0: non serve più, resta solo negli archivi che ce l'hanno. */
 export interface UpdateToken extends Base { type: 'gettone'; token: string }
 /** Gruppo di server creato dall'utente: serve per tenerlo anche quando è vuoto. L'appartenenza sta in Session.folder ("Lavoro/Italia"). */
-export interface Group extends Base { type: 'gruppo'; path: string; /** Nome del colore (src/shared/colori.ts). Assente = quello del gruppo che lo contiene. */ color?: string }
+export interface Group extends Base { type: 'gruppo'; path: string; /** Nome del colore (src/shared/colors.ts). Assente = quello del gruppo che lo contiene. */ color?: string }
 export type Item = Group | Session | SshKey | HostKey | Tunnel | Snippet | Seal | UpdateToken | Vpn
 export interface Doc { items: Item[] }
 

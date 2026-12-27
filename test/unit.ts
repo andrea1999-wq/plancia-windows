@@ -1,4 +1,4 @@
-import { COLORI, tinta } from '../src/shared/colori'
+import { COLORI, tinta } from '../src/shared/colors'
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
@@ -6,12 +6,12 @@ import * as path from 'node:path'
 import { test } from 'node:test'
 import { classify, exposes, hiddenChars, redact } from '../src/shared/risk'
 import { setLang, tr } from '../src/shared/i18n'
-import { TESTI } from '../src/shared/testi'
+import { TESTI } from '../src/shared/texts'
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { createServer } from 'node:http'
 import * as net from 'node:net'
-import { fromWindows, powershell, Reader, type Stat } from '../src/shared/stato'
-import * as P from '../src/shared/pannelli'
+import { fromWindows, powershell, Reader, type Stat } from '../src/shared/status'
+import * as P from '../src/shared/panels'
 import { spawnSync } from 'node:child_process'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'plancia-t-'))
@@ -68,7 +68,7 @@ test('stato di un server: stessi conti del PC', () => {
   assert.deepEqual([v.cpu, v.per[0], v.temp, v.net.rx, v.net.name, v.host, v.io.r, v.mem.used, v.nets.length], [30, 30, 52, 2000, 'vmbr0', 'pve', 20000 * 512 / 10, 750 * 1024, 1]); assert.deepEqual(v.disks!.map(d => d.mount), ['/', '/mnt/con spazio']); assert.equal(v.disks![1].total, 90 * 1024)
   const d = new Reader('detail'); feed(d, '@@info\npage=4096\nhz=100\n@@tick\n@up 10.0 1\n@proc\n7 100 2 a (b) c\n8 0 9 x\n@@end'); const w = feed(d, '@@tick\n@up 14.0 1\n@proc\n7 300 2 a (b) c\n8 0 9 x\n@fail\nnginx.service\n@users 2\n@reboot\n@@end'); assert.deepEqual([w.top[0].cpu, w.top[0].name, w.big[0].pid, w.failed[0], w.reboot, w.users], [50, 'a (b) c', 8, 'nginx.service', true, 2])
   const x = fromWindows({ disks: { mount: 'C:', total: '100' }, temps: null, cpu: '7', nets: [{ name: 'e', rx: '5', tx: 1 }], top: [], big: [], per: 7 }); assert.deepEqual([x.disks![0].total, x.cpu, x.net.rx, x.per[0], x.temp], [100, 7, 5, 7, null])
-  const ps = powershell(fs.readFileSync('motore/dati/windows.ps1', 'utf8')); assert(ps.length < 8000); assert.equal(Buffer.from(ps.split(' ').at(-1)!, 'base64').toString('utf16le'), fs.readFileSync('motore/dati/windows.ps1', 'utf8').replace(/\r/g, '').replace(/\n$/, ''))
+  const ps = powershell(fs.readFileSync('engine/data/windows.ps1', 'utf8')); assert(ps.length < 8000); assert.equal(Buffer.from(ps.split(' ').at(-1)!, 'base64').toString('utf16le'), fs.readFileSync('engine/data/windows.ps1', 'utf8').replace(/\r/g, '').replace(/\n$/, ''))
 })
 /** Prova gli script veri con programmi finti: contano i nomi, gli argomenti e quello che si capisce dalla risposta. */
 const fake = (progs: Record<string, string>) => {

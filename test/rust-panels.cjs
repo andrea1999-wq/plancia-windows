@@ -1,5 +1,5 @@
-// Pannelli di un server (Proxmox, container, dischi), snapshot prima di un comando, terminale nei container, tmux, accensione dalla rete e Windows Hello, nella finestra vera. Il server è un sshd di questo PC con i programmi finti di finti.cjs. TMUX_USR = cartella "usr" con tmux, se qui non è installato. Solo Linux.
-const { avvia, T, kids, sleep, ok, run, x, shot, until, execFileSync, fs, os, path, assert } = require('./rust-base.cjs'), { finti } = require('./finti.cjs')
+// Pannelli di un server (Proxmox, container, dischi), snapshot prima di un comando, terminale nei container, tmux, accensione dalla rete e Windows Hello, nella finestra vera. Il server è un sshd di questo PC con i programmi finti di fakes.cjs. TMUX_USR = cartella "usr" con tmux, se qui non è installato. Solo Linux.
+const { avvia, T, kids, sleep, ok, run, x, shot, until, execFileSync, fs, os, path, assert } = require('./rust-base.cjs'), { finti } = require('./fakes.cjs')
 ;(async () => {
   let code = 0
   try {

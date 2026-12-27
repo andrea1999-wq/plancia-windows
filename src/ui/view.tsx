@@ -1,9 +1,9 @@
-import './vista.css'
+import './view.css'
 import type { ComponentChildren } from 'preact'
 import { useRef, useState } from 'preact/hooks'
 import { getLang, tr } from '../shared/i18n'
-import type { Level } from '../shared/pannelli'
-import { type Detail, KEEP, part, type Point, type Stat, STEP, type Temp } from '../shared/stato'
+import type { Level } from '../shared/panels'
+import { type Detail, KEEP, part, type Point, type Stat, STEP, type Temp } from '../shared/status'
 import { Icon } from './icons'
 
 /** Pezzi per mostrare lo stato di un server. Non sanno da dove arrivano i dati: li usano il PC e il telefono. */

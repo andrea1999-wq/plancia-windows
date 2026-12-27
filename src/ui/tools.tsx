@@ -6,7 +6,7 @@ import { Icon } from './icons'
 import { activate, addTab, attempt, call, MultiResult, on, openSession, PublicTunnel, PublicVpn, set, Snippet, tint, tinted, toast, ui, useUi } from './lib'
 import { getLang, tr } from '../shared/i18n'
 import { pves } from './mon'
-import { SnapFirst } from './prima'
+import { SnapFirst } from './snapshot'
 
 const close = () => set({ modal: null })
 export const activeSsh = () => ui.tabs.find(t => t.id === ui.active[ui.focus] && t.kind === 'ssh' && t.state === 'aperta')

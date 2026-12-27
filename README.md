@@ -39,7 +39,7 @@ The Windows installer can be built on Windows with the same command, or on Linux
 sudo apt install nsis mingw-w64 default-jre-headless && rustup target add x86_64-pc-windows-gnu   # NSIS 3.11 or newer
 npm run rust:pacchetti -- windows
 ```
-**With your own updates.** Write your public repository in `pc` inside `src/shared/canale.json`, empty `chiave`, and run `npm run chiavi`: it creates your keys in `firma/`, which git ignores, and writes the public one there. For no updates leave `pc` empty. Keep `firma/` somewhere safe: whoever has it can sign updates your PCs accept, and without it installed copies stop updating. `npm run firma -- FILE.exe` signs the installer, `scripts/schede.mjs` writes the signed update cards to put in the release next to the packages.
+**With your own updates.** Write your public repository in `pc` inside `src/shared/channel.json`, empty `chiave`, and run `npm run chiavi`: it creates your keys in `firma/`, which git ignores, and writes the public one there. For no updates leave `pc` empty. Keep `firma/` somewhere safe: whoever has it can sign updates your PCs accept, and without it installed copies stop updating. `npm run firma -- FILE.exe` signs the installer, `scripts/schede.mjs` writes the signed update cards to put in the release next to the packages.
 
 ## Security
 How Plancia protects your servers, and how to report a problem: [SECURITY.md](SECURITY.md).

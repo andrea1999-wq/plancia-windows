@@ -51,10 +51,10 @@ if (tel || want.includes('android')) {
     const V = 'android/vpn'; await go(V, 'linux', 'amd64', T + '/vpn-linux', '.'); await go(V, 'linux', 'amd64', T + '/rete-prova', './prova'); await go(V, 'android', 'arm64', T + '/libvpn.so', '.')
   }
 }
-// Robolectric e le sue librerie, per android/prove/prova.sh.
+// Robolectric e le sue librerie, per android/tests/test.sh.
 if (want.includes('prove')) {
   const R = T + '/robolectric', lista = []; for (const d of ['jar', 'lib']) mkdirSync(`${R}/${d}`, { recursive: true })
-  for (const r of readFileSync('android/prove/librerie.txt', 'utf8').trim().split('\n')) {
+  for (const r of readFileSync('android/tests/libraries.txt', 'utf8').trim().split('\n')) {
     const [sum, url] = r.split(' '), n = url.split('/').pop(), sistema = n.startsWith('android-all-'), f = `${R}/${sistema ? 'jar' : 'lib'}/${n}`; await get(url, 'sha256', sum, f); if (sistema) continue
     if (n.endsWith('.aar')) { const j = f.replace(/aar$/, 'jar'); if (!existsSync(j)) writeFileSync(j, dentro(f, 'classes.jar')); lista.push(resolve(j)) } else lista.push(resolve(f))
   }

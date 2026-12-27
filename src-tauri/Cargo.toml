@@ -9,7 +9,7 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-plancia-motore = { path = "../motore" }
+plancia-motore = { path = "../engine" }
 aes-gcm = "0.10"
 anyhow = "1"
 arboard = "3"

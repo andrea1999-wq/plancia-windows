@@ -11,7 +11,7 @@ import { kindOf, target } from './kinds'
 import { Dashboard, MonBar, useWatched } from './mon'
 import { TermView } from './term'
 import { Multi, Snippets, Tunnels, VpnView } from './tools'
-import { tinta } from '../shared/colori'
+import { tinta } from '../shared/colors'
 import { getLang, tr } from '../shared/i18n'
 
 interface Node { name: string; path: string; dirs: Map<string, Node>; items: PublicSession[] }

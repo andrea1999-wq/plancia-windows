@@ -10,10 +10,10 @@ import { Icon, Logo } from './icons'
 import { available, type Kind, kindOf, target } from './kinds'
 import { activeSsh, importVpn, RISK } from './tools'
 import { pves } from './mon'
-import { SnapFirst } from './prima'
+import { SnapFirst } from './snapshot'
 import { getLang, LANGS, tr, trs } from '../shared/i18n'
 import type { Risk } from '../shared/types'
-import { type Colore, COLORI, tinta } from '../shared/colori'
+import { type Colore, COLORI, tinta } from '../shared/colors'
 
 const close = () => set({ modal: null })
 export function Modal({ title, icon, wide, onClose = close, children, foot }: { title: string; icon?: string; wide?: boolean; onClose?: () => void; children: ComponentChildren; foot?: ComponentChildren }) {

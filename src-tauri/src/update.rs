@@ -8,7 +8,7 @@ use std::{path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, AtomicI64, O
 use tokio::io::AsyncWriteExt;
 
 /// Da dove si aggiorna questa copia. `pc`: pagina del progetto su GitHub, vuota = nessun aggiornamento. `chiave`: quella pubblica di chi firma le versioni.
-static CANALE: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../src/shared/canale.json")).expect("canale.json"));
+static CANALE: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../src/shared/channel.json")).expect("channel.json"));
 #[derive(Clone, Copy, PartialEq, Debug)] enum Kind { Exe, AppImage, Deb }
 impl Kind {
     /// Ogni tipo di installazione ha la sua scheda firmata: il nome del file impedisce di scambiarle.

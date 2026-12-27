@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { tr } from '../shared/i18n'
-import { failed, type Guest, guestName, GUESTS, guests, snapName, snapshot, type Thin, thinL } from '../shared/pannelli'
+import { failed, type Guest, guestName, GUESTS, guests, snapName, snapshot, type Thin, thinL } from '../shared/panels'
 import { Icon } from './icons'
-import type { Api } from './pannelli'
+import type { Api } from './panels'
 
 interface Found { api: Api; g: Guest; thin: Thin[]; host: string }
 /** Le macchine di tutti i Proxmox a cui si è collegati adesso. */

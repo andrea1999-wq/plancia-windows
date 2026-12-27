@@ -1,10 +1,10 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { getLang, tr } from '../shared/i18n'
-import { type Act, type Box, BOXES, boxes, boxDo, boxL, boxLogs, BOXUSE, boxUse, type Disk, DISKS, disks, dropSnap, enterBox, enterCt, failed, goodSnap, type Guest, guestName, GUESTS, guests, type Level, type Note, type Out, type Panel, power, rollback, snapName, snaps, snapshot, snapsOf, type Thin, thinL, trouble } from '../shared/pannelli'
-import { part } from '../shared/stato'
+import { type Act, type Box, BOXES, boxes, boxDo, boxL, boxLogs, BOXUSE, boxUse, type Disk, DISKS, disks, dropSnap, enterBox, enterCt, failed, goodSnap, type Guest, guestName, GUESTS, guests, type Level, type Note, type Out, type Panel, power, rollback, snapName, snaps, snapshot, snapsOf, type Thin, thinL, trouble } from '../shared/panels'
+import { part } from '../shared/status'
 import { Icon } from './icons'
-import { bytes, cpuL, deg, diskL, Flag, memL, Meter, num, pct, Row, since, tempL } from './vista'
+import { bytes, cpuL, deg, diskL, Flag, memL, Meter, num, pct, Row, since, tempL } from './view'
 
 /** Pannelli di un server. Come si legge e come si chiede conferma lo decide chi li apre: il PC e il telefono fanno in modo diverso. */
 export interface Api {

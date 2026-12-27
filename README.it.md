@@ -39,7 +39,7 @@ L'installer per Windows si crea su Windows con lo stesso comando, oppure da Linu
 sudo apt install nsis mingw-w64 default-jre-headless && rustup target add x86_64-pc-windows-gnu   # NSIS 3.11 o più nuovo
 npm run rust:pacchetti -- windows
 ```
-**Con i propri aggiornamenti.** Scrivi il tuo repository pubblico in `pc`, dentro `src/shared/canale.json`, svuota `chiave` e lancia `npm run chiavi`: crea le tue chiavi in `firma/`, che git ignora, e scrive lì quella pubblica. Per non avere aggiornamenti lascia vuoto `pc`. Tieni `firma/` al sicuro: chi ce l'ha può firmare aggiornamenti che i tuoi PC accettano, e senza le copie installate non si aggiornano più. `npm run firma -- FILE.exe` firma l'installer, `scripts/schede.mjs` scrive le schede firmate da mettere nella release accanto ai pacchetti.
+**Con i propri aggiornamenti.** Scrivi il tuo repository pubblico in `pc`, dentro `src/shared/channel.json`, svuota `chiave` e lancia `npm run chiavi`: crea le tue chiavi in `firma/`, che git ignora, e scrive lì quella pubblica. Per non avere aggiornamenti lascia vuoto `pc`. Tieni `firma/` al sicuro: chi ce l'ha può firmare aggiornamenti che i tuoi PC accettano, e senza le copie installate non si aggiornano più. `npm run firma -- FILE.exe` firma l'installer, `scripts/schede.mjs` scrive le schede firmate da mettere nella release accanto ai pacchetti.
 
 ## Sicurezza
 Come Plancia protegge i tuoi server e come segnalare un problema: [SECURITY.md](SECURITY.md#italiano).

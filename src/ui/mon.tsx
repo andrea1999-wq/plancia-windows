@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'preact/hooks'
 import { tr } from '../shared/i18n'
-import { type Panel, panels, PROBE } from '../shared/pannelli'
-import { type Detail, KEEP, part, type Point, point, type Stat } from '../shared/stato'
+import { type Panel, panels, PROBE } from '../shared/panels'
+import { type Detail, KEEP, part, type Point, point, type Stat } from '../shared/status'
 import { Icon } from './icons'
 import { activate, addTab, call, on, set, TabUi, toast, ui, useUi } from './lib'
-import { type Api, PANELS, PanelView } from './pannelli'
-import { bytes, cpuL, deg, diskL, Flag, hottest, mainDisk, memL, Meter, num, pct, since, speed, StatView, tempL } from './vista'
+import { type Api, PANELS, PanelView } from './panels'
+import { bytes, cpuL, deg, diskL, Flag, hottest, mainDisk, memL, Meter, num, pct, since, speed, StatView, tempL } from './view'
 
 interface Live { now?: Stat; none?: boolean; hist: Point[]; det?: Detail }
 

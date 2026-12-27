@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'preact/hooks'
 import type { AuditRow, MultiResult, Proposal, PublicKey, PublicSession, PublicTunnel, PublicVpn, Session, Settings, Snippet, UpdateState } from '../shared/types'
 import { kindOf, target } from './kinds'
-import { tinta } from '../shared/colori'
+import { tinta } from '../shared/colors'
 import { getLang, setLang, tr } from '../shared/i18n'
-import { mac, wakeFrom } from '../shared/pannelli'
+import { mac, wakeFrom } from '../shared/panels'
 
 export interface AppState { status: 'nuovo' | 'bloccato' | 'aperto'; sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }; settings: Settings; platform: string; lang: string; /** Sblocco con Windows Hello: "no" = non c'è. */ hello?: 'no' | 'spento' | 'acceso' | 'scaduto'; /** Parte insieme al PC. */ autostart: boolean; /** Questa volta è partita insieme al PC, ridotta a icona. */ quiet: boolean; groups: string[]; /** Colore dei gruppi che ne hanno uno. */ colors: Record<string, string>; version: string; sessions: PublicSession[]; keys: PublicKey[]; tunnels: PublicTunnel[]; snippets: Snippet[]; x11: boolean; desks: string[]; vpns: PublicVpn[]; openvpn: boolean; update: UpdateState; /** Righe del registro AI che il disco non ha ancora accettato. */ auditWaiting?: number }
 export interface AskQ { id: string; title: string; text?: string; danger?: boolean; fields?: { label: string; secret: boolean }[]; ok: string }

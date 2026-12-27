@@ -7,7 +7,7 @@ const TIPI = [[/^Plancia-Installa-(\d+\.\d+\.\d+)\.exe$/, 'aggiornamento.json'],
 export const sha = f => createHash('sha256').update(readFileSync(f)).digest('hex')
 export function schede(note, pacchetti) {
   const key = createPrivateKey(readFileSync('firma/aggiornamenti.pem')), pub = createPublicKey(key).export({ format: 'der', type: 'spki' }).toString('base64')
-  for (const f of ['src/shared/canale.json', 'android/canale.json']) if (existsSync(f) && JSON.parse(readFileSync(f, 'utf8')).chiave !== pub) throw new Error(`La chiave in firma/ non è quella scritta in ${f}`)
+  for (const f of ['src/shared/channel.json', 'android/channel.json']) if (existsSync(f) && JSON.parse(readFileSync(f, 'utf8')).chiave !== pub) throw new Error(`La chiave in firma/ non è quella scritta in ${f}`)
   return pacchetti.map(f => {
     const file = basename(f), t = TIPI.find(([re]) => re.test(file)); if (!t) throw new Error('Pacchetto sconosciuto: ' + file)
     const dati = JSON.stringify({ versione: t[0].exec(file)[1], file, byte: readFileSync(f).length, sha256: sha(f), note }), s = join(dirname(f), t[1])

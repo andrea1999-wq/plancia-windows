@@ -43,7 +43,7 @@ fn regroup(from: &str, to: &str, keep: bool) -> Result<(), String> {
     for g in old { if !next.contains(s(&g, "path")) { app().remove(s(&g, "id"))? } } Ok(())
 }
 
-/// Nomi dei colori: le tinte stanno in src/shared/colori.ts.
+/// Nomi dei colori: le tinte stanno in src/shared/colors.ts.
 const COLOURS: [&str; 8] = ["rosso", "arancio", "giallo", "verde", "acqua", "blu", "viola", "rosa"];
 /// Vuoto = nessun colore suo: prende quello del gruppo che lo contiene.
 fn colour(path: &str, c: &str) -> Result<(), String> {

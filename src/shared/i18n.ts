@@ -1,4 +1,4 @@
-import { TESTI } from './testi'
+import { TESTI } from './texts'
 
 export type Lang = 'it' | 'en' | 'de'
 export const LANGS: [Lang, string][] = [['it', 'Italiano'], ['en', 'English'], ['de', 'Deutsch']]
