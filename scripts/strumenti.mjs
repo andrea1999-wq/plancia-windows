@@ -48,7 +48,7 @@ if (tel || want.includes('android')) {
   // Motore VPN: si compila dal nostro codice, con moduli fissati da go.sum.
   if (!existsSync(T + '/libopenvpn.so')) execFileSync('bash', ['android/vpn/openvpn.sh'], { stdio: 'inherit' })
   if (!existsSync(T + '/libvpn.so')) {
-    const V = 'android/vpn'; await go(V, 'linux', 'amd64', T + '/vpn-linux', '.'); await go(V, 'linux', 'amd64', T + '/rete-prova', './prova'); await go(V, 'android', 'arm64', T + '/libvpn.so', '.')
+    const V = 'android/vpn'; await go(V, 'linux', 'amd64', T + '/vpn-linux', '.'); await go(V, 'linux', 'amd64', T + '/rete-prova', './test'); await go(V, 'android', 'arm64', T + '/libvpn.so', '.')
   }
 }
 // Robolectric e le sue librerie, per android/tests/test.sh.
