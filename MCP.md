@@ -37,6 +37,8 @@ Plancia must be open and unlocked. The server listens on `127.0.0.1` only, refus
 
 The approval card shows the prompt the command will run at, so you notice a `su` or a nested `ssh`. If the terminal changes while you read, you have to confirm again. Commands with invisible characters, tabs or shell history expansion (`!`) are refused, because they could run something other than what you read. The AI switch turns itself off after an hour without use.
 
+Programs you connect here keep their own abilities: if one can run commands on this PC, that is outside Plancia's approval. The AI panes inside Plancia start Claude Code and Codex without a local shell, file editing or web access. They get the token through an environment variable, so whatever they start themselves (hooks, other MCP servers) could use it too, but still needs your approval for every command.
+
 ---
 
 ## Italiano
@@ -58,3 +60,5 @@ I programmi AI sullo stesso PC possono lavorare nelle sessioni SSH aperte in Pla
 Plancia deve essere aperta e sbloccata. Il server ascolta solo su `127.0.0.1`, rifiuta le pagine web e usa un gettone nuovo a ogni avvio, in un file che solo il tuo utente può leggere. Quello che l'AI legge viene inviato al suo fornitore. Tutto finisce nel registro AI.
 
 La scheda di approvazione mostra il prompt su cui partirà il comando, così ti accorgi di un `su` o di un `ssh` dentro la sessione. Se il terminale cambia mentre leggi, devi confermare di nuovo. I comandi con caratteri invisibili, tabulazioni o richiami alla cronologia (`!`) vengono rifiutati: potrebbero eseguire altro rispetto a quello che leggi. L'interruttore AI si spegne da solo dopo un'ora senza uso.
+
+I programmi che colleghi qui mantengono quello che sanno già fare: se uno può eseguire comandi su questo PC, Plancia non c'entra e non chiede. I riquadri AI dentro Plancia avviano Claude Code e Codex senza comandi locali, modifiche ai file né web. Il gettone arriva loro in una variabile d'ambiente: anche quello che avviano da soli (hook, altri server MCP) potrebbe usarlo, ma ogni comando vuole comunque la tua approvazione.

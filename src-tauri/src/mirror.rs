@@ -1,5 +1,5 @@
 //! Copia invisibile di un terminale: dà all'AI testo pulito, uguale a quello sullo schermo, e capisce quando torna il prompt.
-use crate::{term::{Op, Tab}, tr};
+use crate::{risk::{dangling, recalls}, term::{Op, Tab}, tr};
 use alacritty_terminal::{event::VoidListener, grid::Dimensions, index::{Column, Line}, term::{Config, Term, TermMode, cell::Flags}, vte::ansi::Processor};
 use std::{sync::{Arc, atomic::Ordering::SeqCst}, time::{Duration, Instant}};
 
@@ -41,7 +41,18 @@ pub fn place(t: &Tab) -> String { t.mirror.as_ref().map_or_else(String::new, |m|
 /// Il terminale è fermo a un prompt vuoto, e non a una richiesta di password?
 fn at_prompt(p: &str) -> bool {
     let l = p.to_lowercase(); let secret = ["password", "passphrase", "passwort", "kennwort"].iter().any(|w| l.rfind(w).is_some_and(|i| !l[i..].contains(['$', '#', '>'])));
-    p.ends_with(['$', '#', '>', '%', '»', '❯', '➜', ')', ']']) && !secret
+    if secret { return false } let Some(end) = p.chars().last() else { return false }; let head = &p[..p.len() - end.len_utf8()]; let mark = |t: &str| t.contains(['\\', '/', '~', '@']);
+    match end {
+        '$' | '»' | '❯' | '➜' => true,
+        // "postgres=#", "postgres-#": è il cliente di un database.
+        '#' => !head.ends_with(['=', '-', '\'', '"', '(', '*']),
+        // "45%" è un avanzamento.
+        '%' => !head.split_whitespace().last().is_some_and(|w| w.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ','))),
+        // Un ">" solo è la shell che aspetta il resto di un comando; "quote>", "mysql>", "MariaDB [(none)]>" e "10.0.0.1:6379>" non sono una shell. Restano i percorsi, utente@macchina e i nomi degli apparati di rete.
+        '>' => !head.ends_with(['=', '-', '\'', '"', '(', '*', ']', '>', ' ']) && !l.starts_with("mariadb") && !l.contains("[direct") && (mark(head) || head.chars().next().is_some_and(|c| c.is_ascii_uppercase()) && !head.contains(' ')),
+        // "[root@h /etc]" sì, "[Y/n]" e "(yes/no)" no.
+        ')' | ']' => head.rfind(if end == ')' { '(' } else { '[' }).is_some_and(|i| head[i..].contains(['@', '~'])), _ => false
+    }
 }
 
 /// Scrive il comando approvato nel terminale visibile e raccoglie l'output finché torna il prompt.
@@ -49,6 +60,7 @@ fn at_prompt(p: &str) -> bool {
 pub fn begin(t: &Arc<Tab>, command: &str) -> Result<String, String> {
     // Una tabulazione nel terminale completa i nomi: partirebbe un comando diverso da quello letto.
     if command.contains('\t') { return Err(tr!("Il comando contiene tabulazioni: sostituiscile con spazi")) }
+    if recalls(command) { return Err(tr!("Nel terminale \"!\" richiama comandi già dati: mettilo fra apici singoli (') o toglilo")) } if dangling(command) { return Err(tr!("Il comando è incompleto: manca la chiusura di virgolette, di una barra in fondo o di un testo <<")) }
     if !t.alive.load(SeqCst) { return Err(tr!("La sessione è chiusa")) } let Some(m) = &t.mirror else { return Err(tr!("Sessione disconnessa")) }; if t.tmux { return Err(tr!("Questa sessione si riprende con tmux: lì dentro Plancia non vede quando un comando finisce. Per usare l'AI o l'invio a più server togli \"Riprendi se cade la linea\" dalla sessione e ricollegati")) } let mut m = m.lock().unwrap();
     if m.cap.is_some() { return Err(tr!("In questo terminale c'è già un comando in corso")) } if m.main.full_screen() { return Err(tr!("Il terminale è occupato da un programma a schermo intero (es. nano, htop)")) }
     let prompt = m.main.line(); if !at_prompt(&prompt) { return Err(tr!("Il terminale non è fermo a un prompt vuoto: finisci o annulla quello che c'è scritto")) }
@@ -72,5 +84,5 @@ mod tests { use super::*;
         for i in 0..50 { s.feed(format!("{i}\r\n").as_bytes()) } assert_eq!(s.tail(2), "48\n49"); assert!(s.tail(1000).starts_with("ciao"));
         let mut a = Screen::new(10, 4, 100); a.feed(b"utente@macchina:~$ "); assert_eq!(a.line(), "utente@macchina:~$"); let mut b = Screen::new(10, 4, 100); b.feed(a.prompt().as_bytes()); b.feed(b"ls\r\nuno\r\n"); assert_eq!(b.text(b.start()), "utente@macchina:~$ ls\nuno");
     }
-    #[test] fn prompt() { for p in ["a$", "root@x:~#", "PS C:\\>", "~ ❯"] { assert!(at_prompt(p), "{p}") } for p in ["Password:", "[sudo] password for x:", "Passphrase (a)", "> ls", "", "Kennwort>x]"] { assert!(!at_prompt(p) || p == "Kennwort>x]", "{p}") } }
+    #[test] fn prompt() { for p in ["a$", "root@x:~#", "PS C:\\>", "~ ❯", "C:\\Users\\x>", "PS /home/x>", "u@h ~>", "Switch>", "Router#", "[root@h ~]#", "mac ~ %", "[root@h etc]"] { assert!(at_prompt(p), "{p}") } for p in ["Password:", "[sudo] password for x:", "Passphrase (a)", "> ls", "", ">", ">>", ">>>", "->", "    ->", "quote>", "heredoc>", "mysql>", "MariaDB [(none)]>", "postgres=#", "postgres-#", "postgres=>", "127.0.0.1:6379>", "Continuare? [Y/n]", "(yes/no)", "45%", "(END)", "Kennwort>x]"] { assert!(!at_prompt(p) || p == "Kennwort>x]", "{p}") } }
 }

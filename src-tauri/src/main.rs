@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Plancia: comandi dell'interfaccia e finestre.
-mod ai; mod app; mod audit; mod clip; mod desk; mod exec; mod ext; mod files; mod ftp; mod guard; mod hello; mod ident; mod lines; mod mcp; mod mirror; mod moba; mod mon; mod rdp; mod s3; mod ssh; mod term; mod trace; mod tunnels; mod update; mod vpn; mod x11;
+mod ai; mod app; mod audit; mod clip; mod desk; mod exec; mod ext; mod files; mod ftp; mod guard; mod hello; mod ident; mod lines; mod mcp; mod mirror; mod moba; mod mon; #[cfg(any(windows, target_os = "linux"))] mod peer; mod rdp; mod s3; mod ssh; mod term; mod trace; mod tunnels; mod update; mod vpn; mod x11;
 use plancia_motore::{drive, i18n, risk, store, tr, vault, vpnconf};
 use app::{App, Q, defaults, invalid, test};
 use serde_json::{Value, json};
@@ -113,7 +113,9 @@ pub async fn login(a: &App, x: &Value, anonymous: bool) -> Result<(String, Strin
     Ok((user, password.unwrap_or_default()))
 }
 async fn vnc_login(win: &str, id: &str, user: bool) -> R {
-    let a = app(); let x = a.store.get_as(id, "session").filter(|x| x["kind"] == "vnc").ok_or_else(|| tr!("Sessione non trovata"))?; let mut fields = vec![(tr!("Password"), true)]; if user { fields.insert(0, (tr!("Utente"), false)) }
+    let a = app(); let x = a.store.get_as(id, "session").filter(|x| x["kind"] == "vnc").ok_or_else(|| tr!("Sessione non trovata"))?; 
+    // La password salvata esce solo adesso: il ponte ha già controllato il tipo di sicurezza e, se c'è, l'identità del server.
+    if x["password"].is_string() && (!user || !s(&x, "user").is_empty()) { return Ok(json!({ "password": x["password"], "username": x["user"] })) } let mut fields = vec![(tr!("Password"), true)]; if user { fields.insert(0, (tr!("Utente"), false)) }
     let mut r = a.ask(win, Q { title: tr!("Accesso a {0}", s(&x, "name")), fields, ok: tr!("Collegati"), ..Q::default() }).await.ok_or_else(|| tr!("Annullato"))?; let password = r.pop(); Ok(json!({ "password": password, "username": r.pop() }))
 }
 async fn rdp_start(win: &str, id: &str) -> R {
@@ -129,7 +131,7 @@ async fn rdp_start(win: &str, id: &str) -> R {
 // ---------- comandi dell'interfaccia ----------
 async fn opened() -> R { app().touch(); app().push();
     // Se il drive non risponde l'archivio di questo PC si usa lo stesso: la lettura finisce per conto suo.
-    let _ = tokio::time::timeout(Duration::from_secs(10), tokio::spawn(heavy(|| { if app().store.sync() { app().push() } audit::seal(app(), true) }))).await; tunnels::autostart(app()); tokio::spawn(app().updater.check(app(), true)); OK }
+    let _ = tokio::time::timeout(Duration::from_secs(10), tokio::spawn(heavy(|| { audit::seal(app(), true); if app().store.sync() { app().push() } }))).await; tunnels::autostart(app()); tokio::spawn(app().updater.check(app(), true)); OK }
 /// Chiude tunnel e VPN prima di uscire, e aspetta che i programmi delle VPN abbiano rimesso a posto le rotte.
 fn quit() {
     static GOING: AtomicBool = AtomicBool::new(false); if GOING.swap(true, SeqCst) { return } let p = app(); for w in p.h.webview_windows().values() { let _ = w.hide(); } mcp::stop(p); p.drops.clear(); p.tunnels.stop_all(); p.vpns.stop_all();
@@ -191,7 +193,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         // Pannelli di un server: lettura e azioni, nella connessione della scheda. "wake" accende una macchina spenta.
         "peek" => { let t = tab(&a0).ok_or_else(|| tr!("Sessione disconnessa"))?; exec::read(&t, &a1, a.get(2).and_then(Value::as_u64).unwrap_or(60)).await? }
         "act" => { let t = tab(&a0).ok_or_else(|| tr!("Sessione disconnessa"))?; exec::act(p, &t, a.get(1).unwrap_or(&Value::Null)).await? }
-        "wake" => { exec::wake(p, &a0, &a1).await?; Value::Null }
+        "wake" => { exec::wake(p, &a0).await?; Value::Null }
         "openLocal" => { let (c, r) = size(a, 1); term::open_local(p, a0, c, r, arg(a, 3))?; Value::Null }
         "openAgent" => { let (c, r) = size(a, 2); ai::open(p, a0, &a1, c, r).await?; Value::Null }
         "write" => { if let Some(t) = tab(&a0) && !t.send(Op::Write(a1.into_bytes())) && t.alive.load(SeqCst) { p.send("main", "notice", json!({ "message": tr!("{0} non sta ricevendo: il testo incollato non è partito", t.name), "bad": true })) } Value::Null }
@@ -200,7 +202,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "openSession" => { let (c, r) = size(a, 2); lines::open(p, a0, &a1, c, r).await?; Value::Null } "openFiles" => { term::open_files(p, a0, &a1).await?; Value::Null } "openExternal" => { ext::open(p, &a0).await?; Value::Null }
         "serialPorts" => json!(heavy(lines::ports).await), "wslList" => json!(lines::distros().await),
         "rdp" => rdp_start(win, &a0).await?,
-        "vnc" => { let x = p.store.get_as(&a0, "session").filter(|x| x["kind"] == "vnc").ok_or_else(|| tr!("Sessione non trovata"))?; let (user, password) = (x["user"].clone(), x["password"].clone()); let (url, token) = rdp::ticket(p, x).await?; json!({ "url": format!("{url}vnc/{token}"), "user": user, "password": password }) }
+        "vnc" => { let x = p.store.get_as(&a0, "session").filter(|x| x["kind"] == "vnc").ok_or_else(|| tr!("Sessione non trovata"))?; let (url, token) = rdp::ticket(p, x).await?; json!({ "url": format!("{url}vnc/{token}") }) }
         "vncTrust" => { let x = p.store.get_as(&a0, "session").ok_or_else(|| tr!("Sessione non trovata"))?; json!(ssh::trust(p, win, &x, &rdp::fingerprint(a1.as_bytes()), &tr!("la chiave del server VNC")).await) }
         "vncCopy" => { if shares(&a0) && a1.len() < 5 << 20 { heavy(move || clip::with(|c| c.set_text(a1))).await; } Value::Null } "vncPaste" => if !shares(&a0) { Value::Null } else { json!(heavy(|| clip::with(|c| c.get_text())).await.filter(|t| t.len() < 1 << 20)) },
         "clipGet" | "clipSet" if !shares(&a0) => Value::Null,
@@ -234,7 +236,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
             t.used.store(vault::now(), SeqCst); t.ai.store(on, SeqCst); json!(on) }
         "decide" => { ai::decide(p, &a0, a.get(1).unwrap_or(&Value::Null)).await?; Value::Null }
         "licenses" => { use tauri::Manager; let f = p.h.path().resource_dir().unwrap_or_default().join("LICENZE.txt"); json!(std::fs::read_to_string(f).map_err(|_| tr!("Il file delle licenze non c'è in questa installazione"))?) }
-        "audit" => { let mut l = p.audit.rows(); l.reverse(); l.truncate(1000); json!({ "rows": l, "broken": p.audit.verify(), "waiting": p.audit.waiting() }) }
+        "audit" => { let mut l = p.audit.rows(); l.reverse(); l.truncate(1000); json!({ "rows": l, "broken": p.audit.verify(), "lost": p.audit.lost(), "waiting": p.audit.waiting() }) }
         "auditExport" => { let Some(f) = save_as(format!("registro-ai-{}.csv", store::day(vault::now())), None).await else { return Ok(json!(false)) }; store::write_private(&f, p.audit.csv().as_bytes()).map_err(|e| e.to_string())?; json!(true) }
         _ if m.starts_with("sftp") => sftp(&m[4..], &a0, &a1, a).await?,
         "testImport" if test("PLANCIA_TEST").is_some() => moba::import(p, Path::new(&a0))?, "testVpn" if test("PLANCIA_TEST").is_some() => vpn_import(Path::new(&a0))?,

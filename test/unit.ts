@@ -4,7 +4,7 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { test } from 'node:test'
-import { classify, exposes, hiddenChars, redact } from '../src/shared/risk'
+import { classify, exposes, hiddenChars, lookalikes, redact } from '../src/shared/risk'
 import { setLang, tr } from '../src/shared/i18n'
 import { TESTI } from '../src/shared/texts'
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
@@ -32,6 +32,8 @@ test('misure con unità', () => {
 })
 test('caratteri nascosti e segreti', () => {
   assert(hiddenChars('ls ‮ fr mr')); assert(hiddenChars('ls\rrm x')); assert(hiddenChars('l​s')); assert(!hiddenChars('cat <<E\nciao è €\n\tx\nE'))
+  // Una "а" cirillica o un trattino lungo sembrano quelli normali; accenti, euro e disegni no.
+  assert.deepEqual([lookalikes('rm /srv/dаti'), lookalikes('ls –la'), lookalikes('echo "è già € → ✔"')], [['а'], ['–'], []])
   const r = redact('DB_PASSWORD=pippo123\n"api_key": "abc def"\nAuthorization: Bearer abcdefghijklmnop\nhttps://u:pw1234@host/\nutente=mario')
   for (const x of ['pippo123', 'abc def', 'abcdefghijklmnop', 'pw1234']) assert(!r.includes(x), x); assert(r.includes('utente=mario'))
 })

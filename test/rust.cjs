@@ -34,7 +34,7 @@ const { avvia, T, SHOTS, D, WIN, kids, sleep, ok, run, x, shot, until, execFileS
 
     if (process.env.RDP !== '0') {
       await val('sessionSave', { kind: 'rdp', name: 'Scrivania', folder: '', host: '127.0.0.1', port: 3389, user: process.env.RDP_USER || 'nessuno', password: process.env.RDP_PASS || 'x' }); await open('Scrivania'); const id = (await val('state')).sessions.find(s => s.name === 'Scrivania').id, W = 'desk-' + id
-      await until(() => has('Prima connessione a 127.0.0.1:3389', W), 'certificato RDP', 30000); shot('05-certificato'); await click('Mi fido, continua', W)
+      await until(() => has('Prima connessione a 127.0.0.1:3389', W), 'certificato RDP', 30000); shot('05-certificato'); await click('Mi fido, continua', W); if (!WIN) { await until(() => has('Collegarsi a Scrivania senza NLA?', W), 'avviso senza NLA'); await click('Continua lo stesso', W); ok('xrdp senza NLA: avvisa prima di mandare la password') }
       const px = await until(() => ev('() => { const e = document.querySelector("iron-remote-desktop"), c = (e?.shadowRoot ?? e)?.querySelector("canvas"); return c && c.width > 300 && document.querySelector(".rdp-inline button:not([disabled])") ? [c.width, c.height] : null }', [], W), 'desktop remoto', 40000); await sleep(2500); shot('06-rdp'); ok('RDP in finestra propria: ' + px.join(' × '))
       assert.match(await ev('async () => (await window.plancia.call("sessionDelete", "x")).error', [], W), /Non consentito/); ok('la finestra RDP non può usare altri comandi')
       await val('deskOpen', id); await ev('i => { window.plancia.call("deskCommand", i, "chiudi") }', [id], W).catch(() => { }); await until(async () => !(await val('state')).desks.length, 'finestra chiusa'); ok('finestra RDP chiusa')

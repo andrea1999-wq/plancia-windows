@@ -1,5 +1,5 @@
 //! Ponte locale tra la finestra (IronRDP, noVNC) e il server RDP o VNC. Ascolta solo su 127.0.0.1 e vuole un biglietto monouso.
-use crate::{app::App, ssh::{Boxed, Way, s, trust}, tr, trace, vault};
+use crate::{app::App, ident, ssh::{Boxed, Way, s, trust}, tr, trace, vault};
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -65,6 +65,13 @@ pub async fn tls(c: Arc<ClientConfig>, raw: Boxed, host: &str) -> std::io::Resul
 pub fn fingerprint(cert: &[u8]) -> String { format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(cert))) }
 /// Impronta del certificato presentato dal server.
 pub fn print(t: &TlsStream<Boxed>) -> Option<String> { t.get_ref().1.peer_certificates().and_then(|c| c.first()).map(|c| fingerprint(c)) }
+pub type Chain = Vec<CertificateDer<'static>>;
+pub fn chain(t: &TlsStream<Boxed>) -> Chain { t.get_ref().1.peer_certificates().unwrap_or_default().iter().map(|c| c.clone().into_owned()).collect() }
+/// Il certificato vale come in un browser: autorità conosciuta dal sistema, intestato a quel nome, non scaduto?
+pub async fn public(chain: Chain, host: &str) -> bool {
+    let Ok(name) = ServerName::try_from(host.trim_matches(['[', ']']).to_string()) else { return false }; if chain.is_empty() { return false }
+    crate::heavy(move || rustls_platform_verifier::Verifier::new(Arc::new(ring::default_provider())).is_ok_and(|v| v.verify_server_cert(&chain[0], &chain[1..], &name, &[], UnixTime::now()).is_ok())).await
+}
 async fn tpkt(r: &mut Boxed) -> Result<Vec<u8>, String> {
     let f = async {
         let shut = |_| tr!("Il server RDP ha chiuso la connessione"); let mut b = vec![0; 4]; r.read_exact(&mut b).await.map_err(shut)?;
@@ -94,7 +101,7 @@ async fn serve(app: &'static App, c: TcpStream) {
     let mut path = String::new(); let Ok(Ok(mut ws)) = timeout(Duration::from_secs(15), accept_hdr_async(c, |q: &Request, r: Response| { path = q.uri().path().to_string(); Ok(r) })).await else { return };
     if let Some(t) = path.strip_prefix("/vnc/") {
         let Some((x, _)) = app.rdp.tickets.lock().unwrap().remove(t).filter(|t| t.1.elapsed().as_secs() < 60 && t.0["kind"] == "vnc") else { return }; let id = s(&x, "id"); let win = app.window_of(id);
-        let r = async { let way = Way::open(app, &win, &x).await?; let c = way.dial(s(&x, "host"), x["port"].as_u64().unwrap_or(5900) as u16).await?; let _live = Counted::new(app); pipe(&mut ws, c, 0).await; Ok::<_, String>(()) }.await;
+        let r = async { let way = Way::open(app, &win, &x).await?; let mut c = way.dial(s(&x, "host"), x["port"].as_u64().unwrap_or(5900) as u16).await?; rfb(app, &win, &x, &mut ws, &mut c).await?; let _live = Counted::new(app); pipe(&mut ws, c, 0).await; Ok::<_, String>(()) }.await;
         if let Err(m) = r { for w in ["main".into(), format!("desk-{id}")] { app.send(&w, "vnc-error", json!({ "id": id, "message": m })) } } let _ = ws.close(None).await; return
     }
     let early = async {
@@ -106,6 +113,25 @@ async fn serve(app: &'static App, c: TcpStream) {
     let Some((session, _)) = app.rdp.tickets.lock().unwrap().remove(&r.auth).filter(|t| t.1.elapsed().as_secs() < 60 && !r.x224.is_empty()) else { return };
     if let Err(m) = bridge(app, &mut ws, &session, &r.x224).await { let id = s(&session, "id"); for w in ["main".into(), format!("desk-{id}")] { app.send(&w, "rdp-error", json!({ "id": id, "message": m })) } let _ = ws.send(Message::binary(der::failure(1, None))).await; }
     let _ = ws.close(None).await;
+}
+/// Il tipo di sicurezza migliore fra quelli del server, che conosca anche noVNC. L'ordine lo decide Plancia: chi si mette in mezzo non può scegliere quello che fa uscire la password.
+/// 6 = RA2 (cifrato, con identità) · 30 e 113 = Apple e Windows, con utente · 2 = password VNC · 1 = nessuna · 16, 19, 22 = possono mandare la password in chiaro.
+fn best(types: &[u8], user: bool) -> Option<u8> { (if user { [6, 30, 113, 2, 1, 16, 19, 22] } else { [6, 2, 30, 113, 1, 16, 19, 22] }).into_iter().find(|t| types.contains(t)) }
+/// Inizio del dialogo VNC: legge quali tipi di sicurezza offre il server e alla finestra ne lascia vedere uno solo.
+async fn rfb(app: &App, win: &str, x: &Value, ws: &mut Ws, c: &mut Boxed) -> Result<(), String> {
+    let shut = |_| tr!("Il server VNC ha chiuso la connessione"); let gone = || tr!("Connessione interrotta"); let slow = |_| tr!("Il server VNC non risponde"); let wait = Duration::from_secs(20);
+    let mut hello = [0; 12]; timeout(wait, c.read_exact(&mut hello)).await.map_err(slow)?.map_err(shut)?; if !hello.starts_with(b"RFB ") { return Err(tr!("Su questa porta non risponde un server VNC")) } ws.send(Message::binary(hello.to_vec())).await.map_err(|_| gone())?;
+    let mut mine = vec![]; while mine.len() < 12 { match timeout(wait, ws.next()).await { Ok(Some(Ok(Message::Binary(d)))) => mine.extend_from_slice(&d), Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {} _ => return Err(gone()) } } c.write_all(&mine).await.map_err(shut)?; c.flush().await.map_err(shut)?;
+    // Con la versione 3.3 il tipo lo impone il server; dalla 3.7 manda un elenco.
+    let old = &mine[4..11] == b"003.003"; let mut head = vec![0; if old { 4 } else { 1 }]; timeout(wait, c.read_exact(&mut head)).await.map_err(slow)?.map_err(shut)?; let types = if old { vec![u8::try_from(u32::from_be_bytes([head[0], head[1], head[2], head[3]])).unwrap_or(255)] } else { let mut l = vec![0; head[0] as usize]; timeout(wait, c.read_exact(&mut l)).await.map_err(slow)?.map_err(shut)?; l };
+    // Zero = il server rifiuta e subito dopo dice perché.
+    if types.is_empty() || old && types[0] == 0 { return ws.send(Message::binary(head)).await.map_err(|_| gone()) }
+    let Some(pick) = best(&types, !s(x, "user").is_empty()) else { return Err(tr!("Il server VNC usa un tipo di sicurezza che Plancia non conosce ({0})", types.iter().map(u8::to_string).collect::<Vec<_>>().join(", "))) };
+    if pick != 6 && ident::known(app, x).is_some() { return Err(tr!("{0} prima cifrava la connessione e si faceva riconoscere, adesso no: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, crea di nuovo la sessione.", s(x, "name"))) }
+    if matches!(pick, 16 | 19 | 22) && ident::level(app, x).as_deref() != Some("chiaro") {
+        if !app.confirm_in(win, tr!("Mandare la password a {0} senza cifratura?", s(x, "name")), tr!("Questo server VNC può ricevere utente e password solo in chiaro: chi sta sulla stessa rete può leggerli, e non si può sapere se risponde davvero lui. Continua solo dentro una VPN, attraverso un server ponte o in una rete di cui ti fidi."), tr!("Continua lo stesso"), true).await { return Err(tr!("Annullato")) } ident::set_level(app, x, "chiaro")
+    }
+    ws.send(Message::binary(if old { head } else { vec![1, pick] })).await.map_err(|_| gone())
 }
 /// Impronta del certificato di un server RDP, senza accedere.
 pub async fn identity(mut raw: Boxed, host: &str) -> Option<String> {
@@ -120,7 +146,7 @@ async fn hello(mut raw: Boxed, host: &str, x224: &[u8]) -> Result<(Vec<u8>, Opti
 async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) -> Result<(), String> {
     let (host, port, win) = (s(session, "host"), session["port"].as_u64().unwrap_or(3389) as u16, app.window_of(s(session, "id"))); let label = format!("{host}:{port}");
     let way = Way::open(app, &win, session).await?;
-    let (answer, sec) = loop { let raw = way.dial(host, port).await?; match hello(raw, host, x224).await { Ok(x) => break x, Err(e) => { trace::note("rdp", &format!("{label}: {e}")); if !way.fresh() { return Err(e) } tokio::time::sleep(Duration::from_secs(1)).await } } };
+    let (answer, sec) = loop { let raw = way.dial(host, port).await?; match hello(raw, host, &plancia_motore::x224::anonymous(x224)).await { Ok(x) => break x, Err(e) => { trace::note("rdp", &format!("{label}: {e}")); if !way.fresh() { return Err(e) } tokio::time::sleep(Duration::from_secs(1)).await } } };
     // Byte 11: 2 = il server accetta TLS/NLA, 3 = rifiuto. Senza risposta il server parla solo la vecchia cifratura RDP.
     if answer[11] == 3 { let _ = ws.send(Message::binary(der::failure(2, Some(&answer)))).await; return Err(tr!("Il server ha rifiutato il tipo di sicurezza richiesto")) }
     if answer[11] != 2 || answer[15..19] == [0; 4] { return Err(tr!("Il server offre solo la vecchia sicurezza RDP senza TLS: attiva TLS o NLA sul server")) }
@@ -128,6 +154,11 @@ async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) ->
     let chain: Vec<Vec<u8>> = sec.get_ref().1.peer_certificates().unwrap_or_default().iter().map(|c| c.to_vec()).collect(); if chain.is_empty() { return Err(tr!("Il server RDP non ha presentato un certificato")) }
     let fp = fingerprint(&chain[0]);
     if !trust(app, &win, session, &fp, &tr!("l'identità del certificato RDP")).await { return Err(tr!("Certificato di {0} non accettato", label)) }
+    // Senza NLA la password arriva leggibile a chi risponde: chi si mette in mezzo potrebbe togliere NLA dalla scelta proprio per questo.
+    if matches!(u32::from_le_bytes([answer[15], answer[16], answer[17], answer[18]]), 2 | 8) { ident::set_level(app, session, "nla") } else { match ident::level(app, session).as_deref() {
+        Some("tls") => {} Some("nla") => return Err(tr!("{0} prima proteggeva la password con NLA e adesso dice di non saperlo fare: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, crea di nuovo la sessione.", s(session, "name"))),
+        _ => { if !app.confirm_in(&win, tr!("Collegarsi a {0} senza NLA?", s(session, "name")), tr!("Questo server non usa NLA (autenticazione a livello di rete): la tua password arriva leggibile a chi risponde. È normale con xrdp su Linux. Con un server Windows no: annulla e controlla."), tr!("Continua lo stesso"), true).await { return Err(tr!("Annullato")) } ident::set_level(app, session, "tls") }
+    } }
     ws.send(Message::binary(der::response(&answer, &chain, host))).await.map_err(|e| e.to_string())?; let _live = Counted::new(app); pipe(ws, sec, 60).await; Ok(())
 }
 /// xrdp entra da solo solo se il client lo chiede (INFO_AUTOLOGON): IronRDP nel browser non lo fa e il server mostrerebbe la sua finestra, senza la password che ha già ricevuto.
@@ -148,6 +179,11 @@ async fn pipe<S: AsyncRead + AsyncWrite>(ws: &mut Ws, sec: S, mut logon: u8) {
     tokio::select! { () = down => {} () = up => {} }
 }
 
+#[cfg(test)]
+#[test]
+fn scelte_prudenti() {
+    assert_eq!((best(&[19, 2, 6], false), best(&[19, 2], false), best(&[2, 30], true), best(&[2, 30], false), best(&[19], true), best(&[5, 129], true)), (Some(6), Some(2), Some(30), Some(2), Some(19), None));
+}
 #[cfg(test)]
 #[test]
 fn accesso_da_solo() {

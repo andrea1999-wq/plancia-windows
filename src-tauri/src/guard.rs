@@ -1,8 +1,13 @@
 //! Il PC è bloccato? Serve per bloccare anche Plancia.
 #[cfg(target_os = "linux")]
 pub fn locked() -> bool {
-    use std::sync::OnceLock; use zbus::blocking::{Connection, Proxy}; static P: OnceLock<Option<Proxy<'static>>> = OnceLock::new();
-    P.get_or_init(|| Proxy::new(&Connection::system().ok()?, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session").ok()).as_ref().is_some_and(|p| p.get_property::<bool>("LockedHint").unwrap_or(false))
+    use std::sync::Mutex; use zbus::{Connection, Proxy, proxy::{Builder, CacheProperties}}; static P: Mutex<Option<Proxy<'static>>> = Mutex::new(None);
+    // Si chiede ogni volta al sistema e, se il collegamento è caduto, la volta dopo se ne apre uno nuovo: un valore vecchio lascerebbe Plancia aperta a PC bloccato.
+    let mut p = P.lock().unwrap(); let r = zbus::block_on(async {
+        if p.is_none() { *p = Some(Builder::<Proxy>::new(&Connection::system().await?).destination("org.freedesktop.login1").path("/org/freedesktop/login1/session/auto").interface("org.freedesktop.login1.Session").cache_properties(CacheProperties::No).build().await?) }
+        p.as_ref().unwrap().get_property::<bool>("LockedHint").await
+    });
+    r.unwrap_or_else(|_| { *p = None; false })
 }
 #[cfg(windows)]
 pub fn locked() -> bool {

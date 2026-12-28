@@ -45,6 +45,9 @@ func die(why string, err error) {
 	os.Exit(1)
 }
 
+// loopback: senza cifratura solo su questo stesso computer (le prove).
+func loopback(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }
+
 func main() {
 	in, set := bufio.NewReader(os.Stdin), map[string][]string{}
 	for {
@@ -68,7 +71,7 @@ func main() {
 	}
 	secret, err := hex.DecodeString(one("secret"))
 	u, bad := url.Parse(one("server"))
-	if err != nil || len(secret) != 32 || len(one("token")) < 32 || one("dir") == "" || bad != nil || u.Host == "" || u.Scheme != "https" && u.Scheme != "http" {
+	if err != nil || len(secret) != 32 || len(one("token")) < 32 || one("dir") == "" || bad != nil || u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
 		die("configurazione", nil)
 	}
 	// Niente registri tecnici mandati a Tailscale.

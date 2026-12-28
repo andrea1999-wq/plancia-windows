@@ -5,7 +5,7 @@ import { tr } from './i18n'
  * Girano nella connessione SSH già aperta, fuori dal terminale: sul server non si installa niente.
  */
 export interface Out { code: number | null; out: string; err: string }
-/** Un'azione che cambia qualcosa. `cmd` è la parte che conta, da mostrare e da scrivere nel registro; `script` è quello che parte davvero e la contiene. */
+/** Un'azione che cambia qualcosa. `cmd` è la parte che conta, da mostrare e da scrivere nel registro; `script` è quello che parte davvero e la contiene: su PC lo ricostruisce il motore da `cmd` (scripts/rust-ui.mjs), quello che arriva da qui non conta. */
 export interface Act { cmd: string; script: string; /** Descrizione per il registro. */ log: string; title?: string; text?: string; ok?: string; danger?: boolean; secs?: number }
 export type Level = '' | 'warn' | 'bad'
 export type Panel = 'pve' | 'docker' | 'dischi'
@@ -150,3 +150,6 @@ if command -v wakeonlan >/dev/null 2>&1; then wakeonlan "$m"; elif command -v py
 b=bytes.fromhex("ff"*6+sys.argv[1].replace(":","")*16); s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET,socket.SO_BROADCAST,1); s.sendto(b,("255.255.255.255",9))' "$m"
 elif command -v perl >/dev/null 2>&1; then perl -MSocket -e '$h=$ARGV[0]; $h=~s/://g; socket(S,PF_INET,SOCK_DGRAM,17) or die $!; setsockopt(S,SOL_SOCKET,SO_BROADCAST,1); send(S,(chr(255)x6).(pack("H*",$h)x16),0,sockaddr_in(9,INADDR_BROADCAST)) or die $!' "$m"
 elif command -v etherwake >/dev/null 2>&1; then $R etherwake "$m"; else echo 'serve wakeonlan, python3 o perl' >&2; return 127; fi`)
+
+/** Gli stessi modelli per il motore in Rust: `cmd` (o l'indirizzo MAC) va al posto di "@@QUI@@". */
+export const models = () => ({ task: task('@@QUI@@'), docker: script('@@QUI@@', DOCKER), wake: wakeFrom('@@QUI@@') })

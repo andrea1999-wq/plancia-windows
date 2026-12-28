@@ -41,7 +41,8 @@ impl App {
         if self.h.get_webview_window(win).is_none() || self.h.emit_to(win, "plancia", json!(["ask", v])).is_err() { return None }
         tokio::time::timeout(PATIENCE, rx).await.ok()?.ok().flatten()
     }
-    pub async fn confirm(&self, title: String, text: String, ok: String, danger: bool) -> bool { self.ask("main", Q { title, text: Some(text), ok, danger, ..Q::default() }).await.is_some() }
+    pub async fn confirm(&self, title: String, text: String, ok: String, danger: bool) -> bool { self.confirm_in("main", title, text, ok, danger).await }
+    pub async fn confirm_in(&self, win: &str, title: String, text: String, ok: String, danger: bool) -> bool { self.ask(win, Q { title, text: Some(text), ok, danger, ..Q::default() }).await.is_some() }
     pub fn answer(&self, win: &str, id: &str, v: Option<Vec<String>>) { let mut a = self.asks.lock().unwrap(); if a.get(id).is_some_and(|x| x.1 == win) { let _ = a.remove(id).unwrap().0.send(v); } }
     pub fn drop_asks(&self, win: Option<&str>) { self.asks.lock().unwrap().retain(|_, x| win.is_some_and(|w| w != x.1)) }
 

@@ -4,7 +4,7 @@ import { oneDark } from '@codemirror/theme-one-dark'
 import { basicSetup, EditorView } from 'codemirror'
 import { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { classify, exposes } from '../shared/risk'
+import { classify, lookalikes, exposes } from '../shared/risk'
 import { addTab, AskQ, attempt, AuditRow, call, groupsOf, lock, lockNow, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, tinted, toast, ui, useUi, wake } from './lib'
 import { Icon, Logo } from './icons'
 import { available, type Kind, kindOf, target } from './kinds'
@@ -93,7 +93,7 @@ export function GroupEditor({ path, parent = '' }: { path: string; parent?: stri
 }
 function Updates() {
   const { app } = useUi(), a = app!.update
-  const text = a.state === 'cerca' ? tr`Cerco…` : a.state === 'aggiornata' ? tr`Hai l'ultima versione.` : a.state === 'disponibile' ? tr`È pronta la ${a.version}.` : a.state === 'scarica' ? tr`Scarico la ${a.version}: ${a.percent}%. Poi Plancia si chiude e si riapre da sola.` : a.state === 'errore' ? '' : tr`Cerca versioni nuove su GitHub ogni 6 ore.`
+  const text = a.state === 'cerca' ? tr`Cerco…` : a.state === 'aggiornata' ? a.day ? tr`Hai l'ultima versione, uscita il ${new Date(a.day).toLocaleDateString(getLang())}.` : tr`Hai l'ultima versione.` : a.state === 'disponibile' ? tr`È pronta la ${a.version}.` : a.state === 'scarica' ? tr`Scarico la ${a.version}: ${a.percent}%. Poi Plancia si chiude e si riapre da sola.` : a.state === 'errore' ? '' : tr`Cerca versioni nuove su GitHub ogni 6 ore.`
   return <><h3>{tr`Aggiornamenti`}</h3><div class="set"><div><b>Plancia {app!.version}</b><p>{text}</p>{a.message && <p class="err">{a.message}</p>}</div>
     <div class="inline">{a.state === 'disponibile' ? <button class="btn main" onClick={() => attempt(() => call('updateInstall'))}>{tr`Aggiorna`}</button> : <button class="btn" disabled={a.state === 'cerca' || a.state === 'scarica'} onClick={() => attempt(() => call('updateCheck'))}>{tr`Cerca ora`}</button>}</div></div>
     {a.state === 'disponibile' && a.notes && <p class="pre muted notes">{a.notes}</p>}
@@ -136,7 +136,7 @@ export function Settings() {
 }
 
 /** Il registro resta scritto in italiano: si traduce solo a schermo. */
-const logged = (s: string) => { const n = /^(?:invio a )?(\d+) (server|righe)$/.exec(s); return n ? n[2] === 'server' ? tr`invio a ${n[1]} server` : tr`${n[1]} righe` : trs(s) }
+const logged = (s: string) => { const n = /^(?:invio a )?(\d+) (server|righe)$/.exec(s), perse = /^(\d+) righe non verificabili$/.exec(s); return perse ? tr`${perse[1]} righe non verificabili` : n ? n[2] === 'server' ? tr`invio a ${n[1]} server` : tr`${n[1]} righe` : trs(s) }
 /** Salva in un file quello che serve per capire un guasto. */
 export const LogButton = () => <button class="btn" onClick={saveLog}>{tr`Raccogli log`}</button>
 export function InfoView() {
@@ -151,10 +151,10 @@ export function InfoView() {
 }
 
 export function AuditView() {
-  const [d, setD] = useState<{ rows: AuditRow[]; broken: number; waiting: number } | null>(null), [q, setQ] = useState('')
+  const [d, setD] = useState<{ rows: AuditRow[]; broken: number; lost: number; waiting: number } | null>(null), [q, setQ] = useState('')
   useEffect(() => { void attempt(async () => setD(await call('audit'))) }, [])
   const rows = d?.rows.filter(r => !q || JSON.stringify(r).toLowerCase().includes(q.toLowerCase()))
-  return <Modal title={tr`Registro AI`} icon="list" wide foot={<><span class={'muted' + (d && d.broken >= 0 ? ' red-t' : '')}>{!d ? '' : d.broken < 0 ? tr`Registro integro` : tr`Registro alterato dalla riga ${d.broken + 1}`}</span>{!!d?.waiting && <span class="red-t">{tr`${d.waiting} righe solo in memoria: il disco non le accetta`}</span>}<span class="grow" /><button class="btn" onClick={() => attempt(async () => { if (await call('auditExport')) toast(tr`Registro esportato`) })}>{tr`Esporta per Excel`}</button></>}>
+  return <Modal title={tr`Registro AI`} icon="list" wide foot={<><span class={'muted' + (d && d.broken >= 0 ? ' red-t' : '')}>{!d ? '' : d.broken < 0 ? tr`Registro integro` : tr`Registro alterato dalla riga ${d.broken + 1}`}</span>{!!d?.lost && <span class="red-t">{tr`Le prime ${d.lost} righe non sono verificabili: il loro sigillo è sparito`}</span>}{!!d?.waiting && <span class="red-t">{tr`${d.waiting} righe solo in memoria: il disco non le accetta`}</span>}<span class="grow" /><button class="btn" onClick={() => attempt(async () => { if (await call('auditExport')) toast(tr`Registro esportato`) })}>{tr`Esporta per Excel`}</button></>}>
     <input class="filter" placeholder={tr`Filtra per server, comando, data…`} value={q} onInput={e => setQ(e.currentTarget.value)} />
     <div class="audit">{rows?.map(r => <div class="arow" key={r.hash}><time>{new Date(r.at).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'medium' })}</time><div><p><b>{logged(r.action)}</b> · {trs(r.client)} · {r.host}{r.risk && <span class={'risk ' + r.risk}>{RISK()[r.risk as Risk] ?? r.risk}</span>}</p>{r.command && <code>{r.command}</code>}{(r.reason || r.outcome) && <small>{[r.reason, r.outcome && logged(r.outcome)].filter(Boolean).join(' · ')}</small>}</div></div>)}{rows && !rows.length && <p class="empty">{tr`Ancora nessuna attività dell'AI.`}</p>}</div>
   </Modal>
@@ -194,14 +194,14 @@ export function ProposalCard({ p }: { p: Proposal }) {
   // Se l'elenco si muove mentre stai cliccando, il clic non deve approvare la proposta sbagliata.
   const all = useUi().proposals.map(x => x.id + x.place).join(); useEffect(() => { setArmed(false); const t = setTimeout(() => setArmed(true), 800); return () => clearTimeout(t) }, [all])
   const deny = <>{note !== null && <input class="note" autoFocus placeholder={tr`Perché no? (facoltativo, Invio per rifiutare)`} value={note} onInput={e => setNote(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter') void send({ approve: false, note }) }} />}</>, no = <button class="btn" disabled={busy} onClick={() => note === null ? setNote('') : send({ approve: false, note })}>{tr`Rifiuta`}</button>
-  const leaks = exposes(cmd), risk = classify(cmd), send = async (d: any) => { setBusy(true); await attempt(() => call('decide', p.id, { ...d, place: p.place })); setBusy(false) }
+  const rows = cmd.trim().split('\n').length, strange = lookalikes(cmd), leaks = exposes(cmd), risk = classify(cmd), send = async (d: any) => { setBusy(true); await attempt(() => call('decide', p.id, { ...d, place: p.place })); setBusy(false) }
   if (p.open) return <div class="prop"><div class="prop-top"><span class="risk modifica">{tr`Apre un server`}</span><span class="grow">{p.client}</span></div><p>{p.reason}</p><pre>{p.tabName}{'\n'}{p.place}</pre>
     <p class="back">{tr`Si apre una scheda nuova con l'AI accesa: leggerà quello che ci compare. Ogni comando lo approvi comunque tu.`}</p>{deny}<div class="prop-act">{no}<span class="grow" /><button class="btn main" disabled={busy || !armed} onClick={() => send({ approve: true })}>{tr`Apri per l'AI`}</button></div></div>
   const look = leaks && risk === 'lettura' ? 'modifica' : risk
   return <div class={'prop ' + look}>
     <div class="prop-top"><span class={'risk ' + look}>{leaks && risk !== 'pericoloso' ? tr`Può mostrare segreti` : RISK()[risk]}</span><span class="grow">{p.client} {tr`su`} <b>{p.tabName}</b></span></div>
     <p>{p.reason}</p>
-    {edit ? <textarea autoFocus rows={Math.min(8, cmd.split('\n').length + 1)} value={cmd} spellcheck={false} onInput={e => { setCmd(e.currentTarget.value); setBak(false) }} /> : <pre>{cmd}</pre>}
+    {edit ? <textarea autoFocus rows={Math.min(8, cmd.split('\n').length + 1)} value={cmd} spellcheck={false} onInput={e => { setCmd(e.currentTarget.value); setBak(false) }} /> : <pre>{cmd}</pre>}{rows > 1 && <p class="back"><b>{tr`${rows} righe`}</b> · {tr`leggile tutte: partono insieme`}</p>}{!!strange.length && <p class="err">{tr`Contiene caratteri che possono sembrare altri: ${strange.join(' ')}`}</p>}
     <p class="back"><b>{tr`Parte qui:`}</b> <code>{p.place || '?'}</code></p>
     {leaks && <p class="err">{tr`Può mostrare password o chiavi: l'uscita va a chi fornisce l'AI. Plancia nasconde solo i segreti che riconosce.`}</p>}
     {p.rollback && <p class="back"><b>{tr`Per tornare indietro:`}</b> {p.rollback}</p>}

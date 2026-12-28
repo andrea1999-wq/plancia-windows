@@ -19,6 +19,10 @@ fn double(all: &[Value], print: impl Fn(&str) -> Option<String>, x: &Value, fp: 
     same_address(all, x).find(|y| !together(x, y) && print(&own_id(y)).as_deref() == Some(fp)).map(|y| if s(y, "folder").is_empty() { s(y, "name").into() } else { format!("{} / {}", s(y, "folder").replace('/', " / "), s(y, "name")) })
 }
 fn print(app: &App) -> impl Fn(&str) -> Option<String> + '_ { |id| app.store.get_as(id, "hostkey").map(|k| s(&k, "fingerprint").to_string()) }
+/// Che protezione ha già usato questo server: "nla" = la password non arriva mai in chiaro, "tls" o "chiaro" = l'utente ha accettato di farne a meno. Le versioni vecchie di Plancia ignorano questa voce.
+fn level_id(x: &Value) -> String { format!("sicurezza:{}", own_id(x)) }
+pub fn level(app: &App, x: &Value) -> Option<String> { app.store.get_as(&level_id(x), "sicurezza").map(|k| s(&k, "level").to_string()) }
+pub fn set_level(app: &App, x: &Value, l: &str) { if app.store.status() == "aperto" && level(app, x).as_deref() != Some(l) { let _ = app.put(vec![serde_json::json!({ "id": level_id(x), "type": "sicurezza", "updatedAt": 0, "level": l })]); } }
 pub fn known(app: &App, x: &Value) -> Option<String> { find(&app.store.items("session"), print(app), x) }
 pub fn twin(app: &App, x: &Value, fp: &str) -> Option<String> { double(&app.store.items("session"), print(app), x, fp) }
 

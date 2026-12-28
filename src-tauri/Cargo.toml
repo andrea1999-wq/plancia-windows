@@ -1,6 +1,6 @@
 [package]
 name = "plancia"
-version = "0.7.2"
+version = "0.7.3"
 description = "Client SSH, SFTP e desktop remoto"
 edition = "2024"
 publish = false
@@ -30,6 +30,7 @@ dirs = "7"
 zeroize = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "stream", "socks"] }
 ring = "0.17"
+rustls-platform-verifier = "0.7"
 russh-sftp = "4"
 russh = { version = "0.66", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "cipher-aes-cbc", "cipher-3des", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 scrypt = { version = "0.11", default-features = false }
@@ -52,12 +53,12 @@ serialport = { version = "4", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-zbus = "5"
+zbus = "6.9"
 
 [target.'cfg(windows)'.dependencies]
 # Di proposito diversa da quella di Tauri (0.62): con le nostre opzioni quella andrebbe ricompilata intera, e serve molta memoria.
 windows = { version = "0.61", features = ["Security_Credentials", "Security_Cryptography", "Storage_Streams"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_ErrorReporting", "Win32_System_RemoteDesktop", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_DataExchange", "Win32_System_ErrorReporting", "Win32_System_RemoteDesktop", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = true

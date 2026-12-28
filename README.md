@@ -63,7 +63,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 
 - The AI risk rating and the masking of secrets help, but they are no guarantee: always read the command.
 - OpenVPN works for the whole PC, WireGuard and Headscale only for Plancia.
-- Headscale: VPN → "Add Headscale", then your server's address and an optional access key. The engine is Tailscale's own open source library, without logging or telemetry; it only talks to the server you choose and to the relays that server lists.
+- Headscale: VPN → "Add Headscale", then your server's `https` address and an optional access key. The engine is Tailscale's own open source library, without logging or telemetry; it only talks to the server you choose and to the relays that server lists.
 - How Plancia protects your servers, and what it does not protect from: [SECURITY.md](SECURITY.md).
 
 ## Building your own
@@ -159,7 +159,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 
 - La valutazione del rischio dell'AI e l'oscuramento dei segreti aiutano, ma non sono una garanzia: leggi sempre il comando.
 - OpenVPN vale per tutto il PC, WireGuard e Headscale solo per Plancia.
-- Headscale: VPN → "Aggiungi Headscale", poi l'indirizzo del tuo server e, se vuoi, una chiave di accesso. Il motore è la libreria open source di Tailscale, senza registri né telemetria; parla solo con il server che scegli e con i ponti che quel server elenca.
+- Headscale: VPN → "Aggiungi Headscale", poi l'indirizzo `https` del tuo server e, se vuoi, una chiave di accesso. Il motore è la libreria open source di Tailscale, senza registri né telemetria; parla solo con il server che scegli e con i ponti che quel server elenca.
 - Come Plancia protegge i tuoi server, e da che cosa non protegge: [SECURITY.md](SECURITY.md#italiano).
 
 ## Compilarla da sé

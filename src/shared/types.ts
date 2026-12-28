@@ -31,7 +31,7 @@ export interface HostKey extends Base { type: 'hostkey'; fingerprint: string }
 export interface Tunnel extends Base { type: 'tunnel'; name: string; sessionId: string; kind: 'locale' | 'remoto' | 'dinamico'; listenPort: number; host: string; port: number; auto: boolean }
 export interface Snippet extends Base { type: 'snippet'; name: string; folder: string; command: string }
 /** Sigillo del registro AI di un PC: la chiave e il punto a cui era arrivato. */
-export interface Seal extends Base { type: 'sigillo'; key: string; count: number; last: string }
+export interface Seal extends Base { type: 'sigillo'; key: string; count: number; last: string; /** Riga da cui la firma è obbligatoria. */ from?: number; /** Righe iniziali non garantite. */ lost?: number; /** Nome del PC. */ pc?: string }
 /** Profilo VPN: config contiene le chiavi (Headscale: quella che cifra l'identità del dispositivo; password = chiave di accesso) e non esce mai verso l'interfaccia. split = internet fuori dalla VPN (solo OpenVPN). */
 export interface Vpn extends Base { type: 'vpn'; kind: 'wireguard' | 'openvpn' | 'headscale'; name: string; server: string; config: string; login?: boolean; user?: string; password?: string; split?: boolean; /** Mai senza VPN, nemmeno quando il server risponde già. */ always?: boolean }
 export interface VpnState { state: 'spenta' | 'apre' | 'accesa' | 'errore'; message?: string; uses: number }
@@ -51,7 +51,7 @@ export interface TunnelState { state: 'spento' | 'apre' | 'attivo' | 'errore'; m
 export type PublicTunnel = Tunnel & { live: TunnelState }
 export interface MultiResult { run: string; tabId: string; state: 'corso' | 'fatto' | 'lungo' | 'errore'; output: string }
 
-export interface UpdateState { state: 'spento' | 'cerca' | 'aggiornata' | 'disponibile' | 'scarica' | 'errore'; version?: string; notes?: string; percent?: number; message?: string; at?: number }
+export interface UpdateState { state: 'spento' | 'cerca' | 'aggiornata' | 'disponibile' | 'scarica' | 'errore'; version?: string; notes?: string; percent?: number; message?: string; at?: number; /** Quando è uscita l'ultima versione, scritto nella scheda firmata: 2026-12-28. */ day?: string }
 
 export type Risk = 'lettura' | 'modifica' | 'pericoloso'
 export interface Proposal {

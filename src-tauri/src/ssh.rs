@@ -12,14 +12,16 @@ pub type Boxed = Box<dyn Stream>;
 
 pub fn s<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("") }
 
+/// Salva l'identità accettata.
+pub fn remember(app: &App, x: &Value, fp: &str) { if app.store.status() == "aperto" && let Err(e) = app.put(vec![json!({ "id": ident::own_id(x), "type": "hostkey", "updatedAt": 0, "fingerprint": fp })]) { app.send("main", "notice", json!({ "message": tr!("L'identità di {0} non è stata salvata: la prossima volta sarà chiesta di nuovo. {1}", s(x, "name"), e), "bad": true })) } }
 /// Verifica l'identità del server al primo accesso e la blocca per i successivi (SSH e RDP).
 pub async fn trust(app: &App, win: &str, x: &Value, fp: &str, what: &str) -> bool {
-    let id = ident::own_id(x); let save = || if app.store.status() == "aperto" && let Err(e) = app.put(vec![json!({ "id": id, "type": "hostkey", "updatedAt": 0, "fingerprint": fp })]) { app.send("main", "notice", json!({ "message": tr!("L'identità di {0} non è stata salvata: la prossima volta sarà chiesta di nuovo. {1}", s(x, "name"), e), "bad": true })) };
+    let id = ident::own_id(x); let save = || remember(app, x, fp);
     let known = ident::known(app, x); let old = known.as_deref(); if old == Some(fp) { if app.store.get(&id).is_none() { save() } return true }
     let label = &format!("{}:{}", s(x, "host"), x["port"]);
     let mut c = what.chars(); let up = c.next().map_or(String::new(), |x| x.to_uppercase().to_string()) + c.as_str();
     let q = match old {
-        Some(old) => Q { title: tr!("ATTENZIONE: {0} di {1} è cambiata", what, label), danger: true, ok: tr!("Accetta la nuova identità"), text: Some(tr!("Prima: {0}\nAdesso: {1}\n\nÈ normale se il server è stato reinstallato o il certificato rinnovato. Altrimenti qualcuno potrebbe essersi messo in mezzo: annulla e controlla.", old, fp)), ..Q::default() },
+        Some(old) => Q { title: tr!("ATTENZIONE: {0} di {1} è cambiata", what, label), danger: true, ok: tr!("Accetta la nuova identità"), text: Some(tr!("Potrebbe rispondere qualcun altro al posto del server: se accetti, riceve la tua password.\n\nAccetta solo se sai perché è cambiata (server reinstallato o certificato rifatto da te o da chi lo gestisce). Se non lo sai, annulla e chiedi.\n\nPrima: {0}\nAdesso: {1}", old, fp)), ..Q::default() },
         None => Q { title: tr!("Prima connessione a {0}", label), ok: tr!("Mi fido, continua"), text: Some(tr!("{0}:\n{1}\n\nSe puoi, confrontala con quella del server.", up, fp)), ..Q::default() },
     };
     // Stesso indirizzo e stessa identità di un server salvato altrove: di solito vuol dire che risponde quello, non questo.
@@ -144,8 +146,9 @@ impl Link {
         let vpn = vpn_for(app, win, chain[0]["vpnId"].as_str().or(own.as_deref()).or(vpn), &chain[0]).await?; opening(chain.last().unwrap(), chain.len() > 1, vpn.is_some()); let hooks = Arc::new(Hooks::default()); let mut hops: Vec<Arc<Handle<Client>>> = vec![]; let mut gone = None;
         for hop in &chain {
             let (host, port) = (s(hop, "host"), hop["port"].as_u64().unwrap_or(22) as u16);
+            // Solo il server di arrivo può aprire canali verso questo PC (tunnel, finestre): un ponte no.
             let sock: Boxed = match hops.last() { None => first(&vpn, host, port).await?, Some(h) => forward(h, host, port).await? };
-            let (tx, rx) = watch::channel(()); gone = Some(rx); hops.push(Arc::new(connect(app, win, hop, sock, Client { app, win: win.into(), x: hop.clone(), hooks: hooks.clone(), _alive: tx }).await?));
+            let (tx, rx) = watch::channel(()); gone = Some(rx); hops.push(Arc::new(connect(app, win, hop, sock, Client { app, win: win.into(), x: hop.clone(), hooks: if hops.len() + 1 == chain.len() { hooks.clone() } else { Arc::default() }, _alive: tx }).await?));
         }
         let h = hops.pop().unwrap(); Ok(Arc::new(Link { h, hops, hooks, gone: gone.unwrap(), _vpn: vpn }))
     }
@@ -163,6 +166,8 @@ pub fn load_key(text: &str, phrase: Option<&str>) -> Result<PrivateKey, russh::k
 /// La chiave è protetta da una passphrase?
 pub fn locked(text: &str) -> bool { text.contains("ENCRYPTED") || text.lines().any(|l| l.starts_with("Encryption:") && !l.ends_with("none")) || matches!(load_key(text, None), Err(russh::keys::Error::KeyIsEncrypted)) }
 
+/// Le domande le scrive il server: titolo e avviso sono sempre di Plancia, così non può spacciarsi per lei e chiedere la password principale.
+fn asked(name: &str, text: &str) -> String { let said = [name.trim(), text.trim()].into_iter().filter(|x| !x.is_empty()).map(|x| x.chars().filter(|c| *c == '\n' || !crate::risk::hidden(&c.to_string())).take(1000).collect::<String>()).collect::<Vec<_>>().join("\n"); let note = tr!("Questa domanda viene dal server, non da Plancia: non scrivere mai qui la password principale."); if said.is_empty() { note } else { format!("{note}\n\n{said}") } }
 async fn connect(app: &'static App, win: &str, c: &Value, sock: Boxed, handler: Client) -> Result<Handle<Client>, String> {
     let (host, legacy) = (s(c, "host"), c["legacy"] == true); let label = format!("{host}:{}", c["port"]); let cancelled = || tr!("Annullato");
     let mut user = s(c, "user").to_string();
@@ -200,7 +205,7 @@ async fn connect(app: &'static App, win: &str, c: &Value, sock: Boxed, handler: 
                 Kbd::InfoRequest { name, instructions, prompts } => {
                     let secret = |t: &str| { let t = t.to_lowercase(); t.contains("pass") || t.contains("kennwort") };
                     let a = if prompts.is_empty() { vec![] } else if prompts.len() == 1 && !kbd_saved && saved.is_some() && secret(&prompts[0].prompt) { kbd_saved = true; vec![saved.unwrap().to_string()] }
-                    else { app.ask(win, Q { title: if name.is_empty() { tr!("Accesso a {0}", host) } else { name }, text: Some(instructions).filter(|x| !x.is_empty()), fields: prompts.iter().map(|p| (p.prompt.trim_end().trim_end_matches(':').to_string(), !p.echo)).collect(), ok: tr!("Accedi"), ..Q::default() }).await.ok_or_else(cancelled)? };
+                    else { app.ask(win, Q { title: tr!("Il server {0} chiede:", label), text: Some(asked(&name, &instructions)), fields: prompts.iter().map(|p| (p.prompt.trim_end().trim_end_matches(':').to_string(), !p.echo)).collect(), ok: tr!("Accedi"), ..Q::default() }).await.ok_or_else(cancelled)? };
                     r = h.authenticate_keyboard_interactive_respond(a).await.map_err(fail)?
                 }
             } }

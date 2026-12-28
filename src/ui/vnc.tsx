@@ -9,7 +9,7 @@ import { tr } from '../shared/i18n'
 export function VncView({ tab, visible, full, refit, desk }: { tab: TabUi; visible: boolean; full: boolean; refit: () => void; desk?: Desk }) {
   const box = useRef<HTMLDivElement>(null), r = useRef<RFB | undefined>(undefined), sent = useRef(''), { app } = useUi(), session = app!.sessions.find(s => s.id === tab.sessionId), id = tab.sessionId!
   useEffect(() => {
-    let gone = false, detail = '', held: KeyboardEvent[] | null = null; const off = on('vnc-error', m => { if (m.id === id) detail = m.message }), fail = (m: string) => { if (!gone) patchTab(tab.id, { state: 'chiusa', message: m }) }
+    let gone = false, touched = 0, detail = '', held: KeyboardEvent[] | null = null; const off = on('vnc-error', m => { if (m.id === id) detail = m.message }), fail = (m: string) => { if (!gone) patchTab(tab.id, { state: 'chiusa', message: m }) }
     // Gli appunti partono solo quando si incolla: prima il testo, poi il tasto. Quello che si preme nel frattempo aspetta, così l'ordine resta giusto.
     const paste = async (e: KeyboardEvent) => {
       held = []; const t = await call<string | null>('vncPaste', id).catch(() => null), v = r.current
@@ -23,16 +23,17 @@ export function VncView({ tab, visible, full, refit, desk }: { tab: TabUi; visib
       e.preventDefault(); e.stopImmediatePropagation(); if (held) { if (!e.repeat) held.push(e) } else void paste(e)
     }
     void call('vnc', id).then(c => {
-      if (gone) return; const v = r.current = new RFB(box.current!, c.url, { credentials: { username: c.user || undefined, password: c.password ?? undefined }, shared: true }); let asked = false
+      if (gone) return; const v = r.current = new RFB(box.current!, c.url, { shared: true }); let asked = false
       v.background = '#000'; v.scaleViewport = true; v.resizeSession = true; v.showDotCursor = true
       v.addEventListener('connect', () => { patchTab(tab.id, { state: 'aperta' }); setTimeout(() => { if (!gone && document.activeElement === document.body) v.focus() }, 250) })
-      v.addEventListener('credentialsrequired', (e: any) => { asked = true; void call('vncLogin', id, e.detail.types.includes('username')).then(a => v.sendCredentials({ username: a.username ?? c.user ?? '', password: a.password }), x => { detail = x.message; v.disconnect() }) })
+      v.addEventListener('credentialsrequired', (e: any) => { asked = true; void call('vncLogin', id, e.detail.types.includes('username')).then(a => v.sendCredentials({ username: a.username ?? '', password: a.password }), x => { detail = x.message; v.disconnect() }) })
       v.addEventListener('serververification', (e: any) => { void call('vncTrust', id, [...e.detail.publickey as Uint8Array].map(b => b.toString(16).padStart(2, '0')).join('')).then(y => { if (y) v.approveServer(); else { detail = tr`Identità del server non accettata`; v.disconnect() } }) })
       v.addEventListener('securityfailure', (e: any) => { detail = e.detail.reason && !/^authentication fail/i.test(e.detail.reason) ? tr`Il server VNC rifiuta: ${e.detail.reason}` : tr`Password VNC errata` })
-      v.addEventListener('clipboard', (e: any) => { sent.current = e.detail.text; void call('vncCopy', id, sent.current).catch(() => { }) })
+      // Gli appunti di questo PC cambiano solo se qui si è appena copiato qualcosa: un server non deve poterli riscrivere di nascosto mentre si lavora altrove.
+      v.addEventListener('clipboard', (e: any) => { if (!box.current?.contains(document.activeElement) || !document.hasFocus() || Date.now() - touched > 5000) return; sent.current = e.detail.text; void call('vncCopy', id, sent.current).catch(() => { }) })
       v.addEventListener('disconnect', (e: any) => fail(detail || (e.detail.clean ? tr`Sessione terminata` : asked ? tr`Connessione interrotta` : tr`Il server VNC ha chiuso la connessione: può usare un tipo di sicurezza che Plancia non conosce`)))
     }, e => fail(e.message))
-    const el = box.current!; for (const k of ['keydown', 'keyup'] as const) el.addEventListener(k, key, true); return () => { gone = true; off(); try { r.current?.disconnect() } catch { /* già chiusa */ } }
+    const el = box.current!; const touch = () => { touched = Date.now() }; for (const k of ['keydown', 'keyup', 'mousedown', 'mouseup'] as const) el.addEventListener(k, touch, true); for (const k of ['keydown', 'keyup'] as const) el.addEventListener(k, key, true); return () => { gone = true; off(); try { r.current?.disconnect() } catch { /* già chiusa */ } }
   }, [])
   const keys = { ctrlAltDel: () => r.current?.sendCtrlAltDel(), metaKey: () => r.current?.sendKey(0xffeb, 'MetaLeft') }
   const clip = () => void attempt(async () => { const t = await call<string | null>('vncPaste', id); if (t && r.current) { sent.current = t; r.current.clipboardPasteFrom(t) } toast(t ? tr`Appunti inviati: ora puoi incollare` : tr`Negli appunti non c'è testo`, !t) })

@@ -1,5 +1,5 @@
 //! Tunnel con vita propria: non serve una scheda aperta e si ricollegano da soli.
-use crate::{app::App, ssh::{Boxed, Link, Way, s}, tr};
+use crate::{app::App, peer, ssh::{Boxed, Link, Way, s}, tr};
 use serde_json::{Value, json};
 use std::{collections::HashMap, net::Ipv6Addr, sync::{Arc, Mutex}, time::Duration};
 use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional}, net::{TcpListener, TcpStream}, sync::{mpsc, oneshot}, task::{AbortHandle, JoinSet}, time::sleep};
@@ -61,13 +61,14 @@ impl Up {
 }
 
 /// Proxy SOCKS5 temporaneo che esce dalla strada di una sessione (browser e S3 dietro un ponte o una VPN). Si chiude quando si butta.
+/// I browser non sanno dare una password a un proxy SOCKS: al suo posto si guarda di chi è il programma che chiama. Gli altri utenti dello stesso computer restano fuori.
 pub struct Proxy { pub port: u16, task: AbortHandle }
 impl Drop for Proxy { fn drop(&mut self) { self.task.abort() } }
 pub async fn proxy(way: Arc<Way>) -> Result<Proxy, String> {
     let l = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?; let port = l.local_addr().map_err(|e| e.to_string())?.port();
-    let task = tokio::spawn(async move { let mut all = JoinSet::new(); loop { tokio::select! { Some(_) = all.join_next() => {} c = l.accept() => { let Ok((mut k, _)) = c else { sleep(Duration::from_millis(100)).await; continue }; let _ = k.set_nodelay(true); let way = way.clone(); all.spawn(async move { let _ = socks(&mut k, |h, p| async move { way.dial(&h, p).await }).await; }); } } } }).abort_handle(); Ok(Proxy { port, task })
+    let task = tokio::spawn(async move { let mut all = JoinSet::new(); loop { tokio::select! { Some(_) = all.join_next() => {} c = l.accept() => { let Ok((mut k, _)) = c else { sleep(Duration::from_millis(100)).await; continue }; if !peer::mine(&k) { continue } let _ = k.set_nodelay(true); let way = way.clone(); all.spawn(async move { let _ = socks(&mut k, |h, p| async move { way.dial(&h, p).await }).await; }); } } } }).abort_handle(); Ok(Proxy { port, task })
 }
-/// Solo CONNECT, senza password: ascolta solo su 127.0.0.1.
+/// Solo CONNECT, senza password: ascolta solo su 127.0.0.1. I tunnel creati dall'utente li possono usare tutti i programmi di questo computer, come con "ssh -D".
 pub async fn socks<S: AsyncRead + AsyncWrite + Unpin, F: Future<Output = Result<Boxed, String>>>(k: &mut S, dial: impl FnOnce(String, u16) -> F) -> std::io::Result<()> {
     let hello = async {
         let n = [k.read_u8().await?, k.read_u8().await?]; if n[0] != 5 { return Ok(None) } let mut m = vec![0; n[1] as usize]; k.read_exact(&mut m).await?; if !m.contains(&0) { k.write_all(&[5, 0xff]).await?; return Ok(None) } k.write_all(&[5, 0]).await?;

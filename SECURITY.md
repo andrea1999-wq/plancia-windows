@@ -10,17 +10,23 @@ Only the latest version gets fixes. This is a personal project: there is no guar
 ## How it works
 - **Vault**: servers, passwords and keys are in one file encrypted with scrypt (N=131072) and AES-256-GCM. Without the main password nobody can open it, and nobody can recover it. After a password change the local backup copies move to the new password too.
 - **Server identity**: SSH keys and RDP, VNC and FTPS certificates are confirmed on first use. A change is always flagged. Each saved session keeps its own identity, so two networks can use the same address. Plancia warns you if the server that answers is one you saved elsewhere.
-- **AI**: it sees only the sessions you share and every command needs your approval. Risky commands also ask for a way back. The log is chained and signed, so changes show.
+- **Passwords on the way**: Plancia, not the server, picks the safest VNC sign-in on offer. It asks before it sends a password unprotected (VNC in plain text, RDP without NLA, FTP without TLS), and stops if a server that used to protect it no longer does.
+- **AI**: it sees only the sessions you share and every command needs your approval. Risky commands also ask for a way back. AI panes have no shell and no file editing on your PC. The log is chained and signed, so changes show.
 - **Clipboard**: it is shared only with the remote desktop you are using, and you can turn it off per session. VNC gets it only when you paste.
-- **Local services** (MCP, remote desktop bridge) listen on `127.0.0.1` only and need a random token.
+- **Local services** (MCP, remote desktop bridge) listen on `127.0.0.1` only and need a random token. The proxy for internal web pages and S3 only answers programs of your own user.
 - **Updates** are installed only if signed with the key of whoever built your copy.
 - **Interface**: it loads no external content, and its window cannot open other pages.
 
 ## What it does not protect from
 - Malware running as your own user: it can read the memory of open programs and what you type.
+- A tunnel you create yourself: while it is on, every program and user of the PC can use that port.
+- Graphical programs from a server (X11) on Windows: VcXsrv, if you install it, listens on a network port, protected by a random key.
+- Windows Hello and fingerprint make unlocking easier; they are not a second barrier. A program running as you can bring up the same Windows Hello prompt: confirm only when you are unlocking Plancia. The 30-day reminder to type the password is a convenience, not a protection.
+- The AI log's seal lives on the same PC and in the vault: it shows changes made by others, not by someone who has your unlocked vault.
+- On the phone, the main password and the vault key are wiped from memory after use and on lock. The saved servers themselves are ordinary Java text: Android frees them, but nobody can force it to overwrite them.
 - A command you approve. The risk labels and the masking of secrets help, but they miss things.
 - What the AI reads is sent to its provider.
-- OpenVPN works for the whole PC, not just for Plancia. With two active at once, equal addresses can lead to the wrong network: Plancia asks first.
+- OpenVPN works for the whole PC, not just for Plancia. On Windows it runs through OpenVPN's own service, which takes full profiles only from administrators and members of "OpenVPN Administrators": programs running as such a user can use it too. With two active at once, equal addresses can lead to the wrong network: Plancia asks first.
 - Copies of the vault kept elsewhere, for example in your cloud's version history, still open with the password they had then.
 
 ---
@@ -35,15 +41,21 @@ Si corregge solo l'ultima versione. È un progetto personale: nessun tempo di ri
 ### Come funziona
 - **Archivio**: server, password e chiavi stanno in un solo file cifrato con scrypt (N=131072) e AES-256-GCM. Senza la password principale nessuno lo apre, e nessuno può recuperarla. Quando cambi password passano a quella nuova anche le copie locali.
 - **Identità dei server**: chiavi SSH e certificati RDP, VNC e FTPS si confermano al primo accesso. Se cambiano arriva sempre un avviso. Ogni sessione salvata ha la sua identità, quindi due reti possono usare lo stesso indirizzo. Se risponde un server che hai salvato altrove, Plancia ti avvisa.
-- **AI**: vede solo le sessioni che condividi e ogni comando va approvato. Per quelli rischiosi serve anche il modo di tornare indietro. Il registro è concatenato e firmato: le modifiche si vedono.
+- **Password in viaggio**: l'accesso VNC più sicuro lo sceglie Plancia, non il server. Prima di mandare una password senza protezione (VNC in chiaro, RDP senza NLA, FTP senza TLS) chiede, e si ferma se un server che la proteggeva non lo fa più.
+- **AI**: vede solo le sessioni che condividi e ogni comando va approvato. Per quelli rischiosi serve anche il modo di tornare indietro. Nei riquadri AI non ci sono né comandi né modifiche ai file del tuo PC. Il registro è concatenato e firmato: le modifiche si vedono.
 - **Appunti**: si condividono solo con il desktop remoto che stai usando e si spengono per singola sessione. Con VNC partono solo quando incolli.
-- **Servizi locali** (MCP, ponte dei desktop remoti): ascoltano solo su `127.0.0.1` e vogliono un gettone casuale.
+- **Servizi locali** (MCP, ponte dei desktop remoti): ascoltano solo su `127.0.0.1` e vogliono un gettone casuale. Il passaggio per le pagine interne e S3 risponde solo ai programmi del tuo utente.
 - **Aggiornamenti**: si installano solo se firmati con la chiave di chi ha compilato la tua copia.
 - **Interfaccia**: non carica niente da fuori e la sua finestra non può aprire altre pagine.
 
 ### Da cosa non protegge
 - Programmi malevoli che girano con il tuo utente: possono leggere la memoria dei programmi aperti e quello che scrivi.
+- Un tunnel che crei tu: finché è acceso, quella porta la possono usare tutti i programmi e gli utenti del PC.
+- Programmi grafici di un server (X11) su Windows: VcXsrv, se lo installi, ascolta su una porta di rete, protetta da una chiave casuale.
+- Windows Hello e impronta rendono più comodo lo sblocco, non sono una seconda barriera. Un programma che gira con il tuo utente può far comparire la stessa richiesta di Windows Hello: conferma solo quando stai sbloccando Plancia. I 30 giorni dopo cui si riscrive la password sono un promemoria, non una protezione.
+- Il sigillo del registro AI sta sullo stesso PC e nell'archivio: fa vedere le modifiche di altri, non di chi ha il tuo archivio sbloccato.
+- Sul telefono la password principale e la chiave dell'archivio si cancellano dalla memoria dopo l'uso e al blocco. I server salvati sono normale testo Java: Android lo libera, ma nessuno può obbligarlo a sovrascriverlo.
 - Un comando che approvi tu. Etichette di rischio e segreti nascosti aiutano, ma qualcosa sfugge.
 - Quello che l'AI legge viene inviato al suo fornitore.
-- OpenVPN vale per tutto il PC, non solo per Plancia. Con due accese insieme, indirizzi uguali possono portare alla rete sbagliata: Plancia chiede prima.
+- OpenVPN vale per tutto il PC, non solo per Plancia. Su Windows passa dal servizio di OpenVPN, che accetta profili completi solo da amministratori e membri di "OpenVPN Administrators": anche i programmi di un utente così possono usarlo. Con due accese insieme, indirizzi uguali possono portare alla rete sbagliata: Plancia chiede prima.
 - Le copie dell'archivio che stanno altrove, per esempio nella cronologia del tuo cloud: si aprono ancora con la password di allora.

@@ -168,7 +168,9 @@ pub async fn download(app: &'static App, id: &str, r: &dyn Remote, remote: &str,
         if st.dir { tokio::fs::create_dir_all(&to).await.map_err(e)?; for x in list(r, &from).await?.into_iter().rev() { if !(x.link && x.dir) { todo.push((join(&from, &x.name), to.join(safe_name(&x.name)), x)) } } continue }
         // Finché non è completo resta con un altro nome.
         let part = PathBuf::from(format!("{}.parziale", to.display())); let name = to.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let done = async { let mut w = meter(app, id, &name, st.size, tokio::fs::File::create(&part).await.map_err(e)?); r.get(&from, &mut w).await?; w.shutdown().await.map_err(e) }.await;
+        let done = async { let mut w = meter(app, id, &name, st.size, tokio::fs::File::create(&part).await.map_err(e)?); r.get(&from, &mut w).await?; w.shutdown().await.map_err(e)?;
+            // Un canale tagliato a metà non deve sembrare un file completo. Un file che nel frattempo cresce va bene.
+            if w.done < st.size { return Err(tr!("{0} è arrivato incompleto: riprova", name)) } Ok(()) }.await;
         if let Err(m) = done { let _ = tokio::fs::remove_file(&part).await; return Err(m) } tokio::fs::rename(&part, &to).await.map_err(e)?; n += 1
     }
     Ok(n)

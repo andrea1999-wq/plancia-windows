@@ -22,7 +22,11 @@ pub fn parse(text: &str) -> (Vec<Row>, Vec<String>) {
     (out, skipped)
 }
 /// Percorso di rete: aprirlo farebbe mandare a Windows l'accesso dell'utente a un computer scelto da chi ha scritto il file.
-fn remote(p: &str) -> bool { p.trim_start().chars().take(2).filter(|c| matches!(c, '\\' | '/')).count() == 2 }
+/// Su Windows passano solo i percorsi che cominciano con la lettera di un disco: di forme per dire "computer di rete" ce ne sono troppe (`\\srv`, `\??\UNC`, `\\?\`, `\\.\`).
+fn remote(p: &str) -> bool { foreign(p, cfg!(windows)) }
+fn foreign(p: &str, windows: bool) -> bool {
+    let b = p.as_bytes(); let slash = |i: usize| matches!(b.get(i), Some(b'\\' | b'/')); if windows { return !(b.first().is_some_and(u8::is_ascii_alphabetic) && b.get(1) == Some(&b':') && slash(2)) } p.trim_start().starts_with('\\') || p.trim_start().starts_with("//") || p.trim_start().starts_with("/\\")
+}
 pub fn import(app: &App, file: &Path) -> Result<Value, String> {
     let raw = std::fs::read(file).map_err(|e| e.to_string())?; let text = String::from_utf8(raw).unwrap_or_else(|e| e.as_bytes().iter().map(|&b| latin(b)).collect()); let (rows, skipped) = parse(&text);
     let have = app.store.items("session"); let mut add: Vec<Value> = vec![]; let home = crate::term::home(); let (mut keys, mut done, mut missing) = (HashMap::<String, String>::new(), 0, 0); let total = rows.len(); let new = || uuid::Uuid::new_v4().to_string();
@@ -44,7 +48,8 @@ fn latin(b: u8) -> char { const H: [char; 32] = ['€', '\u{81}', '‚', 'ƒ', '
 
 #[cfg(test)]
 mod tests { use super::*;
-    #[test] fn percorsi_di_rete() { for p in ["\\\\srv\\x\\k.pem", "//srv/x", "/\\srv/x"] { assert!(remote(p), "{p}") } for p in ["C:\\k.pem", "/home/a/k", "k"] { assert!(!remote(p), "{p}") } }
+    #[test] fn percorsi_di_rete() { for p in ["\\\\srv\\x\\k.pem", "//srv/x", "/\\srv/x"] { assert!(remote(p), "{p}") } for p in ["C:\\k.pem", "/home/a/k", "k"] { assert!(!foreign(p, false), "{p}") }
+        for p in ["\\??\\UNC\\srv\\x\\k.pem", "\\\\?\\UNC\\srv\\x", "\\\\.\\UNC\\srv", "\\\\srv\\x", "//srv/x", "/\\srv/x", " \\\\srv\\x", "\\k", "/k", "k", "C:k", "", "UNC:\\x"] { assert!(foreign(p, true), "{p}") } for p in ["C:\\k.pem", "d:/chiavi/k"] { assert!(!foreign(p, true), "{p}") } }
     #[test] fn esportazione() {
         let (r, k) = parse("[Bookmarks]\r\nSubRep=\r\nImgNum=42\r\npve=#109#0%10.0.0.1%22%root%%-1%-1%%jump.it%2222%bob%0%0%0%_ProfileDir_\\k.pem%%-1#MobaFont%10\r\n[Bookmarks_1]\r\nSubRep=Clienti\\Rossi\r\nsrv=a b=#91#4%win.local%3389%[adm]%0#x\r\nvnc=#128#5%1.1.1.1%5901%#x\r\nboh=#1#99%x\r\n");
         assert_eq!((r.len(), k), (3, vec!["boh".to_string()])); assert_eq!(r[0].gateways, [("jump.it".into(), 2222, "bob".into())]); assert_eq!(r[0].key.as_deref(), Some("_ProfileDir_\\k.pem")); assert_eq!((&*r[1].name, &*r[1].folder, &*r[1].user, r[1].kind), ("srv=a b", "Clienti/Rossi", "", "rdp")); assert_eq!((r[2].kind, r[2].port), ("vnc", 5901)); assert_eq!(latin(0x80), '€')

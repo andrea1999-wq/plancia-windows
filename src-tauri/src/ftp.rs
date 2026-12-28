@@ -1,5 +1,5 @@
 //! FTP e FTPS per il pannello File. Ogni operazione prende un collegamento libero o ne apre uno: durante un trasferimento si continua a navigare.
-use crate::{app::App, files::{Cap, Dst, Entry, Remote, Src, base, copy, epoch, missing, month, partial, swap}, ident, rdp::{print, tls, tls_config}, ssh::{Boxed, Way, s, trust}, tr};
+use crate::{app::App, files::{Cap, Dst, Entry, Remote, Src, base, copy, epoch, missing, month, partial, swap}, ident, rdp::{Chain, chain, fingerprint, print, public, tls, tls_config}, ssh::{Boxed, Way, remember, s, trust}, tr};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::{sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering::SeqCst}}, time::{Duration, Instant}};
@@ -40,27 +40,31 @@ impl Ftp {
         if f.tls.is_some() {
             // TLS 1.2 per primo: la sessione si riprende quante volte si vuole, mentre i biglietti di TLS 1.3 finiscono dopo qualche file e certi server allora rifiutano.
             let label = format!("{}:{port}", f.host); let mut seen = f.probe().await; if seen.is_err() { f.tls = Some(tls_config(false)); seen = f.probe().await } let seen = seen?;
-            match seen { Some(fp) => { if !trust(app, "main", x, &fp, &tr!("l'identità del certificato FTPS")).await { return Err(tr!("Certificato di {0} non accettato", label)) } f.print = fp }
+            match seen { Some(l) => {
+                let fp = l.first().map(|c| fingerprint(c)).unwrap_or_default();
+                // Certificato rinnovato (Let's Encrypt lo fa ogni due mesi): se è valido e intestato a questo nome vale come in un browser, senza domande. L'avviso resta per i casi sospetti.
+                if ident::known(app, x).is_some_and(|k| k != fp) && public(l, &f.host).await { remember(app, x, &fp) }
+                if !trust(app, "main", x, &fp, &tr!("l'identità del certificato FTPS")).await { return Err(tr!("Certificato di {0} non accettato", label)) } f.print = fp }
                 // Se l'altra volta cifrava, qualcuno in mezzo potrebbe aver tolto la cifratura per leggere la password.
                 None if ident::known(app, x).is_some() => return Err(tr!("{0} prima cifrava la connessione e adesso dice di non saperlo fare: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, scegli \"Cifratura: Nessuna\" nella sessione.", label)),
                 None => { if !app.confirm(tr!("Collegarsi a {0} senza cifratura?", s(x, "name")), tr!("Questo server FTP non sa cifrare: password e file viaggiano in chiaro e chi sta sulla stessa rete può leggerli. Se puoi, usa SFTP."), tr!("Continua lo stesso"), true).await { return Err(tr!("Annullato")) } f.tls = None } }
         }
         let c = f.dial().await?; f.back(c); Ok(f)
     }
-    async fn probe(&self) -> E<Option<String>> { let mut c = self.hello().await?; self.secure(&mut c).await }
+    async fn probe(&self) -> E<Option<Chain>> { let mut c = self.hello().await?; self.secure(&mut c).await }
     async fn hello(&self) -> E<Ctl> {
         let mut raw = self.way.dial(&self.host, self.port).await?; if self.implicit { let t = tls(self.tls.clone().unwrap(), raw, &self.host).await.map_err(|e| tr!("TLS con il server FTP non riuscito: {0}", e))?; if !self.print.is_empty() && print(&t).as_ref() != Some(&self.print) { return Err(changed()) } raw = Box::new(t) }
         let mut c = Ctl { io: BufReader::new(raw), busy: true, mlst: false, unix: true, latin: self.latin.clone() }; loop { let r = c.reply().await?; if r.code != 120 { r.ok()?; return Ok(c) } }
     }
-    /// Accende TLS e restituisce l'impronta del server; None = il server non lo sa fare.
-    async fn secure(&self, c: &mut Ctl) -> E<Option<String>> {
+    /// Accende TLS e restituisce i certificati del server; None = il server non lo sa fare.
+    async fn secure(&self, c: &mut Ctl) -> E<Option<Chain>> {
         let Some(cfg) = &self.tls else { return Ok(None) }; let fail = |e: std::io::Error| tr!("TLS con il server FTP non riuscito: {0}", e);
-        if self.implicit { let raw = self.way.dial(&self.host, self.port).await?; return Ok(print(&tls(cfg.clone(), raw, &self.host).await.map_err(fail)?)) }
+        if self.implicit { let raw = self.way.dial(&self.host, self.port).await?; return Ok(Some(chain(&tls(cfg.clone(), raw, &self.host).await.map_err(fail)?))) }
         if c.cmd("AUTH TLS").await?.code != 234 { return Ok(None) } if !c.io.buffer().is_empty() { return Err(tr!("Risposta del server FTP non valida")) }
-        let raw = std::mem::replace(c.io.get_mut(), Box::new(tokio::io::duplex(1).0)); let t = tls(cfg.clone(), raw, &self.host).await.map_err(fail)?; let fp = print(&t); c.io = BufReader::new(Box::new(t)); Ok(fp)
+        let raw = std::mem::replace(c.io.get_mut(), Box::new(tokio::io::duplex(1).0)); let t = tls(cfg.clone(), raw, &self.host).await.map_err(fail)?; let l = chain(&t); c.io = BufReader::new(Box::new(t)); Ok(Some(l))
     }
     async fn dial(&self) -> E<Ctl> {
-        let mut c = self.hello().await?; if self.tls.is_some() && !self.implicit && self.secure(&mut c).await?.as_deref() != Some(&self.print) { return Err(changed()) }
+        let mut c = self.hello().await?; if self.tls.is_some() && !self.implicit && self.secure(&mut c).await?.and_then(|l| l.first().map(|c| fingerprint(c))).as_ref() != Some(&self.print) { return Err(changed()) }
         let mut r = c.cmd(&format!("USER {}", self.user)).await?; if r.code == 331 || r.code == 332 { r = c.cmd(&format!("PASS {}", self.password)).await? } r.ok()?;
         if self.tls.is_some() { c.cmd("PBSZ 0").await?; c.cmd("PROT P").await?.ok()?; } let f = c.cmd("FEAT").await?.text.to_uppercase(); c.mlst = f.contains("MLST"); if f.contains("UTF8") { c.cmd("OPTS UTF8 ON").await?; }
         if !c.mlst { c.unix = !c.cmd("SYST").await?.text.to_uppercase().contains("WINDOWS") } c.cmd("TYPE I").await?.ok()?; Ok(c)

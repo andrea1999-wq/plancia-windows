@@ -22,7 +22,7 @@ fn installed() -> Option<Kind> {
 }
 /// Solo per le prove: un finto GitHub su questo PC.
 fn setup(k: &str) -> Option<String> { serde_json::from_str::<Value>(&test("PLANCIA_UPDATE")?).ok()?[k].as_str().map(String::from) }
-#[derive(Clone)] struct Found { version: String, file: String, size: u64, sha: String, notes: String, url: String }
+#[derive(Clone)] struct Found { version: String, file: String, size: u64, sha: String, notes: String, url: String, day: String }
 pub struct Updater { state: Mutex<Value>, found: Mutex<Option<Found>>, busy: AtomicBool, last: AtomicI64 }
 impl Default for Updater { fn default() -> Self { Self { state: Mutex::new(json!({ "state": "spento" })), found: Mutex::new(None), busy: false.into(), last: 0.into() } } }
 fn number(v: &str) -> Option<[u32; 3]> { let mut p = v.split('.').map(|x| x.parse().ok()); let r = [p.next()??, p.next()??, p.next()??]; p.next().is_none().then_some(r) }
@@ -32,7 +32,7 @@ fn newer(a: &str, b: &str) -> bool { let (n, pre) = b.split_once('-').map_or((b,
 fn manifest(raw: &str, key: &str, kind: Kind) -> Result<Found, String> {
     let f = || { let v: Value = serde_json::from_str(raw).ok()?; let (d, sig) = (v["dati"].as_str()?, B64.decode(v["firma"].as_str()?).ok()?); let k = B64.decode(key).ok()?; let k = k.strip_prefix(&[0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0][..])?;
         ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, k).verify(format!("plancia-aggiornamento-1\n{d}").as_bytes(), &sig).ok()?; let m: Value = serde_json::from_str(d).ok()?;
-        let r = Found { version: s(&m, "versione").into(), file: s(&m, "file").into(), size: m["byte"].as_u64()?, sha: s(&m, "sha256").into(), notes: s(&m, "note").chars().take(4000).collect(), url: String::new() };
+        let r = Found { version: s(&m, "versione").into(), file: s(&m, "file").into(), size: m["byte"].as_u64()?, sha: s(&m, "sha256").into(), notes: s(&m, "note").chars().take(4000).collect(), url: String::new(), day: s(&m, "del").chars().take(10).collect() };
         (number(&r.version).is_some() && r.file == kind.file(&r.version) && r.sha.len() == 64 && r.sha.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) && (1..400 << 20).contains(&r.size)).then_some(r) };
     f().ok_or_else(|| tr!("Aggiornamento rifiutato: la firma non è valida"))
 }
@@ -47,25 +47,27 @@ async fn get(url: &str) -> Result<Response, String> {
 }
 fn silent(_: reqwest::Error) -> String { tr!("GitHub non risponde: controlla la rete") }
 /// Scheda dell'ultima versione e, se è più recente di `me`, il file da scaricare.
-async fn latest(kind: Kind, me: &str) -> Result<Option<Found>, String> {
+#[cfg(test)] async fn latest(kind: Kind, me: &str) -> Result<Option<Found>, String> { Ok(card(kind, me).await?.0) }
+/// Anche il giorno in cui è uscita: chi rimandasse sempre una scheda vecchia per nascondere quelle nuove si vede da lì.
+async fn card(kind: Kind, me: &str) -> Result<(Option<Found>, String), String> {
     let mut r = get(&format!("{}/latest/download/{}", base(), kind.card())).await?; let mut raw = Vec::new();
     while let Some(b) = r.chunk().await.map_err(silent)? { raw.extend_from_slice(&b); if raw.len() > 20000 { return Err(tr!("Aggiornamento rifiutato: la firma non è valida")) } }
     let mut m = manifest(&String::from_utf8_lossy(&raw), &setup("key").unwrap_or_else(|| s(&CANALE, "chiave").into()), kind)?;
     // `manifest` ha già controllato versione e nome del file: qui dentro non ci sono barre.
-    m.url = format!("{}/download/v{}/{}", base(), m.version, m.file); Ok(newer(&m.version, me).then_some(m))
+    m.url = format!("{}/download/v{}/{}", base(), m.version, m.file); let day = m.day.clone(); Ok((newer(&m.version, me).then_some(m), day))
 }
 impl Updater {
     pub fn state(&self) -> Value { self.state.lock().unwrap().clone() }
     fn set(&self, a: &'static App, v: Value) { *self.state.lock().unwrap() = v; a.push_soon() }
-    async fn look(&self) -> Result<Option<Found>, String> {
+    async fn look(&self) -> Result<(Option<Found>, String), String> {
         if base().is_empty() { return Err(tr!("Questa copia non ha un server degli aggiornamenti")) }
-        latest(installed().unwrap_or(if cfg!(windows) { Kind::Exe } else { Kind::AppImage }), env!("CARGO_PKG_VERSION")).await
+        card(installed().unwrap_or(if cfg!(windows) { Kind::Exe } else { Kind::AppImage }), env!("CARGO_PKG_VERSION")).await
     }
     /// `auto`: al massimo una volta l'ora e senza mostrare errori.
     pub async fn check(&self, a: &'static App, auto: bool) {
         if auto && vault::now() - self.last.load(SeqCst) < 3_600_000 || self.busy.swap(true, SeqCst) { return } self.last.store(vault::now(), SeqCst); if !auto { self.set(a, json!({ "state": "cerca" })) }
-        let r = self.look().await; *self.found.lock().unwrap() = r.as_ref().ok().cloned().flatten(); self.busy.store(false, SeqCst);
-        self.set(a, match r { Ok(Some(f)) => ready(&f), Ok(None) => json!({ "state": "aggiornata", "at": vault::now() }), Err(_) if auto => json!({ "state": "spento" }), Err(e) => json!({ "state": "errore", "message": e }) })
+        let r = self.look().await; *self.found.lock().unwrap() = r.as_ref().ok().and_then(|r| r.0.clone()); self.busy.store(false, SeqCst);
+        self.set(a, match r { Ok((Some(f), _)) => ready(&f), Ok((None, day)) => json!({ "state": "aggiornata", "at": vault::now(), "day": day }), Err(_) if auto => json!({ "state": "spento" }), Err(e) => json!({ "state": "errore", "message": e }) })
     }
     /// Scarica e controlla. Restituisce il percorso solo se il file è identico a quello firmato.
     async fn download(&self, a: &'static App, f: &Found) -> Result<PathBuf, String> {
@@ -78,7 +80,7 @@ impl Updater {
         let kind = installed().ok_or_else(|| tr!("Questa copia non si aggiorna da sola: scarica la versione nuova dalla pagina di Plancia"))?; let f = self.found.lock().unwrap().clone().ok_or_else(|| tr!("Nessun aggiornamento da installare"))?; if self.busy.swap(true, SeqCst) { return Err(tr!("Nessun aggiornamento da installare")) }
         let note = a.dir.join("aggiornamento-atteso"); let r = async { let file = self.download(a, &f).await?; keep(&a.dir)?; std::fs::write(&note, &f.version).map_err(|e| e.to_string())?;
             // L'installer di Windows chiude Plancia da sé: le VPN vanno spente prima.
-            if kind == Kind::Exe { a.vpns.stop_all(); a.vpns.quiet().await } apply(kind, file).await }.await; self.busy.store(false, SeqCst);
+            if kind == Kind::Exe { a.vpns.stop_all(); a.vpns.quiet().await } apply(kind, file, &f.sha).await }.await; self.busy.store(false, SeqCst);
         if let Err(e) = &r { let _ = std::fs::remove_file(&note); let mut v = ready(&f); v["message"] = json!(e); self.set(a, v) } r
     }
 }
@@ -89,12 +91,14 @@ fn keep(dir: &Path) -> Result<(), String> {
     r().map_err(|e| { let _ = std::fs::remove_file(&tmp); tr!("Aggiornamento fermato: non riesco a fare la copia dell'archivio ({0})", e) })
 }
 fn ready(f: &Found) -> Value { json!({ "state": "disponibile", "version": f.version, "notes": f.notes }) }
+/// Eseguito da root: copia il pacchetto dove l'utente non arriva, ricontrolla l'impronta e installa quella copia. Fra il controllo e l'installazione nessuno può scambiarlo.
+const DEB: &str = "set -e; umask 077; d=$(mktemp -d /var/tmp/plancia.XXXXXXXX); trap 'rm -rf \"$d\"' EXIT; cat -- \"$1\" > \"$d/plancia.deb\"; echo \"$2  $d/plancia.deb\" | sha256sum -c --status; umask 022; dpkg -i \"$d/plancia.deb\"";
 /// Windows: installer in silenzio, che poi riapre Plancia. Linux: si sostituisce il file, o si installa il pacchetto con la password di amministratore.
-async fn apply(kind: Kind, file: PathBuf) -> Result<(), String> {
+async fn apply(kind: Kind, file: PathBuf, sha: &str) -> Result<(), String> {
     match kind {
         Kind::Exe => { std::process::Command::new(file).args(["/S", "/R", "/UPDATE"]).spawn().map_err(|e| e.to_string())?; }
         Kind::AppImage => { let at = PathBuf::from(std::env::var_os("APPIMAGE").unwrap_or_default()); let next = PathBuf::from(format!("{}.nuovo", at.display())); if let Err(e) = std::fs::copy(&file, &next).and_then(|_| std::fs::rename(&next, &at)) { let _ = std::fs::remove_file(&next); let _ = e; return Err(tr!("Non posso sostituire {0}: controlla i permessi della cartella", at.display())) } again(&at) }
-        Kind::Deb => { let c = tokio::process::Command::new("pkexec").args(["/usr/bin/dpkg", "-i"]).arg(&file).status().await.map_err(|e| e.to_string())?.code().unwrap_or(1); if c == 126 { return Err(tr!("Annullato")) } if c != 0 { return Err(tr!("Installazione non riuscita (codice {0})", c)) } again(Path::new("/usr/bin/plancia")) }
+        Kind::Deb => { let c = tokio::process::Command::new("pkexec").args(["/bin/sh", "-c", DEB, "plancia"]).arg(&file).arg(sha).status().await.map_err(|e| e.to_string())?.code().unwrap_or(1); if c == 126 { return Err(tr!("Annullato")) } if c != 0 { return Err(tr!("Installazione non riuscita (codice {0})", c)) } again(Path::new("/usr/bin/plancia")) }
     } Ok(())
 }
 /// Riapre Plancia dopo che questa copia si è chiusa: spegnere una VPN può richiedere qualche secondo.

@@ -34,6 +34,9 @@ export function hiddenChars(s: string): boolean {
   return /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/.test(s)
 }
 
+/** Lettere e segni di altri alfabeti che a occhio sembrano quelli normali (la "е" cirillica, il trattino lungo, le virgolette curve): chi approva li deve vedere. */
+export const lookalikes = (s: string) => [...new Set(s.match(/[\u0370-\u058f\u13a0-\u13ff\u1c80-\u1c8f\u1f00-\u1fff\u00a0\u2000-\u200a\u2010-\u201f\u2024\u2032-\u2036\u2039\u203a\u2044\u205f\u2100-\u214f\u2212\u2215\u2217\u2223\u2236\u223c\u2c60-\u2c7f\ua640-\ua69f\ua720-\ua7ff\u3000\uff00-\uffef]|[\u{1d400}-\u{1d7ff}]/gu) ?? [])].slice(0, 8)
+
 /** Anche la versione in Rust usa queste stesse regole (scripts/rust-ui.mjs). */
 export const SECRETS: [RegExp, string][] = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[chiave privata nascosta]'],

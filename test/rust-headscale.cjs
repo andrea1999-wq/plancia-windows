@@ -36,7 +36,7 @@ const { avvia, T, kids, sleep, ok, run, shot, until, spawn, execFileSync, fs, os
     assert.match(await err('vpnHeadscale', { server: 'ftp://x', password: '', name: '' }), /non valido/); assert.match(await err('vpnHeadscale', { server: 'x.example', password: 'a b', name: '' }), /non valida/); ok('chiave o indirizzo sbagliati: errori chiari')
     await click('VPN'); await until(() => has('Headscale, solo per Plancia'), 'elenco'); await sleep(300); shot('h-elenco'); await ev('() => dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
 
-    if (process.env.XRDP) { await val('sessionSave', { kind: 'rdp', name: 'xrdp', host: '127.0.0.1', port: 3389, user: 'utente-inventato', password: 'x', folder: '' }); await open('xrdp'); await click('Mi fido, continua', 'desk-' + (await val('state')).sessions.find(s => s.name === 'xrdp').id); await sleep(7000); shot('h-xrdp'); ok('xrdp: guardare la foto h-xrdp') }
+    if (process.env.XRDP) { await val('sessionSave', { kind: 'rdp', name: 'xrdp', host: '127.0.0.1', port: 3389, user: 'utente-inventato', password: 'x', folder: '' }); await open('xrdp'); const w = 'desk-' + (await val('state')).sessions.find(s => s.name === 'xrdp').id; await click('Mi fido, continua', w); await click('Continua lo stesso', w); await sleep(7000); shot('h-xrdp'); ok('xrdp: guardare la foto h-xrdp') }
     assert(!fs.readdirSync(T + '/dati').some(f => /^vpn-.*conf$/.test(f)))
   } catch (e) { code = 1; console.error('FALLITO', e); shot('errore') }
   for (const k of kids.reverse()) k.kill(); await sleep(300); fs.rmSync(T, { recursive: true, force: true }); process.exit(code)

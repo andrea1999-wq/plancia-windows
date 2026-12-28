@@ -3,7 +3,6 @@ import type { AuditRow, MultiResult, Proposal, PublicKey, PublicSession, PublicT
 import { kindOf, target } from './kinds'
 import { tinta } from '../shared/colors'
 import { getLang, setLang, tr } from '../shared/i18n'
-import { mac, wakeFrom } from '../shared/panels'
 
 export interface AppState { status: 'nuovo' | 'bloccato' | 'aperto'; sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }; settings: Settings; platform: string; lang: string; /** Sblocco con Windows Hello: "no" = non c'è. */ hello?: 'no' | 'spento' | 'acceso' | 'scaduto'; /** Parte insieme al PC. */ autostart: boolean; /** Questa volta è partita insieme al PC, ridotta a icona. */ quiet: boolean; groups: string[]; /** Colore dei gruppi che ne hanno uno. */ colors: Record<string, string>; version: string; sessions: PublicSession[]; keys: PublicKey[]; tunnels: PublicTunnel[]; snippets: Snippet[]; x11: boolean; desks: string[]; vpns: PublicVpn[]; openvpn: boolean; update: UpdateState; /** Righe del registro AI che il disco non ha ancora accettato. */ auditWaiting?: number }
 export interface AskQ { id: string; title: string; text?: string; danger?: boolean; fields?: { label: string; secret: boolean }[]; ok: string }
@@ -49,7 +48,7 @@ export function patchTab(id: string, p: Partial<TabUi>) { set({ tabs: ui.tabs.ma
 export const lock = { hand: false, first: true }
 export const lockNow = () => { lock.hand = true; void call('lock').catch(() => { }) }
 /** Accende una macchina spenta. Se c'è un server ponte il segnale parte da lì. */
-export const wake = (s: PublicSession) => attempt(async () => { await call('wake', s.id, s.jumpId ? wakeFrom(mac(s.mac ?? '')) : ''); toast(tr`Segnale di accensione mandato a ${s.name}: può metterci qualche minuto`) })
+export const wake = (s: PublicSession) => attempt(async () => { await call('wake', s.id); toast(tr`Segnale di accensione mandato a ${s.name}: può metterci qualche minuto`) })
 export function openSession(s: PublicSession) {
   const { as } = kindOf(s.kind); if (as === 'ext') { set({ modal: null }); return void attempt(() => call('openExternal', s.id)) }
   if (as === 'desk' && !ui.app!.settings.rdpTabs) { set({ modal: null }); return void attempt(() => call('deskOpen', s.id)) }
