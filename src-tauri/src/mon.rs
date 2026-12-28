@@ -18,17 +18,23 @@ pub fn start(app: &'static App, tab: &Arc<Tab>, w: What) {
     tokio::spawn(async move {
         let show = |v: Value| { let mut v = v; v["id"] = json!(id); app.send("main", if w == What::Base { "mon" } else { "mon-detail" }, v) };
         let r = async {
+          loop {
             let mut end = follow(&h, "sh", Some(linux(LINUX, w)), w, &show).await;
             // Windows: niente "sh". I processi arrivano già con i dati di base.
-            if w == What::Base && matches!(end, End::Nothing | End::Windows) { let c = windows(); loop { end = follow(&h, &c, None, w, &show).await; if !matches!(end, End::Again) { break } } } end
+            if w == What::Base && matches!(end, End::Nothing | End::Windows) { let c = windows(); loop { end = follow(&h, &c, None, w, &show).await; if !matches!(end, End::Again) { break } } }
+            // I dati c'erano e si sono fermati: se il collegamento regge si riprende, se è caduto non vuol dire che il server non ne abbia.
+            if !matches!(end, End::Lost) { return lives(&h) } tokio::time::sleep(Duration::from_secs(5)).await; if !lives(&h) { return false }
+          }
         };
-        tokio::select! { _ = r => if w == What::Base { show(json!({ "none": true })) }, () = stop.cancelled() => {} }
+        tokio::select! { none = r => if none && w == What::Base { show(json!({ "none": true })) }, () = stop.cancelled() => {} }
     });
 }
 /// Chi compila su Windows può avere nel file i ritorni a capo di Windows: `sh` non li accetta.
 fn linux(t: &str, w: What) -> String { format!("{}\n{} < /dev/null\n", t.replace('\r', ""), if w == What::Base { "base" } else { "detail" }) }
 fn windows() -> String { format!("powershell -NoProfile -NonInteractive -EncodedCommand {}", B64.encode(WINDOWS.lines().collect::<Vec<_>>().join("\n").encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>())) }
-enum End { Nothing, Windows, Again, Done }
+fn lives(h: &std::sync::Weak<Link>) -> bool { h.upgrade().is_some_and(|l| !l.h.is_closed()) }
+/// `Lost`: la lettura funzionava e si è interrotta.
+enum End { Nothing, Windows, Again, Lost, Done }
 /// Chiude il canale anche quando la lettura viene interrotta: sul server il programma finisce da solo.
 pub struct Shut(pub Option<russh::ChannelWriteHalf<russh::client::Msg>>);
 impl Drop for Shut { fn drop(&mut self) { if let Some(w) = self.0.take() { tauri::async_runtime::spawn(async move { let _ = w.close().await; }); } } }
@@ -39,8 +45,8 @@ async fn follow(link: &std::sync::Weak<Link>, cmd: &str, stdin: Option<String>, 
     let (mut buf, mut p, mut seen) = (Vec::<u8>::new(), Reader::default(), false);
     loop {
         // La prima risposta può tardare (PowerShell, dischi lenti); poi arriva ogni pochi secondi.
-        let Ok(Some(m)) = tokio::time::timeout(Duration::from_secs(40), r.wait()).await else { return if seen { End::Done } else { End::Nothing } };
-        let ChannelMsg::Data { data } = m else { if matches!(m, ChannelMsg::Close) { return if seen { End::Done } else { End::Nothing } } continue };
+        let Ok(Some(m)) = tokio::time::timeout(Duration::from_secs(40), r.wait()).await else { return if seen { End::Lost } else { End::Nothing } };
+        let ChannelMsg::Data { data } = m else { if matches!(m, ChannelMsg::Close) { return if seen { End::Lost } else { End::Nothing } } continue };
         buf.extend_from_slice(&data); if buf.len() > 4 << 20 { return End::Done }
         while let Some(i) = buf.iter().position(|&b| b == b'\n') {
             let l = String::from_utf8_lossy(&buf[..i]).trim_end_matches('\r').to_string(); buf.drain(..=i);

@@ -7,12 +7,13 @@ import { activate, addTab, call, on, set, TabUi, toast, ui, useUi } from './lib'
 import { type Api, PANELS, PanelView } from './panels'
 import { bytes, cpuL, deg, diskL, Flag, hottest, mainDisk, memL, Meter, num, pct, since, speed, StatView, tempL } from './view'
 
-interface Live { now?: Stat; none?: boolean; hist: Point[]; det?: Detail }
+/** `none`: il collegamento (`run`) in cui il server ha risposto che non ha dati. Dopo "Ricollega" si riprova. */
+interface Live { now?: Stat; none?: number; hist: Point[]; det?: Detail }
 
 /** Ultime letture di ogni scheda. Stanno fuori da `ui`: cambiano ogni 3 secondi e non devono ridisegnare tutta la finestra. */
 const live = new Map<string, Live>(), subs = new Set<() => void>()
 const of = (id: string) => { let l = live.get(id); if (!l) live.set(id, l = { hist: [] }); return l }, tell = () => subs.forEach(f => f())
-const feed = (d: any) => { if (!ui.tabs.some(t => t.id === d.id)) return void live.delete(d.id); const l = of(d.id); if (d.none) { l.none = true; l.now = undefined } else { l.now = d; l.none = false; l.hist = [...l.hist.slice(1 - KEEP), point(d)] } tell() }
+const feed = (d: any) => { const t = ui.tabs.find(t => t.id === d.id); if (!t) return void live.delete(d.id); const l = of(d.id); if (d.none) { l.none = t.run; l.now = undefined } else { l.now = d; l.none = undefined; l.hist = [...l.hist.slice(1 - KEEP), point(d)] } tell() }
 on('mon', feed); (window as any).__mon = feed
 on('mon-detail', d => { if (ui.tabs.some(t => t.id === d.id)) { of(d.id).det = d; tell() } })
 function useLive() { const [, f] = useState(0); useEffect(() => { const g = () => f(n => n + 1); subs.add(g); return () => { subs.delete(g) } }, []) }
@@ -20,7 +21,7 @@ function useLive() { const [, f] = useState(0); useEffect(() => { const g = () =
 /** Un server intero: non un container aperto dentro a un server, e non un apparato vecchio. */
 export const whole = (t: TabUi) => t.kind === 'ssh' && !t.inside && !ui.app!.sessions.find(s => s.id === t.sessionId)?.legacy
 /** La barra c'è per le sessioni SSH. Gli apparati vecchi (cifrature superate) spesso accettano un solo canale: lì non si prova. */
-export function watched(t: TabUi) { return whole(t) && ui.app!.settings.monitor !== false && !live.get(t.id)?.none }
+export function watched(t: TabUi) { return whole(t) && ui.app!.settings.monitor !== false && live.get(t.id)?.none !== t.run }
 /** Come `watched`, ma si aggiorna quando il server risponde che non ha dati. */
 export function useWatched(t: TabUi) { const [v, f] = useState(() => watched(t)), now = watched(t); useEffect(() => { f(watched(t)); const g = () => f(watched(t)); subs.add(g); return () => { subs.delete(g) } }, [t.id, now]); return v && now }
 
@@ -41,7 +42,7 @@ export function MonBar({ t }: { t: TabUi }) {
 
 function Card({ t, on: sel, pick }: { t: TabUi; on: boolean; pick: () => void }) {
   const s = live.get(t.id)?.now, d = s && mainDisk(s), mem = s ? part(s.mem) : 0
-  return <button class={'scard' + (sel ? ' on' : '')} aria-pressed={sel} onClick={pick}><b>{t.title}</b>{s ? <span class="minis"><span>CPU <b>{pct(s.cpu)}</b><Flag l={cpuL(s.cpu)} /></span><span>RAM <b>{pct(mem)}</b><Flag l={memL(mem)} /></span>{d && <span>{tr`Disco`} <b>{pct(part(d))}</b><Flag l={diskL(part(d))} /></span>}{s.temp !== null && <span><b>{deg(s.temp)}</b><Flag l={tempL(s.temp, hottest(s))} /></span>}</span> : <small>{live.get(t.id)?.none ? tr`Questo server non fornisce dati` : tr`Leggo lo stato del server…`}</small>}</button>
+  return <button class={'scard' + (sel ? ' on' : '')} aria-pressed={sel} onClick={pick}><b>{t.title}</b>{s ? <span class="minis"><span>CPU <b>{pct(s.cpu)}</b><Flag l={cpuL(s.cpu)} /></span><span>RAM <b>{pct(mem)}</b><Flag l={memL(mem)} /></span>{d && <span>{tr`Disco`} <b>{pct(part(d))}</b><Flag l={diskL(part(d))} /></span>}{s.temp !== null && <span><b>{deg(s.temp)}</b><Flag l={tempL(s.temp, hottest(s))} /></span>}</span> : <small>{live.get(t.id)?.none === t.run ? tr`Questo server non fornisce dati` : tr`Leggo lo stato del server…`}</small>}</button>
 }
 
 /** Quali pannelli ha un server. Si chiede una volta per collegamento, quando si apre la dashboard. */
@@ -61,7 +62,7 @@ export function Dashboard() {
     if (!cur) return <p class="empty">{tr`Collegati a un server SSH per vedere qui processore, memoria, temperature e dischi.`}</p>
     if (see !== 'stato') return <PanelView key={`${key} ${see}`} p={see} api={apiOf(cur)} />
     if (app!.settings.monitor === false) return <div class="dash-off"><p>{tr`La lettura dello stato dei server è spenta.`}</p><button class="btn main" onClick={() => void call('settings', { monitor: true })}>{tr`Accendi`}</button></div>
-    if (!s) return <p class="empty">{l?.none || !watched(cur) ? tr`Questo server non fornisce dati` : tr`Leggo lo stato del server…`}</p>
+    if (!s) return <p class="empty">{!watched(cur) ? tr`Questo server non fornisce dati` : tr`Leggo lo stato del server…`}</p>
     return <StatView key={cur.id} s={s} hist={l!.hist} det={l!.det} title={cur.title} />
   }
   return <div class="dash" role="region" aria-label={tr`Dashboard`}><div class="dash-top"><Icon n="gauge" s={18} /><h1>{tr`Dashboard`}</h1><span class="grow" />{cur && <button class="btn" onClick={() => { shut(); activate(cur.id) }}>{tr`Vai al terminale`}</button>}<button class="ib" title={tr`Chiudi`} onClick={shut}><Icon n="x" /></button></div>
