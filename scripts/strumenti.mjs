@@ -31,16 +31,19 @@ async function go(cwd, os, arch, out, pkg, ld = '', tags = []) {
 // wireproxy: codice originale degli autori, compilato qui con Go e librerie aggiornate (wireproxy/go.mod, impronte in go.sum). I programmi già pronti degli autori restano indietro con le correzioni.
 async function wireproxy(os, dir) {
   const v = /windtf\/wireproxy (v\S+)/.exec(readFileSync('wireproxy/go.mod', 'utf8'))[1]; mkdirSync(dir, { recursive: true })
-  await go('wireproxy', os, 'amd64', `${dir}/wireproxy${os === 'windows' ? '.exe' : ''}`, 'github.com/windtf/wireproxy/cmd/wireproxy', ` -X main.version=${v}`); writeFileSync(dir + '/LICENSE', readFileSync(`${T}/gomod/pkg/mod/github.com/windtf/wireproxy@${v}/LICENSE`)); console.log('ok', dir)
+  await go('wireproxy', os, 'amd64', `${dir}/wireproxy${os === 'windows' ? '.exe' : ''}`, 'github.com/windtf/wireproxy/cmd/wireproxy', ` -X main.version=${v}`); licenzeGo('wireproxy', 'wireproxy', os, 'amd64', 'github.com/windtf/wireproxy/cmd/wireproxy', dir + '/LICENSE'); console.log('ok', dir)
 }
 // Motore Headscale: libreria originale di Tailscale, senza le parti che qui non servono (registri, SSH, aggiornamenti, cartelle condivise…). Accanto, le licenze di tutto quello che contiene.
 const VIA = 'logtail netlog acme advertiseexitnode advertiseroutes appconnectors aws bird capture clientupdate cloud completion completion_scripts conn25 debug debugeventbus debugportmapper desktop_sessions doctor drive flashappliance identityfederation kube linkspeed linuxdnsfight networkmanager oauthkey outboundproxy portlist posture qrcodes relayserver remoteconfig resolved sdnotify serve serviceclientprefs ssh synology syslog systray taildrop tailnetlock tap tpm wakeonlan webbrowser webclient clientmetrics usermetrics c2n'.split(' ').map(x => 'ts_omit_' + x)
 async function headscale(os, arch, out, licenze) {
-  mkdirSync(dirname(out), { recursive: true }); await go('headscale', os, arch, out, '.', '', VIA)
-  const l = execFileSync(`${D}/go/bin/go${process.platform === 'win32' ? '.exe' : ''}`, ['list', '-deps', '-tags', VIA.join(','), '-f', '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}{{end}}', '.'], { cwd: 'headscale', encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, GOPATH: resolve(T, 'gomod'), GOCACHE: resolve(T, 'gocache'), GOTOOLCHAIN: 'local', GOFLAGS: '-modcacherw', CGO_ENABLED: '0', GOOS: os, GOARCH: arch } }), testi = new Map()
+  mkdirSync(dirname(out), { recursive: true }); await go('headscale', os, arch, out, '.', '', VIA); licenzeGo('Motore Headscale', 'headscale', os, arch, '.', licenze, VIA); console.log('ok', out)
+}
+// Le licenze di tutti i moduli che finiscono nel programma. Lo stesso testo compare una volta sola, con l'elenco di chi lo usa.
+function licenzeGo(nome, cwd, os, arch, pkg, file, tags = []) {
+  const l = execFileSync(`${D}/go/bin/go${process.platform === 'win32' ? '.exe' : ''}`, ['list', '-deps', '-tags', tags.join(','), '-f', '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}\t{{.Dir}}{{end}}{{end}}', pkg], { cwd, encoding: 'utf8', maxBuffer: 1 << 26, env: { ...process.env, GOPATH: resolve(T, 'gomod'), GOCACHE: resolve(T, 'gocache'), GOTOOLCHAIN: 'local', GOFLAGS: '-modcacherw', CGO_ENABLED: '0', GOOS: os, GOARCH: arch } }), testi = new Map()
   for (const r of new Set(l.split('\n').map(x => x.trim()).filter(Boolean))) { const [n, d] = r.split('\t'), f = readdirSync(d, { withFileTypes: true }).filter(f => f.isFile() && /^(licen[sc]e|notice|copying|patents)/i.test(f.name)).map(f => f.name); if (!f.length) throw new Error('Senza licenza: ' + n); for (const x of f) { const t = readFileSync(`${d}/${x}`, 'utf8').trim(); testi.set(t, [...testi.get(t) ?? [], n]) } }
   { const t = readFileSync(`${D}/go/LICENSE`, 'utf8').trim(); testi.set(t, [...testi.get(t) ?? [], 'Go']) }
-  writeFileSync(licenze, [...testi].map(([t, n]) => `${'='.repeat(70)}\nMotore Headscale: ${[...new Set(n)].sort().join(', ')}\n\n${t}`).join('\n\n') + '\n'); console.log('ok', out)
+  writeFileSync(file, [...testi].map(([t, n]) => `${'='.repeat(70)}\n${nome}: ${[...new Set(n)].sort().join(', ')}\n\n${t}`).join('\n\n') + '\n')
 }
 const ci = f => existsSync(f)
 if ((all && ci('wireproxy')) || want.includes('windows')) { await wireproxy('windows', 'build/wireproxy'); await headscale('windows', 'amd64', 'build/headscale/plancia-headscale.exe', 'build/headscale/LICENSE') }

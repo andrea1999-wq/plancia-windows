@@ -1,6 +1,7 @@
 // Interfaccia e dizionario per il motore in Rust: stessi file della versione Electron, più src/ui/tauri.ts.
 import { build } from 'esbuild'
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { testo } from './licenze.mjs'
 rmSync('dist-rust', { recursive: true, force: true }); mkdirSync('dist-rust/ui', { recursive: true }); mkdirSync('engine/data', { recursive: true })
 const { metafile } = await build({ bundle: true, metafile: true, minify: true, logLevel: 'warning', define: { 'process.env.NODE_ENV': '"production"' }, entryPoints: { ponte: 'src/ui/tauri.ts', app: 'src/ui/app.tsx' }, outdir: 'dist-rust/ui', format: 'esm', splitting: true, chunkNames: '[name]-[hash]', target: ['chrome120', 'safari17'], jsx: 'automatic', jsxImportSource: 'preact', loader: { '.woff2': 'dataurl' } })
 writeFileSync('dist-rust/ui/index.html', readFileSync('src/ui/index.html', 'utf8').replace('<script type="module" src="app.js">', '<script type="module" src="ponte.js"></script>$&').replace("connect-src 'self'", "connect-src 'self' ipc: http://ipc.localhost")); cpSync('build/icon.png', 'dist-rust/ui/icon.png')
@@ -17,4 +18,4 @@ writeFileSync('engine/data/risks.json', JSON.stringify({ danger: R.DANGER.map(re
 const { outputFiles: [m] } = await build({ entryPoints: ['src/shared/panels.ts'], bundle: true, format: 'esm', write: false })
 writeFileSync('engine/data/panels.json', JSON.stringify((await import('data:text/javascript;base64,' + Buffer.from(m.contents).toString('base64'))).models()))
 
-const names = new Set(Object.keys(metafile.inputs).map(f => /.*node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(f)?.[1]).filter(Boolean)); writeFileSync('dist-rust/LICENZE.txt', [...names].sort().map(n => { const d = `node_modules/${n}`, p = JSON.parse(readFileSync(d + '/package.json', 'utf8')), l = readdirSync(d).filter(f => /^(licen[sc]e|notice|copying)/i.test(f)); return `${'='.repeat(70)}\n${n} ${p.version} (${p.license ?? '?'})\n${p.repository?.url ?? p.repository ?? p.homepage ?? ''}\n\n${l.map(f => readFileSync(`${d}/${f}`, 'utf8').trim()).join('\n\n')}\n` }).join('\n'))
+const names = new Set(Object.keys(metafile.inputs).map(f => /.*node_modules\/((?:@[^/]+\/)?[^/]+)/.exec(f)?.[1]).filter(Boolean)); writeFileSync('dist-rust/LICENZE.txt', [...names].sort().map(n => { const d = `node_modules/${n}`, p = JSON.parse(readFileSync(d + '/package.json', 'utf8')), l = readdirSync(d).filter(f => /^(licen[sc]e|notice|copying)/i.test(f)).map(f => readFileSync(`${d}/${f}`, 'utf8').trim()); if (!l.length) l.push(testo(n)); return `${'='.repeat(70)}\n${n} ${p.version} (${p.license ?? '?'})\n${p.repository?.url ?? p.repository ?? p.homepage ?? ''}\n\n${l.join('\n\n')}\n` }).join('\n'))
