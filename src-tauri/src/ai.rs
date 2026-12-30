@@ -120,6 +120,14 @@ fn visible(app: &App, id: &str) -> Result<Arc<Tab>, String> {
     if app.store.status() != "aperto" { return Err("Plancia è bloccata: l'utente deve inserire la password principale".into()) } let t = app.tabs.lock().unwrap().get(id).cloned();
     let t = t.filter(|t| t.ai.load(SeqCst) && t.kind == "ssh").ok_or_else(|| tr!("Sessione non disponibile: l'utente non ha acceso l'AI per questa sessione"))?; if !t.alive.load(SeqCst) { return Err(tr!("La sessione è disconnessa")) } t.used.store(vault::now(), SeqCst); Ok(t)
 }
+/// Usa lo stesso controllo sul testo proposto e sul testo finale scelto dall'utente.
+fn validate_command(command: &str) -> Result<(), String> {
+    if command.is_empty() || hidden(command) { return Err(tr!("Il comando è vuoto o contiene caratteri invisibili")) }
+    if command.contains('\t') { return Err("Il comando contiene tabulazioni, che nel terminale completano i nomi: usa spazi".into()) }
+    if recalls(command) { return Err("Nel terminale interattivo \"!\" richiama la cronologia: mettilo fra apici singoli o toglilo (per escludere caratteri usa [^…])".into()) }
+    if dangling(command) { return Err("Il comando è incompleto: virgolette aperte, barra in fondo o testo << senza la riga che lo chiude".into()) }
+    Ok(())
+}
 async fn tool(app: &'static App, token: &str, client: &str, access: Access, name: &str, a: &Value) -> R {
     let arg = |k: &str, min: usize, max: usize| -> R { let t = match &a[k] { Value::Null if min == 0 => "", Value::String(t) => t, _ => return Err(format!("Parametro {k} mancante o sbagliato")) }; if (min..=max).contains(&t.chars().count()) { Ok(t.into()) } else { Err(format!("Parametro {k}: lunghezza non ammessa")) } };
     // Un programma esterno si fa vedere la prima volta che chiede qualcosa.
@@ -142,8 +150,9 @@ async fn tool(app: &'static App, token: &str, client: &str, access: Access, name
         }
         "propose_command" => {
             let t = visible(app, &arg("session_id", 1, 200)?)?; let (command, reason, rollback) = (arg("command", 1, 8000)?.trim().to_string(), arg("reason", 1, 600)?, arg("rollback", 0, 600)?);
-            if command.is_empty() || [&command, &reason, &rollback].iter().any(|t| hidden(t)) { return Err("Il testo contiene caratteri invisibili o di controllo: riscrivilo in testo semplice".into()) }
-            if command.contains('\t') { return Err("Il comando contiene tabulazioni, che nel terminale completano i nomi: usa spazi".into()) } if recalls(&command) { return Err("Nel terminale interattivo \"!\" richiama la cronologia: mettilo fra apici singoli o toglilo (per escludere caratteri usa [^…])".into()) } if dangling(&command) { return Err("Il comando è incompleto: virgolette aperte, barra in fondo o testo << senza la riga che lo chiude".into()) } let risk = classify(&command);
+            validate_command(&command)?;
+            if [&reason, &rollback].iter().any(|t| hidden(t)) { return Err("Il testo contiene caratteri invisibili o di controllo: riscrivilo in testo semplice".into()) }
+            let risk = classify(&command);
             if risk == "pericoloso" && rollback.trim().chars().count() < 8 { return Err("Comando rischioso: proponi prima un backup o uno snapshot, poi ripeti indicando in \"rollback\" come tornare indietro".into()) }
             let id = uuid::Uuid::new_v4().to_string(); let p = json!({ "id": id, "tabId": t.id, "tabName": t.name, "client": client, "command": command, "reason": reason, "rollback": rollback, "risk": risk, "at": vault::now(), "place": mirror::place(&t) });
             queue(app, token, p)?;
@@ -210,7 +219,7 @@ pub async fn decide(app: &'static App, id: &str, d: &Value) -> Result<(), String
     let t = visible(app, s(&p, "tabId"))?;
     let log = |action: &str, command: &str, risk: &str, outcome: Value| app.audit.add(json!({ "client": p["client"], "host": t.host, "reason": redact(s(&p, "reason")), "rollback": redact(s(&p, "rollback")), "action": action, "command": redact(command), "risk": risk, "outcome": outcome }));
     if d["approve"] != true { let note = redact(s(d, "note")); log("rifiutato", s(&p, "command"), s(&p, "risk"), if note.is_empty() { Value::Null } else { json!(note.clone()) }); settle(app, |x| x.p["id"] == id, &format!("RIFIUTATO dall'utente.{}", if note.is_empty() { String::new() } else { format!(" Nota: {note}") })); return Ok(()) }
-    let command = s(d, "command").trim(); let risk = classify(command); if command.is_empty() || hidden(command) { return Err(tr!("Il comando è vuoto o contiene caratteri invisibili")) } if risk == "pericoloso" && d["backup"] != true { return Err(tr!("Comando rischioso: conferma prima di avere un backup o uno snapshot")) }
+    let command = s(d, "command").trim(); validate_command(command)?; let risk = classify(command); if risk == "pericoloso" && d["backup"] != true { return Err(tr!("Comando rischioso: conferma prima di avere un backup o uno snapshot")) }
     // Fra la lettura e il sì il terminale può essere passato a un altro utente o a un'altra macchina.
     if s(d, "place") != mirror::place(&t) { replace(app, &t); return Err(tr!("Il terminale è cambiato mentre leggevi: controlla dove partirà il comando e conferma di nuovo")) }
     // Se non parte, la proposta resta in attesa e l'utente può riprovare.
@@ -257,6 +266,13 @@ mod tests { use super::*; #[test] fn taglio() { let t = "è".repeat(20000); let 
 #[cfg(test)]
 mod access_tests {
     use super::*;
+    #[test]
+    fn command_validation_rejects_incomplete_input() {
+        assert!(validate_command("").is_err());
+        assert!(validate_command("echo \t ok").is_err());
+        assert!(validate_command(r#"echo "unfinished"#).is_err());
+        assert!(validate_command(r#"echo "ciao!""#).is_ok());
+    }
     #[test]
     fn external_permissions_are_read_only() {
         let request = json!({ "method": "tools/list", "id": 1 });
