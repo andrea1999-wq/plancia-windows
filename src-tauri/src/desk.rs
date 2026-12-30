@@ -27,6 +27,9 @@ fn edges(w: &WebviewWindow, on: bool) { if cfg!(windows) { let _ = w.set_shadow(
 async fn span(w: &WebviewWindow, r: Rect) -> bool { for _ in 0..4 { put(w, r); nap(200).await; if place(w).is_none_or(|b| [b.x - r.x, b.y - r.y, b.width - r.width, b.height - r.height].iter().all(|d| d.abs() < 3)) { return true } } false }
 fn get(id: &str) -> Result<WebviewWindow, String> { crate::app().h.get_webview_window(&format!("desk-{id}")).ok_or_else(|| tr!("Sessione non trovata")) }
 
+/// Su Windows la pagina di una finestra ridotta a icona si crede ancora visibile: glielo dice il programma, così il desktop remoto smette di mandare immagini.
+pub fn lowered(a: &App, w: &WebviewWindow, was: &AtomicBool) { if !cfg!(windows) { return } let is = w.is_minimized().unwrap_or(false); if is != was.swap(is, SeqCst) { a.send(w.label(), "lowered", json!(is)) } }
+
 pub fn open(a: &'static App, id: &str) -> Result<(), String> {
     let x = a.store.get_as(id, "session").filter(|x| ["rdp", "vnc"].contains(&s(x, "kind"))).ok_or_else(|| tr!("Sessione non trovata"))?; let label = format!("desk-{id}"); if let Some(w) = a.h.get_webview_window(&label) { let _ = w.unminimize(); let _ = w.set_focus(); return Ok(()) }
     let b = WebviewWindowBuilder::new(&a.h, &label, WebviewUrl::App(format!("index.html#desktop={id}").into())).title(format!("{} – Plancia", s(&x, "name"))).inner_size(1300., 820.).min_inner_size(640., 420.).decorations(false).disable_drag_drop_handler().on_navigation(crate::at_home);
@@ -36,11 +39,11 @@ pub fn open(a: &'static App, id: &str) -> Result<(), String> {
     a.desks.0.lock().unwrap().insert(id.into(), Desk::default());
     // La posizione salvata vale solo se cade ancora in uno schermo acceso.
     if let Ok(b) = serde_json::from_value::<Rect>(a.settings()["desks"][id]["bounds"].clone()) && monitors(&w).iter().any(|m| b.x < m.r.x + m.r.width - 80 && b.x + b.width > m.r.x + 80 && b.y >= m.r.y - 20 && b.y < m.r.y + m.r.height - 80) { put(&w, b) }
-    let (l, me, key) = (label, w.clone(), id.to_string()); let max = AtomicBool::new(false); let full = move |a: &App| a.desks.0.lock().unwrap().get(&key).and_then(|d| d.full.clone()); let id = id.to_string();
+    let (l, me, key) = (label, w.clone(), id.to_string()); let (max, low) = (AtomicBool::new(false), AtomicBool::new(false)); let full = move |a: &App| a.desks.0.lock().unwrap().get(&key).and_then(|d| d.full.clone()); let id = id.to_string();
     w.on_window_event(move |e| { let a = crate::app(); match e {
         WindowEvent::CloseRequested { .. } => { let d = a.desks.0.lock().unwrap().remove(&id).unwrap_or_default(); let b = d.normal.or_else(|| place(&me)); let _ = a.set(|o| { if !o["desks"].is_object() { o["desks"] = json!({}) } o["desks"][&id] = json!({ "bounds": b.map(|r| json!({ "x": r.x, "y": r.y, "width": r.width, "height": r.height })), "full": d.full }); }); }
         WindowEvent::Destroyed => { a.desks.0.lock().unwrap().remove(&id); a.drop_asks(Some(&l)); a.push() }
-        WindowEvent::Resized(_) => { let m = me.is_maximized().unwrap_or(false); if m != max.swap(m, SeqCst) { a.send(&l, "desk-max", json!(m)) } }
+        WindowEvent::Resized(_) => { let m = me.is_maximized().unwrap_or(false); if m != max.swap(m, SeqCst) { a.send(&l, "desk-max", json!(m)) } lowered(a, &me, &low) }
         // Su più schermi la finestra sta sopra la barra delle applicazioni solo mentre la usi.
         WindowEvent::Focused(on) if full(a).is_some_and(|f| f.len() > 1) => { let _ = me.set_always_on_top(*on); } _ => {}
     } });

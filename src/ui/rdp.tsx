@@ -14,8 +14,10 @@ let ready: Promise<void> | undefined
 const LAYOUTS: Record<string, number> = { it: 0x410, de: 0x407, en: 0x409, fr: 0x40c, es: 0x40a }
 
 
+/** Quando una scheda si è ricollegata da sola l'ultima volta. */
+const redone = new Map<string, number>()
 export function RdpView({ tab, visible, full, refit, desk }: { tab: TabUi; visible: boolean; full: boolean; refit: () => void; desk?: Desk }) {
-  const host = useRef<HTMLDivElement>(null), u = useRef<UserInteraction | undefined>(undefined), live = useRef(false), adapt = useRef(() => { }), draw = useRef(() => { }), [stuck, setStuck] = useState(false), [real, setReal] = useState('')
+  const host = useRef<HTMLDivElement>(null), u = useRef<UserInteraction | undefined>(undefined), live = useRef(false), adapt = useRef(() => { }), draw = useRef(() => { }), low = useRef(false), [stuck, setStuck] = useState(false), [real, setReal] = useState('')
   const { app, focus } = useUi(), clip = useRef(() => { }), session = app!.sessions.find(s => s.id === tab.sessionId), fixed = useRef(session?.size); fixed.current = session?.size; const shownRef = useRef(visible); shownRef.current = visible; const multi = useRef(desk?.layout); multi.current = desk?.layout
   useEffect(() => {
     let gone = false, detail = '', timer = 0
@@ -33,22 +35,23 @@ export function RdpView({ tab, visible, full, refit, desk }: { tab: TabUi; visib
       u.current?.setScale(1 /* Fit */); if (live.current) setReal(`${c.width} × ${c.height}`)
     }
     // Una richiesta per volta: se la seconda arriva prima che la prima sia sullo schermo, xrdp 0.9 perde la memoria condivisa con il desktop e chiude la sessione.
-    let sent = -1e6, shown = -1e6, pending = false
-    const calm = () => { const t = performance.now(); return pending && t - sent < 2500 ? 2500 - (t - sent) : Math.max(300, 700 - (t - shown)) }
+    // Di solito ci mette poco più di un secondo; un server affaticato molto di più, e allora si aspetta in proporzione.
+    let sent = -1e6, shown = -1e6, took = 0, pending = false; const patience = () => Math.max(4000, took * 3)
+    const calm = () => { const t = performance.now(); return pending && t - sent < patience() ? patience() - (t - sent) : Math.max(300, Math.max(700, took / 2) - (t - shown)) }
     // Il server può ignorare la richiesta mentre sta ancora entrando: si ripete, poi si propone di ricollegarsi.
     const ask = (left: number) => {
       clearTimeout(timer); const c = canvas(); if (gone || !live.current || !c || !box.clientWidth) return; if (multi.current) { setStuck(false); return layout() }
       const d = dims(), was = `${c.width}x${c.height}`, want = `${d.width}x${d.height}`; if (was === want ) { setStuck(false); return layout() }
       if (!left) { setStuck(true); return layout() }
       sent = performance.now(); pending = true; try { u.current?.resize(d.width, d.height, scale()) } catch { /* server senza ridimensionamento */ } layout()
-      timer = window.setTimeout(() => { const n = canvas(); if (n && `${n.width}x${n.height}` !== was) { setStuck(false); layout() } else ask(left - 1) }, 1500)
+      timer = window.setTimeout(() => { const n = canvas(); if (n && `${n.width}x${n.height}` !== was) { setStuck(false); layout() } else ask(left - 1) }, patience())
     }
-    adapt.current = () => { layout(); clearTimeout(timer); timer = window.setTimeout(() => ask(4), calm()) }
+    adapt.current = () => { layout(); clearTimeout(timer); timer = window.setTimeout(() => ask(3), calm()) }
     // Quando il desktop non si vede (scheda dietro, finestra ridotta a icona) il server smette di mandare immagini; tornando davanti lo ridisegna tutto.
     let drawing = true
-    draw.current = () => { const want = shownRef.current && !document.hidden; if (!live.current || want === drawing) return; drawing = want; try { u.current?.invokeExtension(displayUpdates(want)) } catch { /* server che non lo sa fare */ } }
+    draw.current = () => { const want = shownRef.current && !document.hidden && !low.current; if (!live.current || want === drawing) return; drawing = want; box.dataset.paused = String(!want); try { u.current?.invokeExtension(displayUpdates(want)) } catch { /* server che non lo sa fare */ } }
     el.setAttribute('scale', 'fit'); el.setAttribute('flexcenter', 'true'); el.setAttribute('verbose', 'false')
-    const seen = new MutationObserver(() => { layout(); if (pending) { pending = false; shown = performance.now(); setStuck(false); adapt.current() } })
+    const seen = new MutationObserver(() => { layout(); if (pending) { pending = false; shown = performance.now(); took = Math.min(shown - sent, 10000); setStuck(false); adapt.current() } })
     el.addEventListener('ready', async (e: any) => {
       const ui: UserInteraction = u.current = e.detail.irgUserInteraction; seen.observe(canvas()!, { attributes: true, attributeFilter: ['width', 'height'] })
       try {
@@ -62,14 +65,19 @@ export function RdpView({ tab, visible, full, refit, desk }: { tab: TabUi; visib
         live.current = true; ui.setVisibility(true); patchTab(tab.id, { state: 'aperta' }); adapt.current(); draw.current()
         setTimeout(() => { if (!gone && shownRef.current && document.activeElement === document.body) canvas()?.focus({ preventScroll: true }) }, 250) // prima è ancora nascosto
         const end = await s.run(); fail(end.reason() || tr`Sessione terminata`)
-      } catch (x: any) { await reason(() => detail); const k = typeof x?.kind === 'function' ? x.kind() : -1; if (typeof x?.backtrace === 'function') console.warn('RDP', k, x.backtrace()); void call('note', `RDP ${tab.title}: ${k} ${detail} ${typeof x?.backtrace === 'function' ? x.backtrace() : x?.message}`).catch(() => { }); fail(detail || rdpKind(k) || (typeof x?.backtrace === 'function' ? tr`Connessione RDP non riuscita` : x?.message) || tr`Connessione RDP non riuscita`) }
+      } catch (x: any) {
+        // Un xrdp affaticato può chiudere proprio mentre cambia misura. La sessione di là resta aperta: ci si ricollega una volta sola, già con la misura giusta.
+        const t = performance.now(), size = live.current && (pending || t - shown < 3000) && t - (redone.get(tab.id) ?? -1e6) > 60000; await reason(() => detail); if (gone) return
+        if (size && !detail) { redone.set(tab.id, t); void call('note', `RDP ${tab.title}: chiuso durante il cambio di misura, mi ricollego`).catch(() => { }); return refit() }
+        const k = typeof x?.kind === 'function' ? x.kind() : -1; if (typeof x?.backtrace === 'function') console.warn('RDP', k, x.backtrace()); void call('note', `RDP ${tab.title}: ${k} ${detail} ${typeof x?.backtrace === 'function' ? x.backtrace() : x?.message}`).catch(() => { }); fail(detail || rdpKind(k) || (typeof x?.backtrace === 'function' ? tr`Connessione RDP non riuscita` : x?.message) || tr`Connessione RDP non riuscita`)
+      }
     })
     ;(ready ??= init('WARN')).then(() => { if (!gone) { const g = gated(Backend, () => shownRef.current && (!!desk || store.tabs.find(t => t.id === tab.id)?.group === store.focus)); clip.current = g.flush; el.module = g.module; box.append(el) } }, e => fail(tr`Modulo RDP non caricato: ${e.message}`))
     const ro = new ResizeObserver(() => adapt.current()); ro.observe(box)
     return () => { gone = true; off(); ro.disconnect(); seen.disconnect(); clearTimeout(timer); try { u.current?.shutdown() } catch { /* già chiusa */ } el.remove() }
   }, [])
   useEffect(() => { if (live.current) u.current?.setVisibility(visible); draw.current() }, [visible])
-  useEffect(() => { const f = () => draw.current(); document.addEventListener('visibilitychange', f); return () => document.removeEventListener('visibilitychange', f) }, [])
+  useEffect(() => { const f = () => draw.current(), off = on('lowered', v => { low.current = v; f() }); document.addEventListener('visibilitychange', f); return () => { off(); document.removeEventListener('visibilitychange', f) } }, [])
   useEffect(() => clip.current(), [visible, focus])
   useEffect(() => adapt.current(), [session?.size])
   const bar = <Bar tab={tab} full={full} stuck={stuck} real={real} session={session} ui={() => u.current} refit={refit} desk={desk} />

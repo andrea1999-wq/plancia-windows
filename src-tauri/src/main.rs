@@ -359,14 +359,14 @@ fn main() {
             let dir = match test("PLANCIA_DATA") { Some(d) => d.into(), None => t.path().app_config_dir()? }; std::fs::create_dir_all(&dir)?; trace::start(&dir); bring(&dir);
             let _ = APP.set(App::new(t.handle().clone(), dir)?);
             let w = WebviewWindowBuilder::new(t, "main", WebviewUrl::App("index.html".into())).title("Plancia").inner_size(1440., 900.).min_inner_size(820., 520.).disable_drag_drop_handler().on_navigation(at_home).focused(!quiet()).build()?; if quiet() { let _ = w.minimize(); }
-            let me = w.clone();
+            let me = w.clone(); let low = AtomicBool::new(false);
             w.on_window_event(move |e| match e {
                 WindowEvent::CloseRequested { api, .. } => {
                     let what = running(); if what.is_empty() || test("PLANCIA_TEST").is_some() { return }
                     api.prevent_close(); let me = me.clone(); let what = what.join(", ");
                     app().h.dialog().message(tr!("Ancora aperti: {0}. Chiudere Plancia?", what)).title("Plancia").buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(tr!("Chiudi Plancia"), tr!("Annulla"))).show(move |ok| if ok { let _ = me.destroy(); })
                 }
-                WindowEvent::Destroyed => quit(), _ => {}
+                WindowEvent::Resized(_) => desk::lowered(app(), &me, &low), WindowEvent::Destroyed => quit(), _ => {}
             });
             tauri::async_runtime::spawn(async { if heavy(|| app().hello.look()).await { app().push() } }); update::outcome(app()); tauri::async_runtime::spawn(async { let _ = mcp::apply(app()).await; });
             // Ognuno per conto suo: se il drive o il disco si fermano, il blocco per inattività scatta lo stesso.
