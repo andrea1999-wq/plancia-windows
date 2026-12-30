@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { FunctionComponent } from 'preact'
 import { AskDialog, Gate, LogButton } from './dialogs'
-import { attempt, call, closeTab, fullTab, on, patchTab, PublicSession, RDP_SIZES, set, TabUi, tint, tinted, ui, ui as store, useUi } from './lib'
+import { attempt, call, closeTab, fullTab, getState, on, patchTab, PublicSession, RDP_SIZES, set, TabUi, tint, tinted, ui, ui as store, useUi } from './lib'
 import { Icon, Logo } from './icons'
 import { target } from './kinds'
 import { tr } from '../shared/i18n'
@@ -72,7 +72,7 @@ export function DeskWindow({ id }: { id: string }) {
     } finally { moving.current = false }
   })
   useEffect(() => {
-    void call('state').then(async app => {
+    void getState().then(async app => {
       const s: PublicSession = app.sessions.find((x: PublicSession) => x.id === id); if (!s) return cmd('chiudi')
       const { saved, monitors } = await call('deskInfo', id), keep = saved?.filter((m: number) => monitors.some((x: Monitor) => x.id === m)) ?? []
       setDesk(keep.length ? await call('deskFull', id, keep) : { full: null, layout: null })

@@ -37,7 +37,10 @@ export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> { 
 /** Il motivo di una chiusura arriva dal programma su un'altra strada e può perdere la corsa con la chiusura stessa: gli si lascia mezzo secondo. */
 export async function reason(get: () => string) { for (let i = 0; i < 10 && !get(); i++) await new Promise(ok => setTimeout(ok, 50)); return get() }
 
-on('state', (app: AppState) => { document.documentElement.lang = setLang(app.lang); set({ app }) }); on('ask', (q: AskQ) => set({ asks: [...ui.asks, q] })); on('ask-clear', () => set({ asks: [] })); on('ask-gone', (id: string) => set({ asks: ui.asks.filter(q => q.id !== id) }))
+/** La lingua arriva con lo stato: va impostata anche quando è l'interfaccia a chiederlo, altrimenti la prima schermata resta in italiano. */
+const inLingua = <T extends AppState>(app: T) => { document.documentElement.lang = setLang(app.lang); return app }
+export const getState = () => call('state').then(inLingua<any>)
+on('state', (app: AppState) => set({ app: inLingua(app) })); on('ask', (q: AskQ) => set({ asks: [...ui.asks, q] })); on('ask-clear', () => set({ asks: [] })); on('ask-gone', (id: string) => set({ asks: ui.asks.filter(q => q.id !== id) }))
 on('proposals', (proposals: Proposal[]) => set({ proposals, aiOpen: proposals.length ? true : ui.aiOpen, ...proposals.length > ui.proposals.length && ui.modal?.type === 'settings' ? { modal: null } : {} }))
 on('closed', ({ id, message }) => patchTab(id, { state: 'chiusa', message, ai: false, files: false }))
 on('notice', m => toast(m.message, m.bad))

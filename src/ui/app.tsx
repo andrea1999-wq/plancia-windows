@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { AskDialog, AuditView, InfoView, FileEditor, Gate, GroupEditor, LogButton, Palette, ProposalCard, SessionEditor, Settings } from './dialogs'
 import { Files } from './files'
 import { Icon, Logo } from './icons'
-import { activate, addTab, attempt, call, closeTab, fullTab, lockNow, moveTab, on, openSession, patchTab, PublicSession, set, split, TabUi, tint, tinted, toast, ui, useUi, wake } from './lib'
+import { activate, addTab, attempt, call, closeTab, fullTab, getState, lockNow, moveTab, on, openSession, patchTab, PublicSession, set, split, TabUi, tint, tinted, toast, ui, useUi, wake } from './lib'
 import { DeskView, DeskWindow } from './desk'
 import { kindOf, target } from './kinds'
 import { Dashboard, MonBar, useWatched, whole } from './mon'
@@ -98,7 +98,7 @@ function AiPane() {
 function App() {
   const u = useUi(), { app } = u, last = useRef(0)
   useEffect(() => {
-    void call('state').then(app => set({ app }))
+    void getState().then(app => set({ app }))
     const act = () => { if (Date.now() - last.current > 10000) { last.current = Date.now(); void call('activity') } }
     const key = (e: KeyboardEvent) => {
       if (ui.app?.status !== 'aperto' || !e.ctrlKey || ui.asks.length) return

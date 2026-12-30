@@ -5,7 +5,7 @@ import { basicSetup, EditorView } from 'codemirror'
 import { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { classify, lookalikes, exposes } from '../shared/risk'
-import { addTab, AskQ, attempt, AuditRow, call, groupsOf, lock, lockNow, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, tinted, toast, ui, useUi, wake } from './lib'
+import { addTab, AskQ, attempt, AuditRow, call, getState, groupsOf, lock, lockNow, openSession, Proposal, PublicSession, RDP_SIZES, saveLog, set, split, tinted, toast, ui, useUi, wake } from './lib'
 import { Icon, Logo } from './icons'
 import { available, type Kind, kindOf, target } from './kinds'
 import { activeSsh, importVpn, RISK, VPN_KIND } from './tools'
@@ -123,7 +123,7 @@ export function Settings() {
   const { app } = useUi(), s = app!.settings, save = (p: any) => attempt(() => call('settings', p)), [pw, setPw] = useState(['', '', ''])
   const drives = useDrives()
   // L'avvio con il PC può essere cambiato fuori da Plancia, per esempio da Gestione attività.
-  useEffect(() => { void call('state').then(app => set({ app }), () => { }) }, [])
+  useEffect(() => { void getState().then(app => set({ app }), () => { }) }, [])
   return <Modal title={tr`Impostazioni`} icon="gear" wide>
     <Updates />
     <h3>{tr`Avvio`}</h3>

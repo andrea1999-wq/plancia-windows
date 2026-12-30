@@ -2,6 +2,8 @@
 const { avvia, T, kids, sleep, ok, x, shot, until, fs, path, assert } = require('./rust-base.cjs')
 const F = path.join(T, 'casa/.config/autostart/Plancia.desktop'), env = { HOME: path.join(T, 'casa'), PLANCIA_HELLO: T + '/hello' }; fs.mkdirSync(env.HOME, { recursive: true }); fs.writeFileSync(T + '/hello', 'chiave')
 ;(async () => {
+  // La prima schermata è già nella lingua del sistema, non solo dopo il primo aggiornamento dello stato.
+  for (const [l, t] of [['en-US', 'Welcome to Plancia'], ['de-DE', 'Willkommen bei Plancia']]) { const L = await avvia({ PLANCIA_DATA: path.join(T, 'lingua-' + l), PLANCIA_LANG: l }); await until(() => L.has(t), 'prima schermata ' + l); shot('avvio-' + l); L.app.kill(); await until(() => L.gone, 'chiusa'); ok('prima schermata ' + l) }
   let P = await avvia(env), st = () => P.val('state'); await until(() => P.has('Benvenuto'), 'avvio')
   assert.match(await P.err('autostartSet', true), /bloccata/); assert(!fs.existsSync(F)); ok('da bloccata non si cambia')
   await P.val('create', 'password-di-prova'); assert.equal((await st()).autostart, false)
