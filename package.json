@@ -15,6 +15,7 @@
     "firma": "node scripts/chiavi.mjs",
     "strumenti": "node scripts/strumenti.mjs",
     "rust:pacchetti": "node scripts/rust-pacchetti.mjs",
+    "sorgenti": "node scripts/sorgenti-appimage.mjs",
     "rust": "node scripts/rust-ui.mjs && cargo build --manifest-path src-tauri/Cargo.toml"
   },
   "devDependencies": {
