@@ -10,6 +10,11 @@
       "../dist-rust/LICENZE.txt": "LICENZE.txt"
     },
     "linux": {
+      "appimage": {
+        "files": {
+          "/usr/share/common-licenses": "/usr/share/common-licenses"
+        }
+      },
       "deb": {
         "recommends": [
           "openvpn",
