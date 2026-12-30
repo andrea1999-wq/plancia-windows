@@ -2,9 +2,10 @@
 use crate::{app::App, ident, ssh::{Boxed, Way, s, trust}, tr, trace, vault};
 use base64::{Engine, engine::general_purpose::STANDARD_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
+use plancia_motore::x224::{Restart, anonymous, modern};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering::SeqCst}}, time::{Duration, Instant}};
+use std::{collections::HashMap, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst}}, time::{Duration, Instant}};
 use tokio::{io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt}, net::{TcpListener, TcpStream}, sync::OnceCell, time::timeout};
 use tokio_rustls::{TlsConnector, client::TlsStream, rustls::{self, ClientConfig, DigitallySignedStruct, SignatureScheme, client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier}, crypto::{CryptoProvider, ring, verify_tls12_signature, verify_tls13_signature}, pki_types::{CertificateDer, ServerName, UnixTime}}};
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async, tungstenite::{Message, handshake::server::{Request, Response}}};
@@ -152,7 +153,7 @@ async fn hello(mut raw: Boxed, host: &str, x224: &[u8]) -> Result<(Vec<u8>, Opti
 async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) -> Result<(), String> {
     let (host, port, win) = (s(session, "host"), session["port"].as_u64().unwrap_or(3389) as u16, app.window_of(s(session, "id"))); let label = format!("{host}:{port}");
     let way = Way::open(app, &win, session).await?;
-    let (answer, sec) = loop { let raw = way.dial(host, port).await?; match hello(raw, host, &plancia_motore::x224::anonymous(x224)).await { Ok(x) => break x, Err(e) => { trace::note("rdp", &format!("{label}: {e}")); if !way.fresh() { return Err(e) } tokio::time::sleep(Duration::from_secs(1)).await } } };
+    let (answer, sec) = loop { let raw = way.dial(host, port).await?; match hello(raw, host, &anonymous(x224)).await { Ok(x) => break x, Err(e) => { trace::note("rdp", &format!("{label}: {e}")); if !way.fresh() { return Err(e) } tokio::time::sleep(Duration::from_secs(1)).await } } };
     // Byte 11: 2 = il server accetta TLS/NLA, 3 = rifiuto. Senza risposta il server parla solo la vecchia cifratura RDP.
     if answer[11] == 3 { let _ = ws.send(Message::binary(der::failure(2, Some(&answer)))).await; return Err(tr!("Il server ha rifiutato il tipo di sicurezza richiesto")) }
     if answer[11] != 2 || answer[15..19] == [0; 4] { return Err(tr!("Il server offre solo la vecchia sicurezza RDP senza TLS: attiva TLS o NLA sul server")) }
@@ -179,9 +180,9 @@ fn autologon(d: &mut [u8]) -> bool {
 }
 /// I due versi sono indipendenti e ognuno aspetta chi riceve: niente code senza limite.
 async fn pipe<S: AsyncRead + AsyncWrite>(ws: &mut Ws, sec: S, mut logon: u8) {
-    let (mut out, mut inp) = ws.split(); let (mut r, mut w) = tokio::io::split(sec);
-    let down = async { let mut b = vec![0; 65536]; while let Ok(n) = r.read(&mut b).await { if n == 0 || out.send(Message::binary(b[..n].to_vec())).await.is_err() { break } } };
-    let up = async { while let Some(Ok(m)) = inp.next().await { match m { Message::Binary(d) => { let mut d = Vec::from(d); if logon > 0 { logon = if autologon(&mut d) { 0 } else { logon - 1 } } if w.write_all(&d).await.is_err() || w.flush().await.is_err() { break } } Message::Close(_) => break, _ => {} } } };
+    let (mut out, mut inp) = ws.split(); let (mut r, mut w) = tokio::io::split(sec); let rdp = AtomicBool::new(false); let mut order = Restart::default();
+    let down = async { let mut b = vec![0; 65536]; while let Ok(n) = r.read(&mut b).await { if n == 0 { break } let v = if rdp.load(SeqCst) { order.push(&b[..n]) } else { b[..n].to_vec() }; if !v.is_empty() && out.send(Message::binary(v)).await.is_err() { break } } };
+    let up = async { while let Some(Ok(m)) = inp.next().await { match m { Message::Binary(d) => { let mut d = Vec::from(d); if logon > 0 { if modern(&mut d) { rdp.store(true, SeqCst) } logon = if autologon(&mut d) { 0 } else { logon - 1 } } if w.write_all(&d).await.is_err() || w.flush().await.is_err() { break } } Message::Close(_) => break, _ => {} } } };
     tokio::select! { () = down => {} () = up => {} }
 }
 

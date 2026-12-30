@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Plancia: comandi dell'interfaccia e finestre.
-mod ai; mod app; mod audit; mod clip; mod desk; mod exec; mod ext; mod files; mod ftp; mod guard; mod hello; mod ident; mod lines; mod mcp; mod mirror; mod moba; mod mon; #[cfg(any(windows, target_os = "linux"))] mod peer; mod rdp; mod s3; mod ssh; mod term; mod trace; mod tunnels; mod update; mod vpn; mod x11;
+mod ai; mod app; mod audit; mod clip; mod desk; mod exec; mod ext; mod files; mod ftp; mod guard; mod hello; mod ident; mod keyboard; mod lines; mod mcp; mod mirror; mod moba; mod mon; #[cfg(any(windows, target_os = "linux"))] mod peer; mod rdp; mod s3; mod ssh; mod term; mod trace; mod tunnels; mod update; mod vpn; mod x11;
 use plancia_motore::{drive, i18n, risk, store, tr, vault, vpnconf};
 use app::{App, Q, defaults, invalid, test};
 use serde_json::{Value, json};
@@ -125,7 +125,7 @@ async fn rdp_start(win: &str, id: &str) -> R {
         let mut fields = vec![(tr!("Password"), true)]; if user.is_empty() { fields.insert(0, (tr!("Utente"), false)) }
         let mut r = a.ask(win, Q { title: tr!("Accesso a {0}", s(&x, "name")), fields, ok: tr!("Collegati"), ..Q::default() }).await.ok_or_else(|| tr!("Annullato"))?; password = r.pop(); if let Some(u) = r.pop() { user = u }
     }
-    let host = format!("{}:{}", s(&x, "host"), x["port"]); let (url, token) = rdp::ticket(a, x).await?; Ok(json!({ "url": url, "token": token, "user": user, "domain": domain, "password": password, "host": host }))
+    let host = format!("{}:{}", s(&x, "host"), x["port"]); let (url, token) = rdp::ticket(a, x).await?; let layout = heavy(keyboard::layout).await; Ok(json!({ "url": url, "token": token, "user": user, "domain": domain, "password": password, "host": host, "layout": layout }))
 }
 
 // ---------- comandi dell'interfaccia ----------

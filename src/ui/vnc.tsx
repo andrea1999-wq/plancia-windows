@@ -2,7 +2,7 @@ import RFB from '@novnc/novnc'
 import { createPortal } from 'preact/compat'
 import { useEffect, useRef } from 'preact/hooks'
 import { Bar, type Desk } from './desk'
-import { attempt, call, on, patchTab, TabUi, toast, useUi } from './lib'
+import { attempt, call, on, patchTab, reason, TabUi, toast, useUi } from './lib'
 import { tr } from '../shared/i18n'
 
 /** Desktop VNC. Il collegamento vero lo apre il programma principale: qui arriva da un ponte locale con biglietto monouso. */
@@ -31,7 +31,7 @@ export function VncView({ tab, visible, full, refit, desk }: { tab: TabUi; visib
       v.addEventListener('securityfailure', (e: any) => { detail = e.detail.reason && !/^authentication fail/i.test(e.detail.reason) ? tr`Il server VNC rifiuta: ${e.detail.reason}` : tr`Password VNC errata` })
       // Gli appunti di questo PC cambiano solo se qui si è appena copiato qualcosa: un server non deve poterli riscrivere di nascosto mentre si lavora altrove.
       v.addEventListener('clipboard', (e: any) => { if (!box.current?.contains(document.activeElement) || !document.hasFocus() || Date.now() - touched > 5000) return; sent.current = e.detail.text; void call('vncCopy', id, sent.current).catch(() => { }) })
-      v.addEventListener('disconnect', (e: any) => fail(detail || (e.detail.clean ? tr`Sessione terminata` : asked ? tr`Connessione interrotta` : tr`Il server VNC ha chiuso la connessione: può usare un tipo di sicurezza che Plancia non conosce`)))
+      v.addEventListener('disconnect', (e: any) => void reason(() => detail).then(why => fail(why || (e.detail.clean ? tr`Sessione terminata` : asked ? tr`Connessione interrotta` : tr`Il server VNC ha chiuso la connessione: può usare un tipo di sicurezza che Plancia non conosce`))))
     }, e => fail(e.message))
     const el = box.current!; const touch = () => { touched = Date.now() }; for (const k of ['keydown', 'keyup', 'mousedown', 'mouseup'] as const) el.addEventListener(k, touch, true); for (const k of ['keydown', 'keyup'] as const) el.addEventListener(k, key, true); return () => { gone = true; off(); try { r.current?.disconnect() } catch { /* già chiusa */ } }
   }, [])

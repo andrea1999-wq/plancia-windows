@@ -34,6 +34,8 @@ export const saveLog = () => attempt(async () => { if (await call('logExport')) 
 export function toast(text: string, bad = false) { const id = ++toastId; /* lo stesso avviso non si ripete in colonna */ set({ toasts: [...ui.toasts.filter(t => t.text !== text).slice(-3), { id, text, bad }] }); setTimeout(() => set({ toasts: ui.toasts.filter(t => t.id !== id) }), bad ? 9000 : 4000) }
 /** Esegue e mostra l'eventuale errore. Gli "Annullato" dell'utente non sono errori. */
 export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> { try { return await f() } catch (e: any) { if (e.message !== tr`Annullato`) toast(e.message, true) } }
+/** Il motivo di una chiusura arriva dal programma su un'altra strada e può perdere la corsa con la chiusura stessa: gli si lascia mezzo secondo. */
+export async function reason(get: () => string) { for (let i = 0; i < 10 && !get(); i++) await new Promise(ok => setTimeout(ok, 50)); return get() }
 
 on('state', (app: AppState) => { document.documentElement.lang = setLang(app.lang); set({ app }) }); on('ask', (q: AskQ) => set({ asks: [...ui.asks, q] })); on('ask-clear', () => set({ asks: [] })); on('ask-gone', (id: string) => set({ asks: ui.asks.filter(q => q.id !== id) }))
 on('proposals', (proposals: Proposal[]) => set({ proposals, aiOpen: proposals.length ? true : ui.aiOpen, ...proposals.length > ui.proposals.length && ui.modal?.type === 'settings' ? { modal: null } : {} }))
