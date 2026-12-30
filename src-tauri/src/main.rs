@@ -149,6 +149,8 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "note" => { trace::note("finestra", &a0); return OK }
         "logExport" => { let Some(f) = save_as(trace::name(), p.h.path().download_dir().ok()).await else { return Ok(json!(false)) }; let t = heavy(|| trace::collect(app())).await; store::write_private(&f, t.as_bytes()).map_err(|e| e.to_string())?; if test("PLANCIA_TEST").is_none() { let _ = p.h.opener().reveal_item_in_dir(f); } return Ok(json!(true)) }
         "state" => return Ok(p.snapshot()), "activity" => { p.touch(); return OK }
+        // La lingua si sceglie anche prima di aprire l'archivio; il resto delle impostazioni no.
+        "lang" => { if !["auto", "it", "en", "de"].contains(&a0.as_str()) { return Err(invalid()) } p.set(|o| { o.insert("lang".into(), json!(a0)); })?; p.apply_lang(); p.push(); return OK }
         "create" => { heavy(move || p.store.create(&a0)).await?; return opened().await }
         "unlock" => { heavy(move || p.store.unlock(&a0).inspect(|()| p.hello.typed())).await?; return opened().await } "helloUnlock" => { heavy(|| p.store.unlock_with(|k| p.hello.key(k))).await.inspect_err(|_| p.push())?; return opened().await }
         "drives" => { let l = heavy(|| drive::find(&home()).into_iter().map(|d| { let f = d.file(); json!({ "name": d.name, "file": f.to_string_lossy(), "here": f.is_file() }) }).collect::<Vec<_>>()).await; return Ok(json!(l)) }

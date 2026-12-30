@@ -4,6 +4,10 @@ const F = path.join(T, 'casa/.config/autostart/Plancia.desktop'), env = { HOME: 
 ;(async () => {
   // La prima schermata è già nella lingua del sistema, non solo dopo il primo aggiornamento dello stato.
   for (const [l, t] of [['en-US', 'Welcome to Plancia'], ['de-DE', 'Willkommen bei Plancia']]) { const L = await avvia({ PLANCIA_DATA: path.join(T, 'lingua-' + l), PLANCIA_LANG: l }); await until(() => L.has(t), 'prima schermata ' + l); shot('avvio-' + l); L.app.kill(); await until(() => L.gone, 'chiusa'); ok('prima schermata ' + l) }
+  // Dalla prima schermata si può cambiare lingua, ma nient'altro, e la scelta resta.
+  { const e = { PLANCIA_DATA: path.join(T, 'scelta'), PLANCIA_LANG: 'en-US' }; let L = await avvia(e); await until(() => L.has('Welcome to Plancia'), 'inglese'); assert.match(await L.err('settings', { lang: 'de' }), /locked/); assert.notEqual(await L.err('lang', 'xx'), '')
+    await L.ev('() => { const s = document.querySelector(".gate select"); s.value = "de"; s.dispatchEvent(new Event("change", { bubbles: true })) }'); await until(() => L.has('Willkommen bei Plancia'), 'tedesco'); await sleep(400); shot('avvio-scelta'); L.app.kill(); await until(() => L.gone, 'chiusa')
+    L = await avvia(e); await until(() => L.has('Willkommen bei Plancia'), 'tedesco dopo il riavvio'); L.app.kill(); await until(() => L.gone, 'chiusa'); ok('lingua scelta dalla prima schermata') }
   let P = await avvia(env), st = () => P.val('state'); await until(() => P.has('Benvenuto'), 'avvio')
   assert.match(await P.err('autostartSet', true), /bloccata/); assert(!fs.existsSync(F)); ok('da bloccata non si cambia')
   await P.val('create', 'password-di-prova'); assert.equal((await st()).autostart, false)
