@@ -10,13 +10,41 @@ const LINUX: &str = include_str!("../../engine/data/linux.sh"); const WINDOWS: &
 /// `Base` alimenta la barra; `Detail` (processi e servizi) gira solo a dashboard aperta.
 #[derive(Clone, Copy, PartialEq)] pub enum What { Base, Detail }
 /// Letture accese per una scheda.
-#[derive(Default)] pub struct Mons(Mutex<[Option<CancellationToken>; 2]>);
-impl Mons { pub fn stop(&self, w: What) { if let Some(t) = self.0.lock().unwrap()[w as usize].take() { t.cancel() } } }
+#[derive(Default)]
+pub struct Mons {
+    jobs: Mutex<[Option<CancellationToken>; 2]>,
+    sample: Mutex<Option<(std::time::Instant, Value)>>,
+}
+impl Mons {
+    pub fn stop(&self, w: What) {
+        let mut jobs = self.jobs.lock().unwrap();
+        if let Some(t) = jobs[w as usize].take() { t.cancel() }
+        if w == What::Base { self.sample.lock().unwrap().take(); }
+    }
+    pub fn status(&self) -> Option<Value> {
+        self.sample.lock().unwrap().as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(30)).map(|(_, v)| v.clone())
+    }
+}
 /// Senza dati (apparato di rete, sistema sconosciuto) l'interfaccia riceve `none` e nasconde la barra.
 pub fn start(app: &'static App, tab: &Arc<Tab>, w: What) {
-    let Some(link) = tab.link.clone() else { return }; let stop = CancellationToken::new(); if let Some(old) = tab.mons.0.lock().unwrap()[w as usize].replace(stop.clone()) { old.cancel() } let (id, h) = (tab.id.clone(), Arc::downgrade(&link));
+    let Some(link) = tab.link.clone() else { return }; let stop = CancellationToken::new();
+    { let mut jobs = tab.mons.jobs.lock().unwrap();
+      if let Some(old) = jobs[w as usize].replace(stop.clone()) { old.cancel() }
+      if w == What::Base { tab.mons.sample.lock().unwrap().take(); } }
+    let (id, h, weak_tab) = (tab.id.clone(), Arc::downgrade(&link), Arc::downgrade(tab));
     tokio::spawn(async move {
-        let show = |v: Value| { let mut v = v; v["id"] = json!(id); app.send("main", if w == What::Base { "mon" } else { "mon-detail" }, v) };
+        let show = |mut v: Value| {
+            if w == What::Base && let Some(tab) = weak_tab.upgrade() {
+                let jobs = tab.mons.jobs.lock().unwrap();
+                if stop.is_cancelled() || jobs[What::Base as usize].is_none() { return }
+                let mut sample = tab.mons.sample.lock().unwrap();
+                *sample = v["cpu"].as_f64().map(|cpu| (std::time::Instant::now(), json!({
+                    "cpu_percent": cpu, "memory_used_bytes": v["mem"]["used"].as_f64(),
+                    "memory_total_bytes": v["mem"]["total"].as_f64(), "uptime_seconds": v["up"].as_f64(),
+                })));
+            }
+            v["id"] = json!(id); app.send("main", if w == What::Base { "mon" } else { "mon-detail" }, v)
+        };
         let r = async {
           loop {
             let mut end = follow(&h, "sh", Some(linux(LINUX, w)), w, &show).await;

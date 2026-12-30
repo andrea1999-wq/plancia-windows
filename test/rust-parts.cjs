@@ -90,9 +90,13 @@ const only = process.env.SOLO?.split(','), part = async (n, f) => { if (!only ||
       const { Client } = require('@modelcontextprotocol/sdk/client/index.js'), { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js'), D = T + '/dati', BIN = path.join(__dirname, '../src-tauri/target/debug/plancia')
       const link = async name => { const c = new Client({ name, version: '1' }); await c.connect(new StdioClientTransport({ command: BIN, args: ['mcp'], env: { PATH: process.env.PATH, HOME: os.homedir(), PLANCIA_DATA: D, PLANCIA_LANG: 'it' }, stderr: 'inherit' })); return { c, tool: async (name, a = {}) => { const r = await c.callTool({ name, arguments: a }); return (r.isError ? 'ERR ' : '') + r.content[0].text } } }
       const m = await link('mcp-test'); const names = ['list_sessions', 'read_terminal']
-      assert.deepEqual((await m.c.listTools()).tools.map(t => t.name), names); assert.match(m.c.getInstructions(), /sola lettura/); assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/); assert(!fs.existsSync(D + '/mcp.json')); await val('settings', { mcp: true }); assert.equal((await val('state')).settings.mcp, false)
+      assert.deepEqual((await m.c.listTools()).tools.map(t => t.name), names); assert.match(m.c.getInstructions(), /permessi/); assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/); assert(!fs.existsSync(D + '/mcp.json')); await val('settings', { mcp: true }); assert.equal((await val('state')).settings.mcp, false)
       const on = val('mcpSet', true); await click('Apri'); assert.equal(await on, true); assert.equal(fs.statSync(D + '/mcp.json').mode & 0o777, 0o600); assert.match(await m.tool('list_sessions'), /Nessuna sessione/); assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)
-      await ev('() => { document.querySelector("[title^=Impostazioni]").click() }'); await until(() => has('sola lettura'), 'permessi MCP'); shot('p-mcp'); await click('Chiudi')
+      await ev('() => { document.querySelector("[title^=Impostazioni]").click() }'); await until(() => has('Permessi MCP'), 'permessi MCP'); shot('p-mcp')
+      const toggleRead = () => ev('() => [...document.querySelectorAll(".modal label")].find(l => l.innerText.trim() === "Leggere il terminale condiviso").querySelector("input").click()')
+      await toggleRead(); await until(async () => (await val('state')).settings.mcpPermissions?.terminal === false, 'revoca da impostazioni')
+      await toggleRead(); await until(async () => (await val('state')).settings.mcpPermissions?.terminal === true, 'riabilitazione da impostazioni')
+      await ev('() => document.querySelector(".modal header button").click()')
       const share = val('ai', a, true); await click('Accendi AI'); await share; assert.match(await m.tool('list_sessions'), /Prova/); assert.match(await m.tool('read_terminal', { session_id: a, lines: 30 }), /[$#]/)
       const { port, token } = JSON.parse(fs.readFileSync(D + '/mcp.json')), url = `http://127.0.0.1:${port}/mcp`, auth = { authorization: 'Bearer ' + token }
       const hit = headers => fetch(url, { method: 'POST', headers, body: '{}' }).then(r => r.status)
@@ -102,14 +106,27 @@ const only = process.env.SOLO?.split(','), part = async (n, f) => { if (!only ||
         assert.equal(res.status, 200); return (await res.json()).result
       }
       assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), names)
+      await val('settings', { mcpPermissions: { list: false, terminal: false, status: true } })
+      assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), names)
+      assert.match(await err('mcpPermission', 'write', true), /non valido/)
+      await val('mcpPermission', 'terminal', false); await val('mcpPermission', 'status', true)
+      assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), ['list_sessions', 'read_status'])
+      assert.deepEqual((await m.c.listTools()).tools.map(t => t.name), ['list_sessions', 'read_status'])
+      const revoked = await rpc('tools/call', { name: 'read_terminal', arguments: { session_id: a } })
+      assert.equal(revoked.isError, true); assert.match(revoked.content[0].text, /non consentita/)
+      const metric = await rpc('tools/call', { name: 'read_status', arguments: { session_id: a } })
+      if (metric.isError) assert.match(metric.content[0].text, /Nessuna metrica/)
+      else assert.equal(typeof JSON.parse(metric.content[0].text).cpu_percent, 'number')
+      await val('mcpPermission', 'list', false); assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), ['read_status'])
+      for (const [key, checked] of Object.entries({ list: true, terminal: true, status: false })) await val('mcpPermission', key, checked)
       for (const [name, args] of Object.entries({
         propose_command: { session_id: a, command: 'echo should-not-run', reason: 'permessi MCP' },
         open_session: { name: 'Prova', reason: 'permessi MCP' },
         wait_command: { proposal_id: 'inesistente' },
         write_file: {},
       })) {
-        assert.match(await m.tool(name, args), /^ERR .*sola lettura/)
-        const denied = await rpc('tools/call', { name, arguments: args }); assert.equal(denied.isError, true); assert.match(denied.content[0].text, /sola lettura/)
+        assert.match(await m.tool(name, args), /^ERR .*non consentita/)
+        const denied = await rpc('tools/call', { name, arguments: args }); assert.equal(denied.isError, true); assert.match(denied.content[0].text, /non consentita/)
       }
       assert(!await has('should-not-run')); assert(!(await text(a)).includes('should-not-run'))
       await val('ai', a, false); assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)

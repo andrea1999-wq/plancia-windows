@@ -7,10 +7,23 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 const FILE: &str = "mcp.json";
 pub const NAME: &str = "MCP";
+#[derive(Clone, Copy)]
+pub struct Permissions { pub list: bool, pub terminal: bool, pub status: bool }
+impl Permissions {
+    pub fn from_settings(set: &Value) -> Self {
+        let p = &set["mcpPermissions"];
+        let flag = |name: &str, default| p.get(name).map_or(default, |v| v == true);
+        Self { list: flag("list", true), terminal: flag("terminal", true), status: flag("status", false) }
+    }
+    pub fn json(self) -> Value { json!({ "list": self.list, "terminal": self.terminal, "status": self.status }) }
+}
+fn read_settings(dir: &Path) -> Value {
+    std::fs::read_to_string(dir.join("impostazioni.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
 /// Accende o spegne secondo le impostazioni.
 pub async fn apply(app: &'static App) -> Result<(), String> {
     ai::forget(app, NAME); let f = app.dir.join(FILE); let _ = std::fs::remove_file(&f); if app.settings()["mcp"] != true { return Ok(()) }
-    let port = ai::port(app).await?; let token = vault::hex::<32>()?; write_atomic(&f, &json!({ "port": port, "token": token }).to_string()).map_err(|e| e.to_string())?; ai::admit(app, token, NAME, ai::Access::ReadOnly); Ok(())
+    let port = ai::port(app).await?; let token = vault::hex::<32>()?; write_atomic(&f, &json!({ "port": port, "token": token }).to_string()).map_err(|e| e.to_string())?; ai::admit(app, token, NAME, ai::Source::External); Ok(())
 }
 pub fn stop(app: &App) { let _ = std::fs::remove_file(app.dir.join(FILE)); }
 /// Il nome lo dichiara il programma: serve solo a riconoscerlo nelle proposte e nel registro.
@@ -32,7 +45,7 @@ async fn forward(dir: &Path, http: &reqwest::Client, name: &str, m: &Value) -> O
 /// `plancia mcp`: niente finestra, un messaggio JSON per riga. Risponde anche con Plancia chiusa, così il programma esterno non lo scarta all'avvio.
 pub fn bridge() {
     let dir = app::test("PLANCIA_DATA").map(PathBuf::from).or_else(|| dirs::config_dir().map(|d| d.join("it.plancia.app"))).unwrap_or_default();
-    let set: Value = std::fs::read_to_string(dir.join("impostazioni.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(); i18n::set(&app::language(&set));
+    i18n::set(&app::language(&read_settings(&dir)));
     // Se manca qualcosa al sistema si dice perché e si esce, senza lasciare un errore interno a chi ci ha avviato.
     let stop = |e: String| -> ! { eprintln!("plancia mcp: {e}"); std::process::exit(1) };
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap_or_else(|e| stop(e.to_string())); let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(100)).build().unwrap_or_else(|e| stop(e.to_string()));
@@ -41,8 +54,9 @@ pub fn bridge() {
         while let Ok(Some(t)) = l.next_line().await {
             if t.trim().is_empty() { continue } let Ok(m) = serde_json::from_str::<Value>(&t) else { println!("{}", json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } })); continue }; if m["id"].is_null() || m["method"].is_null() { continue }
             if m["method"] == "initialize" { name = label(s(&m["params"]["clientInfo"], "name")).trim_start_matches(NAME).trim_start_matches(" · ").into() }
-            if let Some(r) = ai::common(&m, ai::Access::ReadOnly) { println!("{r}"); continue }
-            if let Some(reason) = ai::Access::ReadOnly.denial(s(&m["params"], "name")) {
+            let access = ai::Access::External(Permissions::from_settings(&read_settings(&dir)));
+            if let Some(r) = ai::common(&m, access) { println!("{r}"); continue }
+            if let Some(reason) = access.denial(s(&m["params"], "name")) {
                 println!("{}", json!({ "jsonrpc": "2.0", "id": m["id"], "result": { "isError": true, "content": [{ "type": "text", "text": reason }] } }));
                 continue
             }

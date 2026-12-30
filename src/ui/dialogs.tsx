@@ -104,7 +104,19 @@ function Mcp() {
   const { app } = useUi(), on = !!app!.settings.mcp, [t, setT] = useState<{ claude: string; codex: string; json: string } | null>(null)
   useEffect(() => { if (on) void call('mcpSetup').then(setT, () => { }) }, [on])
   const row = (name: string, how: string, text: string) => <div class="set"><div class="mcp"><b>{name}</b><p>{how}</p><pre>{text}</pre></div><button class="btn" onClick={() => attempt(async () => { await call('copy', text); toast(tr`Copiato`) })}>{tr`Copia`}</button></div>
-  return <><div class="set"><div><b>{tr`Altri programmi (MCP)`}</b><p>{on ? tr`Acceso: sola lettura delle sessioni SSH con AI attiva. Scrittura, comandi e root/sudo non disponibili via MCP.` : tr`Spento: quando lo attivi, i programmi MCP locali avranno accesso in sola lettura.`}</p></div><button class={on ? 'btn' : 'btn main'} onClick={() => attempt(() => call('mcpSet', !on))}>{on ? tr`Spegni` : tr`Accendi`}</button></div>
+  const permissions = app!.settings.mcpPermissions
+  const permission = (key: 'list' | 'terminal' | 'status', label: string, checked: boolean) => <label class="inline"><input type="checkbox" checked={checked} onChange={(e) => {
+    const input = e.currentTarget, value = input.checked
+    input.disabled = true
+    void attempt(async () => { try { await call('mcpPermission', key, value) } catch (error) { input.checked = checked; throw error } finally { input.disabled = false } })
+  }} />{label}</label>
+  return <><div class="set"><div><b>{tr`Altri programmi (MCP)`}</b><p>{on ? tr`Acceso: i programmi collegati usano direttamente le operazioni che abiliti qui.` : tr`Spento: puoi scegliere i permessi prima di attivare MCP.`}</p></div><button class={on ? 'btn' : 'btn main'} onClick={() => attempt(() => call('mcpSet', !on))}>{on ? tr`Spegni` : tr`Accendi`}</button></div>
+    <div class="set col"><b>{tr`Permessi MCP`}</b>
+      {permission('list', tr`Elencare le sessioni condivise`, permissions?.list ?? true)}
+      {permission('terminal', tr`Leggere il terminale condiviso`, permissions?.terminal ?? true)}
+      {permission('status', tr`Leggere le metriche già raccolte (CPU, memoria, uptime)`, permissions?.status ?? false)}
+      <p>{tr`Nessuna approvazione per le singole letture. I permessi valgono solo per le sessioni SSH con AI attiva.`}</p>
+    </div>
     {on && t && <>{row('Claude Code', tr`Incolla nel terminale`, t.claude)}{row('Claude Desktop', tr`Aggiungi a ${'claude_desktop_config.json'}`, t.json)}{row('Codex', tr`Aggiungi a ${'~/.codex/config.toml'}`, t.codex)}</>}</>
 }
 export function Settings() {

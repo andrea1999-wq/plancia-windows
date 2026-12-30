@@ -170,8 +170,20 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "syncOff" => { sync_to(String::new()).await?; Value::Null }
         "syncNow" => { heavy(|| p.store.sync()).await; p.push(); Value::Null }
         "mcpSet" => {
-            let on = a.first() == Some(&json!(true)); if on && !p.confirm(tr!("Aprire Plancia ad altri programmi AI?"), tr!("I programmi collegati potranno leggere le sessioni SSH con l'interruttore AI acceso, anche il testo già presente. Non potranno aprire connessioni, eseguire comandi o scrivere sui server."), tr!("Apri"), false).await { return Ok(json!(false)) }
+            let on = a.first() == Some(&json!(true)); if on && !p.confirm(tr!("Aprire Plancia ad altri programmi AI?"), tr!("I programmi collegati potranno usare i permessi che imposti qui, senza altre conferme. L’accesso è limitato alle sessioni SSH con AI attiva; il terminale può contenere testo già presente."), tr!("Apri"), false).await { return Ok(json!(false)) }
             p.set(|o| { o.insert("mcp".into(), json!(on)); })?; mcp::apply(p).await?; p.audit.add(json!({ "client": "utente", "host": "", "action": if on { "MCP acceso" } else { "MCP spento" } })); p.push(); json!(on)
+        }
+        "mcpPermission" => {
+            if win != "main" || !matches!(a0.as_str(), "list" | "terminal" | "status") { return Err(invalid()) }
+            let on = a.get(1).and_then(Value::as_bool).ok_or_else(invalid)?;
+            p.set(|o| {
+                let set = o.entry("mcpPermissions".to_owned()).or_insert(Value::Null);
+                let mut perms = mcp::Permissions::from_settings(&json!({ "mcpPermissions": set })).json();
+                perms[a0.as_str()] = json!(on);
+                *set = perms;
+            })?;
+            p.audit.add(json!({ "client": "utente", "host": "", "action": "permesso MCP", "outcome": format!("{a0}: {on}") }));
+            p.push(); json!(on)
         }
         "mcpSetup" => mcp::setup(),
         "aiDirPick" => { if let Some(f) = pick(String::new(), true, None).await { p.set(|o| { o.insert("aiDir".into(), json!(f)); })?; p.push() } Value::Null }

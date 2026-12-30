@@ -76,6 +76,7 @@ export interface Settings {
   monitor?: boolean
   /** I programmi AI fuori da Plancia possono collegarsi (`plancia mcp`). */
   mcp?: boolean
+  mcpPermissions?: { list: boolean; terminal: boolean; status: boolean }
   /** Posizione e schermi dell'ultima volta, per sessione: valgono solo su questo PC. */
   desks?: Record<string, { bounds?: { x: number; y: number; width: number; height: number }; full?: number[] | null }>
 }
