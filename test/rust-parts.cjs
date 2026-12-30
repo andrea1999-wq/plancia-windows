@@ -89,18 +89,31 @@ const only = process.env.SOLO?.split(','), part = async (n, f) => { if (!only ||
     await part('mcp', async () => {
       const { Client } = require('@modelcontextprotocol/sdk/client/index.js'), { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js'), D = T + '/dati', BIN = path.join(__dirname, '../src-tauri/target/debug/plancia')
       const link = async name => { const c = new Client({ name, version: '1' }); await c.connect(new StdioClientTransport({ command: BIN, args: ['mcp'], env: { PATH: process.env.PATH, HOME: os.homedir(), PLANCIA_DATA: D, PLANCIA_LANG: 'it' }, stderr: 'inherit' })); return { c, tool: async (name, a = {}) => { const r = await c.callTool({ name, arguments: a }); return (r.isError ? 'ERR ' : '') + r.content[0].text } } }
-      const m = await link('claude-code'); assert.equal((await m.c.listTools()).tools.length, 5); assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/); assert(!fs.existsSync(D + '/mcp.json')); await val('settings', { mcp: true }); assert.equal((await val('state')).settings.mcp, false); ok('MCP spento: nessun accesso, e non si accende senza conferma')
+      const m = await link('mcp-test'); const names = ['list_sessions', 'read_terminal']
+      assert.deepEqual((await m.c.listTools()).tools.map(t => t.name), names); assert.match(m.c.getInstructions(), /sola lettura/); assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/); assert(!fs.existsSync(D + '/mcp.json')); await val('settings', { mcp: true }); assert.equal((await val('state')).settings.mcp, false)
       const on = val('mcpSet', true); await click('Apri'); assert.equal(await on, true); assert.equal(fs.statSync(D + '/mcp.json').mode & 0o777, 0o600); assert.match(await m.tool('list_sessions'), /Nessuna sessione/); assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)
-      await ev('() => { document.querySelector("[title^=Impostazioni]").click() }'); await until(() => has('claude mcp add'), 'istruzioni'); await ev('() => { [...document.querySelectorAll(".modal b")].find(x => x.innerText === "Claude Desktop").scrollIntoView({ block: "center" }) }'); await sleep(300); shot('p-mcp')
-      const share = val('ai', a, true); await click('Accendi AI'); await share; assert.match(await m.tool('list_sessions'), /Prova/); let p = m.tool('propose_command', { session_id: a, command: 'echo da-fuori', reason: 'prova MCP' }); await until(() => has('echo da-fuori'), 'proposta da fuori'); assert(await has('MCP · claude-code')); assert(!await has('claude mcp add')); await sleep(400); shot('p-mcp-proposta')
-      await click((await ev('() => [...document.querySelectorAll(".props button")].map(b => b.innerText.trim())')).find(x => /Esegui|Approva/.test(x))); assert.match(await p, /^APPROVATO ed eseguito[^]*da-fuori/); ok('programma esterno: vede solo la sessione accesa, comando approvato qui')
-      for (const c of ['ls\t/tmp', 'echo ciao!rm', 'ls\u202e']) assert.match(await m.tool('propose_command', { session_id: a, command: c, reason: 'x' }), /^ERR/, c); assert(!await has('ls\t/tmp')); ok('tabulazioni, cronologia e caratteri invisibili rifiutati')
-      const esegui = async () => click((await ev('() => [...document.querySelectorAll(".props button")].map(b => b.innerText.trim())')).find(x => /Esegui/.test(x))), first = (await text(a)).split('\n').at(-1).trim(); await ev('() => { document.querySelectorAll("[role=tab]")[0].click() }')
-      p = m.tool('propose_command', { session_id: a, command: 'cat /tmp/.env; id -un', reason: 'x' }); await until(() => has('Può mostrare segreti'), 'avviso segreti'); assert(await has(first)); assert.equal(await ev('() => [...document.querySelectorAll(".props button")].find(b => /Esegui/.test(b.innerText)).disabled'), true); shot('p-mcp-segreti')
-      await val('write', a, "PS1='altro@macchina:~# '\r"); await sleep(800); await esegui(); await until(() => has('Il terminale è cambiato mentre leggevi'), 'prompt cambiato'); await until(() => has('altro@macchina'), 'prompt nuovo nella scheda'); await sleep(300); assert(!(await text(a)).includes('.env')); await esegui(); assert.match(await p, /^APPROVATO ed eseguito/); ok('avviso sui segreti; terminale cambiato: serve un nuovo sì')
-      assert.match(await m.tool('open_session', { name: 'nessuno', reason: 'x' }), /^ERR Nessun server/); p = m.tool('open_session', { name: 'prova', reason: 'Serve per la prova' }); await until(() => has("Apri per l'AI"), 'richiesta di aprire'); await sleep(300); shot('p-mcp-apri'); await click('Rifiuta'); await click('Rifiuta'); assert.match(await p, /^RIFIUTATO/)
-      const k = (await tabs()).length; p = m.tool('open_session', { name: 'PROVA', reason: 'Serve per la prova' }); await until(() => has("Apri per l'AI"), 'richiesta di aprire 2'); await click("Apri per l'AI"); await fill('Passphrase', 'frase'); await click('Sblocca'); const esito = await p, nuova = /session_id="(.+?)"/.exec(esito)?.[1]; if (!nuova) shot('p-mcp-errore'); assert(nuova, esito); assert.equal((await tabs()).length, k + 1); await ready(nuova); assert(JSON.parse(await m.tool('list_sessions')).some(x => x.session_id === nuova)); await until(() => ev('() => !!document.querySelector(".chip.ai.on")'), 'interruttore acceso'); await val('close', nuova); ok('l\'AI chiede di aprire un server: solo con il sì, con l\'interruttore già acceso')
-      const { port, token } = JSON.parse(fs.readFileSync(D + '/mcp.json')), hit = h => fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', headers: h, body: '{}' }).then(r => r.status); assert.equal(await hit({}), 401); assert.equal(await hit({ authorization: 'Bearer ' + token, origin: 'http://male.it' }), 401)
+      await ev('() => { document.querySelector("[title^=Impostazioni]").click() }'); await until(() => has('sola lettura'), 'permessi MCP'); shot('p-mcp'); await click('Chiudi')
+      const share = val('ai', a, true); await click('Accendi AI'); await share; assert.match(await m.tool('list_sessions'), /Prova/); assert.match(await m.tool('read_terminal', { session_id: a, lines: 30 }), /[$#]/)
+      const { port, token } = JSON.parse(fs.readFileSync(D + '/mcp.json')), url = `http://127.0.0.1:${port}/mcp`, auth = { authorization: 'Bearer ' + token }
+      const hit = headers => fetch(url, { method: 'POST', headers, body: '{}' }).then(r => r.status)
+      assert.equal(await hit({}), 401); assert.equal(await hit({ ...auth, origin: 'http://example.test' }), 401)
+      const rpc = async (method, params = {}) => {
+        const res = await fetch(url, { method: 'POST', headers: { ...auth, 'x-plancia-client': 'Codex' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+        assert.equal(res.status, 200); return (await res.json()).result
+      }
+      assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), names)
+      for (const [name, args] of Object.entries({
+        propose_command: { session_id: a, command: 'echo should-not-run', reason: 'permessi MCP' },
+        open_session: { name: 'Prova', reason: 'permessi MCP' },
+        wait_command: { proposal_id: 'inesistente' },
+        write_file: {},
+      })) {
+        assert.match(await m.tool(name, args), /^ERR .*sola lettura/)
+        const denied = await rpc('tools/call', { name, arguments: args }); assert.equal(denied.isError, true); assert.match(denied.content[0].text, /sola lettura/)
+      }
+      assert(!await has('should-not-run')); assert(!(await text(a)).includes('should-not-run'))
+      await val('ai', a, false); assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)
+      ok('MCP esterno: sola lettura, nessun comando o nuova connessione, neppure via HTTP')
       await val('mcpSet', false); assert(!fs.existsSync(D + '/mcp.json')); assert.equal(await hit({ authorization: 'Bearer ' + token }), 401); assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/); await val('ai', a, false); await m.c.close(); ok('MCP spento di nuovo: il vecchio gettone non vale più')
     })
     await part('x11', async () => {

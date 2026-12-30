@@ -51,7 +51,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 | 📊 **Dashboard** | CPU, memory, temperatures, disks, network and services over the SSH connection you already have: nothing to install on the server |
 | 📦 **Panels** | Proxmox machines and snapshots, Docker and Podman containers, disk health |
 | 🤖 **AI, if you want it** | Claude Code and Codex with your own account; they see only the sessions you allow and every command needs your approval |
-| 🔌 **MCP server** | the same sessions from Claude Code, Claude Desktop, Codex or another MCP client ([how](MCP.md)) |
+| 🔌 **MCP server** | read-only access to shared SSH terminals from local MCP clients ([how](MCP.md)) |
 | ⚡ **Everyday tools** | tunnels, Linux windows (X11), Wake-on-LAN, saved commands, also on several servers at once; import from MobaXterm |
 | 🔄 **PC and phone** | one vault synced through Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive and others, or any folder |
 
@@ -147,7 +147,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 | 📊 **Dashboard** | processore, memoria, temperature, dischi, rete e servizi dalla connessione SSH già aperta: sul server non si installa niente |
 | 📦 **Pannelli** | macchine e snapshot di Proxmox, container Docker e Podman, salute dei dischi |
 | 🤖 **AI, se la vuoi** | Claude Code e Codex con il tuo account; vedono solo le sessioni che permetti e ogni comando va approvato |
-| 🔌 **Server MCP** | le stesse sessioni da Claude Code, Claude Desktop, Codex o un altro programma MCP ([come si fa](MCP.md#italiano)) |
+| 🔌 **Server MCP** | accesso in sola lettura ai terminali SSH condivisi, da client MCP locali ([come si fa](MCP.md#italiano)) |
 | ⚡ **Strumenti di ogni giorno** | tunnel, finestre Linux (X11), accensione dalla rete, comandi salvati, anche su più server insieme; importa da MobaXterm |
 | 🔄 **PC e telefono** | un solo archivio, sincronizzato con Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive e altri, o con una cartella qualsiasi |
 

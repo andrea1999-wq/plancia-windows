@@ -170,7 +170,7 @@ async fn run(win: &str, m: &str, a: &[Value]) -> R {
         "syncOff" => { sync_to(String::new()).await?; Value::Null }
         "syncNow" => { heavy(|| p.store.sync()).await; p.push(); Value::Null }
         "mcpSet" => {
-            let on = a.first() == Some(&json!(true)); if on && !p.confirm(tr!("Aprire Plancia ad altri programmi AI?"), tr!("I programmi di questo PC che colleghi potranno vedere le sessioni SSH con l'interruttore AI acceso e proporre comandi. Ogni comando dovrai comunque approvarlo tu, qui in Plancia."), tr!("Apri"), false).await { return Ok(json!(false)) }
+            let on = a.first() == Some(&json!(true)); if on && !p.confirm(tr!("Aprire Plancia ad altri programmi AI?"), tr!("I programmi collegati potranno leggere le sessioni SSH con l'interruttore AI acceso, anche il testo già presente. Non potranno aprire connessioni, eseguire comandi o scrivere sui server."), tr!("Apri"), false).await { return Ok(json!(false)) }
             p.set(|o| { o.insert("mcp".into(), json!(on)); })?; mcp::apply(p).await?; p.audit.add(json!({ "client": "utente", "host": "", "action": if on { "MCP acceso" } else { "MCP spento" } })); p.push(); json!(on)
         }
         "mcpSetup" => mcp::setup(),

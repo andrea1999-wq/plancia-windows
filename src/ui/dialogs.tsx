@@ -104,7 +104,7 @@ function Mcp() {
   const { app } = useUi(), on = !!app!.settings.mcp, [t, setT] = useState<{ claude: string; codex: string; json: string } | null>(null)
   useEffect(() => { if (on) void call('mcpSetup').then(setT, () => { }) }, [on])
   const row = (name: string, how: string, text: string) => <div class="set"><div class="mcp"><b>{name}</b><p>{how}</p><pre>{text}</pre></div><button class="btn" onClick={() => attempt(async () => { await call('copy', text); toast(tr`Copiato`) })}>{tr`Copia`}</button></div>
-  return <><div class="set"><div><b>{tr`Altri programmi (MCP)`}</b><p>{on ? tr`Acceso: collega un programma con uno dei testi qui sotto. Vede solo le sessioni SSH con l'interruttore AI acceso, e ogni comando lo approvi qui.` : tr`Usa Plancia da Claude Code, Claude Desktop, Codex o altri programmi AI aperti su questo PC.`}</p></div><button class={on ? 'btn' : 'btn main'} onClick={() => attempt(() => call('mcpSet', !on))}>{on ? tr`Spegni` : tr`Accendi`}</button></div>
+  return <><div class="set"><div><b>{tr`Altri programmi (MCP)`}</b><p>{on ? tr`Acceso: sola lettura delle sessioni SSH con AI attiva. Scrittura, comandi e root/sudo non disponibili via MCP.` : tr`Spento: quando lo attivi, i programmi MCP locali avranno accesso in sola lettura.`}</p></div><button class={on ? 'btn' : 'btn main'} onClick={() => attempt(() => call('mcpSet', !on))}>{on ? tr`Spegni` : tr`Accendi`}</button></div>
     {on && t && <>{row('Claude Code', tr`Incolla nel terminale`, t.claude)}{row('Claude Desktop', tr`Aggiungi a ${'claude_desktop_config.json'}`, t.json)}{row('Codex', tr`Aggiungi a ${'~/.codex/config.toml'}`, t.codex)}</>}</>
 }
 export function Settings() {

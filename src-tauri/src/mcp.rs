@@ -1,4 +1,4 @@
-//! Accesso MCP per i programmi fuori da Plancia (Claude Code, Claude Desktop, Codex…). Spento finché l'utente non lo accende.
+//! Accesso MCP per i programmi fuori da Plancia (Claude Code, Claude Desktop, Codex…). Solo lettura, spento finché l'utente non lo accende.
 //! Il programma esterno avvia `plancia mcp`: un ponte fra stdin/stdout e il server MCP della finestra aperta. Porta e gettone stanno in `mcp.json`, leggibile solo da questo utente e nuovo a ogni avvio.
 use crate::{ai, app::{self, App}, i18n, risk::hidden, ssh::s, store::write_atomic, vault};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ pub const NAME: &str = "MCP";
 /// Accende o spegne secondo le impostazioni.
 pub async fn apply(app: &'static App) -> Result<(), String> {
     ai::forget(app, NAME); let f = app.dir.join(FILE); let _ = std::fs::remove_file(&f); if app.settings()["mcp"] != true { return Ok(()) }
-    let port = ai::port(app).await?; let token = vault::hex::<32>()?; write_atomic(&f, &json!({ "port": port, "token": token }).to_string()).map_err(|e| e.to_string())?; ai::admit(app, token, NAME); Ok(())
+    let port = ai::port(app).await?; let token = vault::hex::<32>()?; write_atomic(&f, &json!({ "port": port, "token": token }).to_string()).map_err(|e| e.to_string())?; ai::admit(app, token, NAME, ai::Access::ReadOnly); Ok(())
 }
 pub fn stop(app: &App) { let _ = std::fs::remove_file(app.dir.join(FILE)); }
 /// Il nome lo dichiara il programma: serve solo a riconoscerlo nelle proposte e nel registro.
@@ -41,7 +41,11 @@ pub fn bridge() {
         while let Ok(Some(t)) = l.next_line().await {
             if t.trim().is_empty() { continue } let Ok(m) = serde_json::from_str::<Value>(&t) else { println!("{}", json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } })); continue }; if m["id"].is_null() || m["method"].is_null() { continue }
             if m["method"] == "initialize" { name = label(s(&m["params"]["clientInfo"], "name")).trim_start_matches(NAME).trim_start_matches(" · ").into() }
-            if let Some(r) = ai::common(&m) { println!("{r}"); continue }
+            if let Some(r) = ai::common(&m, ai::Access::ReadOnly) { println!("{r}"); continue }
+            if let Some(reason) = ai::Access::ReadOnly.denial(s(&m["params"], "name")) {
+                println!("{}", json!({ "jsonrpc": "2.0", "id": m["id"], "result": { "isError": true, "content": [{ "type": "text", "text": reason }] } }));
+                continue
+            }
             let (dir, http, name) = (dir.clone(), http.clone(), name.clone());
             tokio::spawn(async move { println!("{}", forward(&dir, &http, &name, &m).await.unwrap_or_else(|| json!({ "jsonrpc": "2.0", "id": m["id"], "result": { "isError": true, "content": [{ "type": "text", "text": "Plancia non risponde. Chiedi all'utente di aprirla e di accendere Impostazioni → AI → \"Altri programmi (MCP)\", poi riprova." }] } }))) });
         }
