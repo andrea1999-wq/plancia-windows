@@ -170,8 +170,10 @@ pub fn locked(text: &str) -> bool { text.contains("ENCRYPTED") || text.lines().a
 fn asked(name: &str, text: &str) -> String { let said = [name.trim(), text.trim()].into_iter().filter(|x| !x.is_empty()).map(|x| x.chars().filter(|c| *c == '\n' || !crate::risk::hidden(&c.to_string())).take(1000).collect::<String>()).collect::<Vec<_>>().join("\n"); let note = tr!("Questa domanda viene dal server, non da Plancia: non scrivere mai qui la password principale."); if said.is_empty() { note } else { format!("{note}\n\n{said}") } }
 async fn connect(app: &'static App, win: &str, c: &Value, sock: Boxed, handler: Client) -> Result<Handle<Client>, String> {
     let (host, legacy) = (s(c, "host"), c["legacy"] == true); let label = format!("{host}:{}", c["port"]); let cancelled = || tr!("Annullato");
+    // Due server possono avere stesso indirizzo e stesso utente: chi scrive la password deve vedere quale sessione la chiede.
+    let who = tr!("Sessione: {0}", if s(c, "folder").is_empty() { s(c, "name").to_string() } else { format!("{} / {}", s(c, "folder").replace('/', " / "), s(c, "name")) }) + &format!("\n{label}");
     let mut user = s(c, "user").to_string();
-    if user.is_empty() { user = app.ask(win, Q { title: tr!("Utente per {0}", s(c, "name")), fields: vec![(tr!("Utente"), false)], ok: tr!("Continua"), ..Q::default() }).await.and_then(|a| a.into_iter().next()).filter(|u| !u.is_empty()).ok_or_else(cancelled)? }
+    if user.is_empty() { user = app.ask(win, Q { title: tr!("Utente per {0}", s(c, "name")), text: Some(who.clone()), fields: vec![(tr!("Utente"), false)], ok: tr!("Continua"), ..Q::default() }).await.and_then(|a| a.into_iter().next()).filter(|u| !u.is_empty()).ok_or_else(cancelled)? }
     let fail = |e| explain(e, &label);
     let mut h = client::connect_stream(config(legacy), sock, handler).await.map_err(fail)?;
     let mut left: Option<MethodSet> = None;
@@ -205,14 +207,14 @@ async fn connect(app: &'static App, win: &str, c: &Value, sock: Boxed, handler: 
                 Kbd::InfoRequest { name, instructions, prompts } => {
                     let secret = |t: &str| { let t = t.to_lowercase(); t.contains("pass") || t.contains("kennwort") };
                     let a = if prompts.is_empty() { vec![] } else if prompts.len() == 1 && !kbd_saved && saved.is_some() && secret(&prompts[0].prompt) { kbd_saved = true; vec![saved.unwrap().to_string()] }
-                    else { app.ask(win, Q { title: tr!("Il server {0} chiede:", label), text: Some(asked(&name, &instructions)), fields: prompts.iter().map(|p| (p.prompt.trim_end().trim_end_matches(':').to_string(), !p.echo)).collect(), ok: tr!("Accedi"), ..Q::default() }).await.ok_or_else(cancelled)? };
+                    else { app.ask(win, Q { title: tr!("Il server {0} chiede:", label), text: Some(format!("{who}\n\n{}", asked(&name, &instructions))), fields: prompts.iter().map(|p| (p.prompt.trim_end().trim_end_matches(':').to_string(), !p.echo)).collect(), ok: tr!("Accedi"), ..Q::default() }).await.ok_or_else(cancelled)? };
                     r = h.authenticate_keyboard_interactive_respond(a).await.map_err(fail)?
                 }
             } }
             continue
         }
         if !pw { break }
-        let p = app.ask(win, Q { title: tr!("Password per {0}@{1}", user, host), fields: vec![(tr!("Password"), true)], ok: tr!("Accedi"), ..Q::default() }).await.and_then(|a| a.into_iter().next()).ok_or_else(cancelled)?;
+        let p = app.ask(win, Q { title: tr!("Password per {0}@{1}", user, label), text: Some(who.clone()), fields: vec![(tr!("Password"), true)], ok: tr!("Accedi"), ..Q::default() }).await.and_then(|a| a.into_iter().next()).ok_or_else(cancelled)?;
         done!(h.authenticate_password(&user, p).await.map_err(fail)?)
     }
     let _ = h.disconnect(russh::Disconnect::NoMoreAuthMethodsAvailable, "", "").await;

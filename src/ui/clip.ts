@@ -8,6 +8,17 @@ const b64 = (b: Blob) => new Promise<string>((yes, no) => { const r = new FileRe
 const plain = (t: string) => t.replace(/\r\n/g, '\n')
 let on = false, who = ''
 
+/** Una finestra RDP può tenere più desktop: ognuno riceve e scrive gli appunti solo mentre lo si usa (`mine`). La libreria continua a leggere anche per quelli dietro: qui si ferma quello che sta per partire, e l'ultimo parte quando il desktop torna davanti (`flush`). */
+export function gated(Backend: any, mine: () => boolean) {
+  let held: any, send: ((d: any) => Promise<void>) | undefined
+  function SessionBuilder() {
+    const b = new Backend.SessionBuilder(), got = b.remoteClipboardChangedCallback.bind(b), go = b.connect.bind(b)
+    b.remoteClipboardChangedCallback = (f: (d: any) => void) => got((d: any) => { if (mine()) f(d) })
+    b.connect = async () => { const s = await go(), out = s.onClipboardPaste.bind(s); send = out; s.onClipboardPaste = async (d: any) => { if (mine()) { held = undefined; await out(d) } else held = d }; return s }
+    return b
+  }
+  return { module: { ...Backend, SessionBuilder }, flush: () => { if (held && send && mine()) { const d = held; held = undefined; void send(d).catch(() => { }) } } }
+}
 export function nativeClipboard(id: string) {
   who = id; if (on) return; on = true
   let key = '', last: Item[] = [], mine: string | undefined, next = 0, busy: Promise<Item[]> | undefined

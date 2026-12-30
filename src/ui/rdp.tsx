@@ -4,8 +4,8 @@ import { Backend, credentialsCallback, desktopScaleFactor, displayControl, init,
 import { createPortal } from 'preact/compat'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Bar, type Desk } from './desk'
-import { nativeClipboard } from './clip'
-import { call, on, patchTab, TabUi, useUi } from './lib'
+import { gated, nativeClipboard } from './clip'
+import { call, on, patchTab, TabUi, ui as store, useUi } from './lib'
 import { rdpKind } from '../shared/rdperr'
 import { tr } from '../shared/i18n'
 
@@ -15,7 +15,7 @@ const LAYOUTS: Record<string, number> = { it: 0x410, de: 0x407, en: 0x409, fr: 0
 
 export function RdpView({ tab, visible, full, refit, desk }: { tab: TabUi; visible: boolean; full: boolean; refit: () => void; desk?: Desk }) {
   const host = useRef<HTMLDivElement>(null), u = useRef<UserInteraction | undefined>(undefined), live = useRef(false), adapt = useRef(() => { }), [stuck, setStuck] = useState(false), [real, setReal] = useState('')
-  const { app } = useUi(), session = app!.sessions.find(s => s.id === tab.sessionId), fixed = useRef(session?.size); fixed.current = session?.size; const shownRef = useRef(visible); shownRef.current = visible; const multi = useRef(desk?.layout); multi.current = desk?.layout
+  const { app, focus } = useUi(), clip = useRef(() => { }), session = app!.sessions.find(s => s.id === tab.sessionId), fixed = useRef(session?.size); fixed.current = session?.size; const shownRef = useRef(visible); shownRef.current = visible; const multi = useRef(desk?.layout); multi.current = desk?.layout
   useEffect(() => {
     let gone = false, detail = '', timer = 0
     const fail = (m: string) => { live.current = false; if (!gone) patchTab(tab.id, { state: 'chiusa', message: m }) }
@@ -57,11 +57,12 @@ export function RdpView({ tab, visible, full, refit, desk }: { tab: TabUi; visib
         const end = await s.run(); fail(end.reason() || tr`Sessione terminata`)
       } catch (x: any) { const k = typeof x?.kind === 'function' ? x.kind() : -1; if (typeof x?.backtrace === 'function') console.warn('RDP', k, x.backtrace()); void call('note', `RDP ${tab.title}: ${k} ${detail} ${typeof x?.backtrace === 'function' ? x.backtrace() : x?.message}`).catch(() => { }); fail(detail || rdpKind(k) || (typeof x?.backtrace === 'function' ? tr`Connessione RDP non riuscita` : x?.message) || tr`Connessione RDP non riuscita`) }
     })
-    ;(ready ??= init('WARN')).then(() => { if (!gone) { el.module = Backend; box.append(el) } }, e => fail(tr`Modulo RDP non caricato: ${e.message}`))
+    ;(ready ??= init('WARN')).then(() => { if (!gone) { const g = gated(Backend, () => shownRef.current && (!!desk || store.tabs.find(t => t.id === tab.id)?.group === store.focus)); clip.current = g.flush; el.module = g.module; box.append(el) } }, e => fail(tr`Modulo RDP non caricato: ${e.message}`))
     const ro = new ResizeObserver(() => adapt.current()); ro.observe(box)
     return () => { gone = true; off(); ro.disconnect(); seen.disconnect(); clearTimeout(timer); try { u.current?.shutdown() } catch { /* già chiusa */ } el.remove() }
   }, [])
   useEffect(() => { if (live.current) u.current?.setVisibility(visible) }, [visible])
+  useEffect(() => clip.current(), [visible, focus])
   useEffect(() => adapt.current(), [session?.size])
   const bar = <Bar tab={tab} full={full} stuck={stuck} real={real} session={session} ui={() => u.current} refit={refit} desk={desk} />
   return <div class="rdp"><div class="rdp-box" ref={host} />{desk ? (full ? tab.state === 'aperta' && bar : createPortal(bar, document.getElementById('desk-bar')!)) : tab.state === 'aperta' && bar}</div>

@@ -9,6 +9,7 @@ import { bytes, cpuL, deg, diskL, Flag, memL, Meter, num, pct, Row, since, tempL
 /** Pannelli di un server. Come si legge e come si chiede conferma lo decide chi li apre: il PC e il telefono fanno in modo diverso. */
 export interface Api {
   /** Cambia quando cambia il server: i dati di prima non valgono più. */ id: string
+  /** La sessione salvata da cui arriva, e il suo nome. */ server?: string; name: string
   read(script: string, secs?: number): Promise<Out>
   /** Vuoto = l'utente ha detto di no. */ act(a: Act): Promise<Out | null>
   /** Apre un terminale che parte da questo comando. */ shell(run: string, name: string): void

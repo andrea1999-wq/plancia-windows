@@ -10,6 +10,8 @@ export const DANGER: RegExp[] = [
   /\bsystemctl\s+(stop|disable|mask|isolate|restart)\b.*\b(ssh|sshd|network\w*|pve\w*|docker|firewalld)\b/, /\b(drop|truncate)\s+(table|database|schema)\b/i, /\bdelete\s+from\b/i,
   /\b(chmod|chown)\b.*\s-\w*R/, /\b(userdel|passwd|usermod|groupdel|crontab\s+-r)\b/, /\bfind\b.*(-delete|-exec\s+rm)/, /\brsync\b.*--delete/, /\bgit\s+(reset\s+--hard|clean\s+-\w*f|push\s+.*(--force|-f\b))/, /\b(curl|wget)\b.*\|\s*(sudo\s+)?(ba|z|da)?sh\b/, /\bkill(all)?\b|\bpkill\b/, /:\(\)\s*\{/,
   /\b(Remove-Item|Format-Volume|Clear-Disk|Stop-Computer|Restart-Computer|Remove-\w+|Uninstall-\w+)\b/i, /\b(del|rd|rmdir)\s+\/[sq]/i, /\b(eval|base64\s+(-d|--decode))\b/,
+  // Windows: cmd e gli alias di PowerShell, a inizio comando o dopo "cmd /c" e simili.
+  /(^|[|;&\n({]|\s[/-][ck]\w*\s)\s*[@("']*(del|erase|rd|ri|clc|clear-content)(?=[\s\/."]|$)/i, /\brmdir\s+(\/[sq]|"?[a-z]:|\S*\\)/i, /::\s*delete\w*\b|\.delete\(/i, /\bformat(\.com)?\s+\w:|\bdiskpart\b|\bcipher\s+\/w|\brobocopy\b.*\/(mir|purge|move?)\b|\b(vssadmin|wbadmin|bcdedit|reg|wmic|sc|schtasks|net\s+user)\b.*[\s/]delete\b/i,
 ]
 export const READ = /^(ls|ll|cat|head|tail|grep|egrep|zgrep|rg|df|du|free|uptime|uname|whoami|id|pwd|ps|stat|file|wc|sort|cut|tr|column|nl|echo|printf|which|type|dmesg|journalctl|lsblk|blkid|lscpu|lspci|lsusb|lsof|ss|netstat|ping|traceroute|dig|nslookup|host|last|w|who|find|jq|pveversion|sensors|date|pvesm (status|list)|smartctl|pct (list|config|status|listsnapshot)|qm (list|config|status|listsnapshot)|docker (ps|logs|images|inspect|stats|info|version)|docker compose (ps|logs|config)|systemctl (status|list-units|list-timers|is-active|is-enabled|cat|show)|zpool (status|list)|zfs list|git (status|log|diff|show)|apt list|apt-cache|dpkg -l|crontab -l|Get-\w+)(?=\s|$)|^(ip (-\w+ )*(a|addr|address|r|route|link|neigh)( show.*)?|env|hostname|hostnamectl( status)?|uniq( -\w+)*)$/
 /** Opzioni che trasformano un programma "di lettura" in uno che scrive. */
@@ -21,7 +23,9 @@ export const exposes = (command: string) => EXPOSES.test(command)
 
 export function classify(command: string): Risk {
   const c = command.trim()
-  if (DANGER.some(r => r.test(c))) return 'pericoloso'
+  // cmd ignora ^, PowerShell ignora ` e le shell uniscono le virgolette: d^el e r""m valgono come del e rm.
+  const bare = c.replace(/[\^`"'\\]/g, '')
+  if (DANGER.some(r => r.test(c) || r.test(bare))) return 'pericoloso'
   if (/\$\(|`|<\(/.test(c)) return 'modifica'
   const noNull = c.replace(/\d?>\s*\/dev\/null|\d>&\d|&>\s*\/dev\/null/g, '')
   if (/>/.test(noNull)) return 'modifica'
@@ -40,6 +44,8 @@ export const lookalikes = (s: string) => [...new Set(s.match(/[\u0370-\u058f\u13
 /** Anche la versione in Rust usa queste stesse regole (scripts/rust-ui.mjs). */
 export const SECRETS: [RegExp, string][] = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[chiave privata nascosta]'],
+  // La riga BEGIN può essere già uscita dal terminale: si nasconde quello che resta prima di END.
+  [/(?:\b[A-Za-z0-9+/=]{16,}\s+)*-----END [A-Z ]*PRIVATE KEY-----/g, '[chiave privata nascosta]'],
   [/\b([\w.-]*(?:password|passwd|passwort|kennwort|secret|token|api[_-]?key|access[_-]?key)[\w.-]*["']?\s*[=:]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;]+)/gi, '$1[nascosto]'],
   [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/g, '$1 [nascosto]'],
   [/(\w+:\/\/[^\s:/@]+:)[^\s@/]+@/g, '$1[nascosto]@'],

@@ -61,11 +61,30 @@ pub fn begin(t: &Arc<Tab>, command: &str) -> Result<String, String> {
     // Una tabulazione nel terminale completa i nomi: partirebbe un comando diverso da quello letto.
     if command.contains('\t') { return Err(tr!("Il comando contiene tabulazioni: sostituiscile con spazi")) }
     if recalls(command) { return Err(tr!("Nel terminale \"!\" richiama comandi già dati: mettilo fra apici singoli (') o toglilo")) } if dangling(command) { return Err(tr!("Il comando è incompleto: manca la chiusura di virgolette, di una barra in fondo o di un testo <<")) }
-    if !t.alive.load(SeqCst) { return Err(tr!("La sessione è chiusa")) } let Some(m) = &t.mirror else { return Err(tr!("Sessione disconnessa")) }; if t.tmux { return Err(tr!("Questa sessione si riprende con tmux: lì dentro Plancia non vede quando un comando finisce. Per usare l'AI o l'invio a più server togli \"Riprendi se cade la linea\" dalla sessione e ricollegati")) } let mut m = m.lock().unwrap();
-    if m.cap.is_some() { return Err(tr!("In questo terminale c'è già un comando in corso")) } if m.main.full_screen() { return Err(tr!("Il terminale è occupato da un programma a schermo intero (es. nano, htop)")) }
-    let prompt = m.main.line(); if !at_prompt(&prompt) { return Err(tr!("Il terminale non è fermo a un prompt vuoto: finisci o annulla quello che c'è scritto")) }
+    let mut m = ready(t)?; let prompt = m.main.line();
     let mut cap = Screen::new(m.size.0, m.size.1, 10000); cap.feed(m.main.prompt().as_bytes()); m.cap = Some(cap); m.newline = false; m.last = Instant::now(); t.running.store(true, SeqCst);
     if !t.send(Op::Write((command.replace("\r\n", "\r").replace('\n', "\r") + "\r").into_bytes())) { m.cap = None; t.running.store(false, SeqCst); return Err(tr!("Il server non riceve più: il comando non è partito")) } Ok(prompt)
+}
+/// Il terminale può ricevere un comando adesso?
+fn ready(t: &Tab) -> Result<std::sync::MutexGuard<'_, Mirror>, String> {
+    if !t.alive.load(SeqCst) { return Err(tr!("La sessione è chiusa")) } let Some(m) = &t.mirror else { return Err(tr!("Sessione disconnessa")) }; if t.tmux { return Err(tr!("Questa sessione si riprende con tmux: lì dentro Plancia non vede quando un comando finisce. Per usare l'AI o l'invio a più server togli \"Riprendi se cade la linea\" dalla sessione e ricollegati")) } let m = m.lock().unwrap();
+    if m.cap.is_some() { return Err(tr!("In questo terminale c'è già un comando in corso")) } if m.main.full_screen() { return Err(tr!("Il terminale è occupato da un programma a schermo intero (es. nano, htop)")) }
+    if !at_prompt(&m.main.line()) { return Err(tr!("Il terminale non è fermo a un prompt vuoto: finisci o annulla quello che c'è scritto")) } Ok(m)
+}
+/// Fa scrivere alla shell un prompt nuovo prima di un comando dell'AI. Quello che si vede può averlo disegnato l'uscita di un programma, e le risposte automatiche del terminale
+/// (o un Esc) possono aver lasciato tasti in attesa o la modalità comandi di vi, dove il testo approvato ne diventa un altro. Ctrl+C annulla la riga e riparte da zero; chi non risponde a Ctrl+C riceve un Invio a vuoto.
+pub async fn fresh(t: &Arc<Tab>) -> Result<(), String> {
+    for key in [b"\x03", b"\r"] {
+        let at = { let _m = ready(t)?; let at = Instant::now(); if !t.send(Op::Write(key.to_vec())) { return Err(tr!("Il server non riceve più: il comando non è partito")) } at };
+        let mut heard = false;
+        while at.elapsed() < Duration::from_millis(if heard { 6000 } else { 2500 }) {
+            tokio::time::sleep(Duration::from_millis(40)).await; let Some(m) = &t.mirror else { break }; let m = m.lock().unwrap(); heard = m.last > at;
+            // Niente a destra del cursore: lì potrebbe esserci testo rimasto da prima.
+            if heard && m.last.elapsed().as_millis() >= 200 && !m.main.full_screen() && at_prompt(&m.main.line()) && m.main.line() == m.main.prompt().trim_end() { return Ok(()) }
+        }
+        if heard { break }
+    }
+    Err(tr!("Il terminale non è fermo a un prompt vuoto: finisci o annulla quello che c'è scritto"))
 }
 pub async fn finish(t: &Arc<Tab>, prompt: String, max: Duration) -> (String, bool) {
     let (start, last, head): (_, _, String) = (Instant::now(), prompt.chars().last(), prompt.chars().take(3).collect()); let lock = || t.mirror.as_ref().unwrap().lock().unwrap(); let mut done = false;

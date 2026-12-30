@@ -117,11 +117,14 @@ async fn serve(app: &'static App, c: TcpStream) {
 /// Il tipo di sicurezza migliore fra quelli del server, che conosca anche noVNC. L'ordine lo decide Plancia: chi si mette in mezzo non può scegliere quello che fa uscire la password.
 /// 6 = RA2 (cifrato, con identità) · 30 e 113 = Apple e Windows, con utente · 2 = password VNC · 1 = nessuna · 16, 19, 22 = possono mandare la password in chiaro.
 fn best(types: &[u8], user: bool) -> Option<u8> { (if user { [6, 30, 113, 2, 1, 16, 19, 22] } else { [6, 2, 30, 113, 1, 16, 19, 22] }).into_iter().find(|t| types.contains(t)) }
+fn version(hello: &[u8; 12]) -> bool { hello[11] == b'\n' && matches!(&hello[4..11], b"003.003" | b"003.006" | b"003.007" | b"003.008" | b"003.889" | b"004.000" | b"004.001" | b"005.000") }
 /// Inizio del dialogo VNC: legge quali tipi di sicurezza offre il server e alla finestra ne lascia vedere uno solo.
 async fn rfb(app: &App, win: &str, x: &Value, ws: &mut Ws, c: &mut Boxed) -> Result<(), String> {
     let shut = |_| tr!("Il server VNC ha chiuso la connessione"); let gone = || tr!("Connessione interrotta"); let slow = |_| tr!("Il server VNC non risponde"); let wait = Duration::from_secs(20);
-    let mut hello = [0; 12]; timeout(wait, c.read_exact(&mut hello)).await.map_err(slow)?.map_err(shut)?; if !hello.starts_with(b"RFB ") { return Err(tr!("Su questa porta non risponde un server VNC")) } ws.send(Message::binary(hello.to_vec())).await.map_err(|_| gone())?;
-    let mut mine = vec![]; while mine.len() < 12 { match timeout(wait, ws.next()).await { Ok(Some(Ok(Message::Binary(d)))) => mine.extend_from_slice(&d), Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {} _ => return Err(gone()) } } c.write_all(&mine).await.map_err(shut)?; c.flush().await.map_err(shut)?;
+    let mut hello = [0; 12]; timeout(wait, c.read_exact(&mut hello)).await.map_err(slow)?.map_err(shut)?; if !hello.starts_with(b"RFB ") { return Err(tr!("Su questa porta non risponde un server VNC")) }
+    // Solo le versioni che noVNC tratta come un normale inizio. Con 000.000 (ripetitore) ricomincerebbe da capo dopo questo controllo, e il server sceglierebbe da solo come farsi mandare la password.
+    if !version(&hello) { return Err(tr!("Il server VNC usa una versione che Plancia non conosce")) } ws.send(Message::binary(hello.to_vec())).await.map_err(|_| gone())?;
+    let mut mine = vec![]; while mine.len() < 12 { match timeout(wait, ws.next()).await { Ok(Some(Ok(Message::Binary(d)))) => mine.extend_from_slice(&d), Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {} _ => return Err(gone()) } } if mine.len() != 12 || !matches!(&mine[..], b"RFB 003.003\n" | b"RFB 003.007\n" | b"RFB 003.008\n") { return Err(gone()) } c.write_all(&mine).await.map_err(shut)?; c.flush().await.map_err(shut)?;
     // Con la versione 3.3 il tipo lo impone il server; dalla 3.7 manda un elenco.
     let old = &mine[4..11] == b"003.003"; let mut head = vec![0; if old { 4 } else { 1 }]; timeout(wait, c.read_exact(&mut head)).await.map_err(slow)?.map_err(shut)?; let types = if old { vec![u8::try_from(u32::from_be_bytes([head[0], head[1], head[2], head[3]])).unwrap_or(255)] } else { let mut l = vec![0; head[0] as usize]; timeout(wait, c.read_exact(&mut l)).await.map_err(slow)?.map_err(shut)?; l };
     // Zero = il server rifiuta e subito dopo dice perché.
@@ -130,6 +133,9 @@ async fn rfb(app: &App, win: &str, x: &Value, ws: &mut Ws, c: &mut Boxed) -> Res
     if pick != 6 && ident::known(app, x).is_some() { return Err(tr!("{0} prima cifrava la connessione e si faceva riconoscere, adesso no: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, crea di nuovo la sessione.", s(x, "name"))) }
     if matches!(pick, 16 | 19 | 22) && ident::level(app, x).as_deref() != Some("chiaro") {
         if !app.confirm_in(win, tr!("Mandare la password a {0} senza cifratura?", s(x, "name")), tr!("Questo server VNC può ricevere utente e password solo in chiaro: chi sta sulla stessa rete può leggerli, e non si può sapere se risponde davvero lui. Continua solo dentro una VPN, attraverso un server ponte o in una rete di cui ti fidi."), tr!("Continua lo stesso"), true).await { return Err(tr!("Annullato")) } ident::set_level(app, x, "chiaro")
+    }
+    if matches!(pick, 30 | 113) && !matches!(ident::level(app, x).as_deref(), Some("chiaro" | "anonimo")) {
+        if !app.confirm_in(win, tr!("Mandare la password a {0} senza sapere chi risponde?", s(x, "name")), tr!("Questo server VNC cifra utente e password, ma non dimostra chi è: chi si mette in mezzo può riceverli. Continua solo dentro una VPN, attraverso un server ponte o in una rete di cui ti fidi."), tr!("Continua lo stesso"), true).await { return Err(tr!("Annullato")) } ident::set_level(app, x, "anonimo")
     }
     ws.send(Message::binary(if old { head } else { vec![1, pick] })).await.map_err(|_| gone())
 }
@@ -184,6 +190,9 @@ async fn pipe<S: AsyncRead + AsyncWrite>(ws: &mut Ws, sec: S, mut logon: u8) {
 fn scelte_prudenti() {
     assert_eq!((best(&[19, 2, 6], false), best(&[19, 2], false), best(&[2, 30], true), best(&[2, 30], false), best(&[19], true), best(&[5, 129], true)), (Some(6), Some(2), Some(30), Some(2), Some(19), None));
 }
+#[cfg(test)]
+#[test]
+fn versioni_vnc() { for (v, ok) in [(b"RFB 003.008\n", true), (b"RFB 005.000\n", true), (b"RFB 000.000\n", false), (b"RFB 003.00x\n", false), (b"RFB 003.008 ", false)] { assert_eq!(version(v), ok) } }
 #[cfg(test)]
 #[test]
 fn accesso_da_solo() {

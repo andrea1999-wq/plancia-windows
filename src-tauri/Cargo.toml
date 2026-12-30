@@ -1,6 +1,6 @@
 [package]
 name = "plancia"
-version = "0.7.6"
+version = "0.7.7"
 description = "Client SSH, SFTP e desktop remoto"
 edition = "2024"
 publish = false

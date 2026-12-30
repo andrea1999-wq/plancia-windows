@@ -1,3 +1,4 @@
+import { Component, type ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { tr } from '../shared/i18n'
 import { type Panel, panels, PROBE } from '../shared/panels'
@@ -13,7 +14,7 @@ interface Live { now?: Stat; none?: number; hist: Point[]; det?: Detail }
 /** Ultime letture di ogni scheda. Stanno fuori da `ui`: cambiano ogni 3 secondi e non devono ridisegnare tutta la finestra. */
 const live = new Map<string, Live>(), subs = new Set<() => void>()
 const of = (id: string) => { let l = live.get(id); if (!l) live.set(id, l = { hist: [] }); return l }, tell = () => subs.forEach(f => f())
-const feed = (d: any) => { const t = ui.tabs.find(t => t.id === d.id); if (!t) return void live.delete(d.id); const l = of(d.id); if (d.none) { l.none = t.run; l.now = undefined } else { l.now = d; l.none = undefined; l.hist = [...l.hist.slice(1 - KEEP), point(d)] } tell() }
+const feed = (d: any) => { const t = ui.tabs.find(t => t.id === d.id); if (!t) return void live.delete(d.id); if (!d.none && !d.mem) return; const l = of(d.id); if (d.none) { l.none = t.run; l.now = undefined } else { l.now = d; l.none = undefined; l.hist = [...l.hist.slice(1 - KEEP), point(d)] } tell() }
 on('mon', feed); (window as any).__mon = feed
 on('mon-detail', d => { if (ui.tabs.some(t => t.id === d.id)) { of(d.id).det = d; tell() } })
 function useLive() { const [, f] = useState(0); useEffect(() => { const g = () => f(n => n + 1); subs.add(g); return () => { subs.delete(g) } }, []) }
@@ -25,7 +26,12 @@ export function watched(t: TabUi) { return whole(t) && ui.app!.settings.monitor 
 /** Come `watched`, ma si aggiorna quando il server risponde che non ha dati. */
 export function useWatched(t: TabUi) { const [v, f] = useState(() => watched(t)), now = watched(t); useEffect(() => { f(watched(t)); const g = () => f(watched(t)); subs.add(g); return () => { subs.delete(g) } }, [t.id, now]); return v && now }
 
-export function MonBar({ t }: { t: TabUi }) {
+/** I dati li scrive il server: se una parte non si può disegnare sparisce lei sola. Il resto della finestra, e soprattutto il blocco, deve continuare a funzionare. */
+class Shield extends Component<{ children: ComponentChildren }, { broken: boolean }> { state = { broken: false }; componentDidCatch(e: any) { console.error(e); this.setState({ broken: true }) } render() { return this.state.broken ? null : this.props.children } }
+export const MonBar = (p: { t: TabUi }) => <Shield key={p.t.run}><Bar {...p} /></Shield>
+export const Dashboard = () => <Shield><Board /></Shield>
+
+function Bar({ t }: { t: TabUi }) {
   useLive(); const l = of(t.id), s = l.now
   useEffect(() => { if (t.state !== 'aperta') return; void call('monStart', t.id).catch(() => { }); return () => { l.hist = []; l.now = l.det = undefined; void call('monStop', t.id).catch(() => { }) } }, [t.id, t.run, t.state])
   useEffect(() => () => { if (!ui.tabs.some(x => x.id === t.id)) live.delete(t.id) }, [])
@@ -50,9 +56,9 @@ const has = new Map<string, Promise<Panel[]>>()
 export function panelsOf(t: TabUi) { const k = `${t.id} ${t.run}`; let p = has.get(k); if (!p) { p = whole(t) ? call('peek', t.id, PROBE, 30).then(panels, () => { has.delete(k); return [] }) : Promise.resolve([]); has.set(k, p) } return p }
 /** I Proxmox collegati adesso, per lo snapshot prima di un comando. */
 export const pves = async () => (await Promise.all(ui.tabs.filter(t => t.state === 'aperta' && whole(t)).map(async t => (await panelsOf(t)).includes('pve') ? [apiOf(t)] : []))).flat()
-export const apiOf = (t: TabUi): Api => ({ id: t.id, toast, read: (s, secs = 60) => call('peek', t.id, s, secs), act: a => call('act', t.id, a), shell: (run, name) => { set({ dash: null }); addTab({ kind: 'ssh', sessionId: t.sessionId, title: name, sub: `${t.sub} › ${name}`, inside: { run, name } }) } })
+export const apiOf = (t: TabUi): Api => ({ id: t.id, server: t.sessionId, name: t.title, toast, read: (s, secs = 60) => call('peek', t.id, s, secs), act: a => call('act', t.id, a), shell: (run, name) => { set({ dash: null }); addTab({ kind: 'ssh', sessionId: t.sessionId, title: name, sub: `${t.sub} › ${name}`, inside: { run, name } }) } })
 
-export function Dashboard() {
+function Board() {
   useLive(); const { tabs, dash, app } = useUi(), open = tabs.filter(t => t.kind === 'ssh' && !t.inside && t.state === 'aperta'), cur = open.find(t => t.id === dash) ?? open[0], [seg, setSeg] = useState<'stato' | Panel>('stato'), [more, setMore] = useState<Panel[]>([]), id = cur?.id, key = cur && `${cur.id} ${cur.run}`, shut = () => set({ dash: null }), see = seg !== 'stato' && more.includes(seg) ? seg : 'stato'
   useEffect(() => { if (!id || see !== 'stato') return; void call('monStart', id, true).catch(() => { }); return () => void call('monStop', id, true).catch(() => { }) }, [id, see])
   useEffect(() => { setMore([]); if (!cur) return; let on = true; void panelsOf(cur).then(l => { if (on) setMore(l) }); return () => { on = false } }, [key])

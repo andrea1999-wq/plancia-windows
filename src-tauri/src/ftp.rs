@@ -42,9 +42,10 @@ impl Ftp {
             let label = format!("{}:{port}", f.host); let mut seen = f.probe().await; if seen.is_err() { f.tls = Some(tls_config(false)); seen = f.probe().await } let seen = seen?;
             match seen { Some(l) => {
                 let fp = l.first().map(|c| fingerprint(c)).unwrap_or_default();
-                // Certificato rinnovato (Let's Encrypt lo fa ogni due mesi): se è valido e intestato a questo nome vale come in un browser, senza domande. L'avviso resta per i casi sospetti.
-                if ident::known(app, x).is_some_and(|k| k != fp) && public(l, &f.host).await { remember(app, x, &fp) }
-                if !trust(app, "main", x, &fp, &tr!("l'identità del certificato FTPS")).await { return Err(tr!("Certificato di {0} non accettato", label)) } f.print = fp }
+                // Certificato rinnovato (Let's Encrypt lo fa ogni due mesi): se anche quello di prima era valido come in un browser, il nuovo passa senza domande.
+                // Un'identità confermata a mano invece non diventa mai pubblica da sola: lì ogni cambio si chiede.
+                let open = public(l, &f.host).await; if open && ident::known(app, x).is_some_and(|k| k != fp) && ident::level(app, x).as_deref() == Some("pubblico") { remember(app, x, &fp) }
+                if !trust(app, "main", x, &fp, &tr!("l'identità del certificato FTPS")).await { return Err(tr!("Certificato di {0} non accettato", label)) } ident::set_level(app, x, if open { "pubblico" } else { "a mano" }); f.print = fp }
                 // Se l'altra volta cifrava, qualcuno in mezzo potrebbe aver tolto la cifratura per leggere la password.
                 None if ident::known(app, x).is_some() => return Err(tr!("{0} prima cifrava la connessione e adesso dice di non saperlo fare: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, scegli \"Cifratura: Nessuna\" nella sessione.", label)),
                 None => { if !app.confirm(tr!("Collegarsi a {0} senza cifratura?", s(x, "name")), tr!("Questo server FTP non sa cifrare: password e file viaggiano in chiaro e chi sta sulla stessa rete può leggerli. Se puoi, usa SFTP."), tr!("Continua lo stesso"), true).await { return Err(tr!("Annullato")) } f.tls = None } }

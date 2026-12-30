@@ -1,5 +1,5 @@
 //! Claude Code e Codex dentro Plancia: un server MCP su 127.0.0.1 con cinque strumenti. Ogni comando, e ogni server da aprire, lo approva l'utente.
-use crate::{app::App, i18n, mcp, mirror, risk::{classify, dangling, hidden, recalls, redact}, ssh::s, term::{self, Tab}, tr, vault};
+use crate::{app::App, i18n, mcp, mirror, risk::{LINE, Unclear, WHOLE, classify, dangling, hidden, logged, recalls, redact, unclear}, ssh::s, term::{self, Tab}, tr, vault};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::{Request, Response, body::{Bytes, Incoming}, header, service::service_fn};
 use hyper_util::rt::TokioIo;
@@ -52,7 +52,7 @@ fn instructions(access: Access) -> String {
 - Rispondi in {}, breve e diretto.
 - Comincia da list_sessions: vedi solo le sessioni per cui l'utente ha acceso l'AI. Se manca quella che serve, chiedila con open_session usando il nome che ti ha detto l'utente: decide lui se aprirla.
 - Per eseguire qualcosa usa SEMPRE propose_command: l'utente legge il comando e lo approva o lo rifiuta. Non collegarti ai server in altri modi (ssh, scp dal terminale locale).
-- Un comando per volta, semplice da leggere, senza pager o programmi interattivi (usa --no-pager, -y solo dopo averlo spiegato). Niente tabulazioni; un ! va fra apici singoli.
+- Un comando per volta, semplice da leggere, senza pager o programmi interattivi (usa --no-pager, -y solo dopo averlo spiegato). Solo caratteri ASCII, niente tabulazioni né commenti con #, righe sotto i 1000 caratteri; un ! si scrive \\! fuori dagli apici ('a'\\!'b').
 - Non chiedere di mostrare password, chiavi o file .env: quello che leggi esce dal PC dell'utente.
 - Prima di ogni azione rischiosa proponi un backup o uno snapshot, verifica che esista e in \"rollback\" scrivi come tornare indietro.
 - Se un comando viene rifiutato non riproporlo uguale: chiedi.
@@ -64,7 +64,7 @@ fn tools(access: Access) -> Value {
         json!({ "name": "list_sessions", "description": "Elenca le sessioni SSH aperte per cui l'utente ha acceso l'AI.", "annotations": { "readOnlyHint": true }, "inputSchema": { "type": "object", "properties": {} } }),
         json!({ "name": "read_terminal", "description": "Legge le ultime righe del terminale di una sessione (segreti riconoscibili nascosti).", "annotations": { "readOnlyHint": true }, "inputSchema": { "type": "object", "properties": { "session_id": id, "lines": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 80 } }, "required": ["session_id"] } }),
         json!({ "name": "read_status", "description": "Legge CPU, memoria e tempo di attività già mostrati da Plancia per una sessione condivisa, senza eseguire comandi.", "annotations": { "readOnlyHint": true }, "inputSchema": { "type": "object", "properties": { "session_id": id }, "required": ["session_id"] } }),
-        json!({ "name": "propose_command", "description": "Propone un comando shell: l'utente lo vede e decide. Se approvato gira nel terminale visibile e ricevi l'output. Se risponde \"in attesa\", continua con wait_command.", "inputSchema": { "type": "object", "properties": { "session_id": id, "command": text(1, 8000, ""), "reason": text(1, 600, &format!("Perché serve, in {} semplice, una o due frasi", language())), "rollback": text(0, 600, "Come tornare indietro. Obbligatorio per i comandi rischiosi: indica backup o snapshot già fatto") }, "required": ["session_id", "command", "reason"] } }),
+        json!({ "name": "propose_command", "description": "Propone un comando shell: l'utente lo vede e decide. Se approvato gira nel terminale visibile e ricevi l'output. Se risponde \"in attesa\", continua con wait_command.", "inputSchema": { "type": "object", "properties": { "session_id": id, "command": text(1, WHOLE as u32, ""), "reason": text(1, 600, &format!("Perché serve, in {} semplice, una o due frasi", language())), "rollback": text(0, 600, "Come tornare indietro. Obbligatorio per i comandi rischiosi: indica backup o snapshot già fatto") }, "required": ["session_id", "command", "reason"] } }),
         json!({ "name": "open_session", "description": "Chiede all'utente di aprire un suo server SSH salvato e di lasciartelo usare. Serve il nome (o l'indirizzo) esatto: se non lo sai chiedilo a lui. Se risponde \"in attesa\", continua con wait_command.", "inputSchema": { "type": "object", "properties": { "name": text(1, 200, "Nome del server, come lo chiama l'utente"), "reason": text(1, 600, &format!("Perché serve, in {} semplice", language())) }, "required": ["name", "reason"] } }),
         json!({ "name": "wait_command", "description": "Aspetta la decisione dell'utente o la fine di una richiesta già fatta.", "inputSchema": { "type": "object", "properties": { "proposal_id": id }, "required": ["proposal_id"] } })
     ];
@@ -126,7 +126,13 @@ fn validate_command(command: &str) -> Result<(), String> {
     if command.contains('\t') { return Err("Il comando contiene tabulazioni, che nel terminale completano i nomi: usa spazi".into()) }
     if recalls(command) { return Err("Nel terminale interattivo \"!\" richiama la cronologia: mettilo fra apici singoli o toglilo (per escludere caratteri usa [^…])".into()) }
     if dangling(command) { return Err("Il comando è incompleto: virgolette aperte, barra in fondo o testo << senza la riga che lo chiude".into()) }
-    Ok(())
+    match unclear(command) {
+        None => Ok(()),
+        Some(Unclear::Letters) => Err(tr!("Il comando contiene lettere accentate o simboli fuori dall'ASCII: certe shell li leggono come tasti e partirebbe altro. Scrivili come $'\\303\\250' o toglili")),
+        Some(Unclear::Long) => Err(tr!("Il comando è troppo lungo: il terminale lo taglierebbe. Al massimo {0} caratteri per riga e {1} in tutto", LINE, WHOLE)),
+        Some(Unclear::Comment) => Err(tr!("Il comando contiene un commento (#): non tutte le shell lo ignorano. Toglilo, o metti # fra virgolette")),
+        Some(Unclear::Bang) => Err(tr!("\"!\" richiama la cronologia, in certe shell anche fra apici: scrivi \\! fuori dagli apici, per esempio 'a'\\!'b'")),
+    }
 }
 async fn tool(app: &'static App, token: &str, client: &str, access: Access, name: &str, a: &Value) -> R {
     let arg = |k: &str, min: usize, max: usize| -> R { let t = match &a[k] { Value::Null if min == 0 => "", Value::String(t) => t, _ => return Err(format!("Parametro {k} mancante o sbagliato")) }; if (min..=max).contains(&t.chars().count()) { Ok(t.into()) } else { Err(format!("Parametro {k}: lunghezza non ammessa")) } };
@@ -140,30 +146,31 @@ async fn tool(app: &'static App, token: &str, client: &str, access: Access, name
         }
         "read_terminal" => {
             let n = match &a["lines"] { Value::Null => 80, v => v.as_u64().filter(|n| (1..=1000).contains(n)).ok_or("Parametro lines: da 1 a 1000")? } as usize; let t = visible(app, &arg("session_id", 1, 200)?)?; app.send("main", "ai-seen", json!(t.id));
-            app.audit.add(json!({ "client": client, "host": t.host, "action": "lettura terminale", "outcome": format!("{n} righe") })); let x = clip(&redact(&t.mirror.as_ref().map_or_else(String::new, |m| m.lock().unwrap().main.tail(n)))); Ok(if x.is_empty() { "(terminale vuoto)".into() } else { x })
+            app.audit.add(json!({ "client": client, "host": t.host, "action": "lettura terminale", "outcome": format!("{n} righe") })); // Prima si nasconde, poi si taglia: con poche righe resterebbe fuori quella da cui si riconosce una chiave.
+            let all = redact(&t.mirror.as_ref().map_or_else(String::new, |m| m.lock().unwrap().main.tail(usize::MAX))); let l: Vec<&str> = all.split('\n').collect(); let x = clip(&l[l.len().saturating_sub(n)..].join("\n")); Ok(if x.is_empty() { "(terminale vuoto)".into() } else { x })
         }
         "read_status" => {
-            let t = visible(app, &arg("session_id", 1, 200)?)?;
+            let t = visible(app, &arg("session_id", 1, 200)?)?; app.send("main", "ai-seen", json!(t.id));
             let v = t.mons.status().ok_or("Nessuna metrica recente nel monitor di Plancia")?;
             app.audit.add(json!({ "client": client, "host": t.host, "action": "lettura metriche" }));
             Ok(v.to_string())
         }
         "propose_command" => {
-            let t = visible(app, &arg("session_id", 1, 200)?)?; let (command, reason, rollback) = (arg("command", 1, 8000)?.trim().to_string(), arg("reason", 1, 600)?, arg("rollback", 0, 600)?);
+            let t = visible(app, &arg("session_id", 1, 200)?)?; let (command, reason, rollback) = (arg("command", 1, WHOLE)?.trim().to_string(), arg("reason", 1, 600)?, arg("rollback", 0, 600)?);
             validate_command(&command)?;
             if [&reason, &rollback].iter().any(|t| hidden(t)) { return Err("Il testo contiene caratteri invisibili o di controllo: riscrivilo in testo semplice".into()) }
             let risk = classify(&command);
             if risk == "pericoloso" && rollback.trim().chars().count() < 8 { return Err("Comando rischioso: proponi prima un backup o uno snapshot, poi ripeti indicando in \"rollback\" come tornare indietro".into()) }
             let id = uuid::Uuid::new_v4().to_string(); let p = json!({ "id": id, "tabId": t.id, "tabName": t.name, "client": client, "command": command, "reason": reason, "rollback": rollback, "risk": risk, "at": vault::now(), "place": mirror::place(&t) });
             queue(app, token, p)?;
-            app.audit.add(json!({ "client": client, "host": t.host, "action": "proposta", "command": redact(&command), "reason": redact(&reason), "risk": risk, "rollback": redact(&rollback) })); notify(app); app.call_user(); wait(app, token, &id).await
+            app.audit.add(json!({ "client": client, "host": t.host, "action": "proposta", "command": logged(&command), "reason": logged(&reason), "risk": risk, "rollback": logged(&rollback) })); notify(app); app.call_user(); wait(app, token, &id).await
         }
         "open_session" => {
             let (name, reason) = (arg("name", 1, 200)?.trim().to_string(), arg("reason", 1, 600)?); if hidden(&name) || hidden(&reason) { return Err("Il testo contiene caratteri invisibili o di controllo: riscrivilo in testo semplice".into()) } if app.store.status() != "aperto" { return Err("Plancia è bloccata: l'utente deve inserire la password principale".into()) }
             let low = name.to_lowercase(); let l: Vec<Value> = app.store.items("session").into_iter().filter(|x| x["kind"] == "ssh").collect(); let by = |k: &str| l.iter().filter(|x| s(x, k).to_lowercase() == low).collect::<Vec<_>>(); let found = Some(by("name")).filter(|f| !f.is_empty()).unwrap_or_else(|| by("host"));
             let x = match found[..] { [x] => x, [] => return Err("Nessun server SSH salvato si chiama così: chiedi all'utente il nome esatto".into()), _ => return Err("Più server hanno questo nome: chiedi all'utente di aprire lui quello giusto e di accendere l'interruttore AI".into()) };
             let id = uuid::Uuid::new_v4().to_string(); let host = format!("{}@{}", if s(x, "user").is_empty() { "?" } else { s(x, "user") }, s(x, "host")); queue(app, token, json!({ "id": id, "tabId": "", "tabName": x["name"], "client": client, "open": x["id"], "place": host, "command": "", "reason": reason, "rollback": "", "risk": "modifica", "at": vault::now() }))?;
-            app.audit.add(json!({ "client": client, "host": host, "action": "chiede di aprire", "reason": redact(&reason) })); notify(app); app.call_user(); wait(app, token, &id).await
+            app.audit.add(json!({ "client": client, "host": host, "action": "chiede di aprire", "reason": logged(&reason) })); notify(app); app.call_user(); wait(app, token, &id).await
         }
         "wait_command" => wait(app, token, &arg("proposal_id", 1, 200)?).await, _ => Err("Strumento sconosciuto".into()),
     }
@@ -211,20 +218,25 @@ fn without(out: &str, command: &str) -> String {
 pub async fn decide(app: &'static App, id: &str, d: &Value) -> Result<(), String> {
     let gone = || tr!("Questa proposta non è più valida"); let p = app.ai.list.lock().unwrap().iter().find(|x| x.p["id"] == id && x.step == Step::Waiting).map(|x| x.p.clone()).ok_or_else(gone)?;
     if let Some(session) = p["open"].as_str() {
-        let log = |a: &str| app.audit.add(json!({ "client": p["client"], "host": p["place"], "action": a, "reason": redact(s(&p, "reason")) }));
+        let log = |a: &str| app.audit.add(json!({ "client": p["client"], "host": p["place"], "action": a, "reason": logged(s(&p, "reason")) }));
         if d["approve"] != true { log("rifiutato"); let note = redact(s(d, "note")); settle(app, |x| x.p["id"] == id, &format!("RIFIUTATO dall'utente.{}", if note.is_empty() { String::new() } else { format!(" Nota: {note}") })); return Ok(()) }
         let tab = uuid::Uuid::new_v4().to_string(); { let mut l = app.ai.list.lock().unwrap(); let x = l.iter_mut().find(|x| x.p["id"] == id && x.step == Step::Waiting).ok_or_else(gone)?; x.step = Step::Running; x.tab = tab.clone() }
         log("apertura approvata"); notify(app); app.send("main", "ai-open", json!({ "session": session, "tab": tab })); return Ok(())
     }
     let t = visible(app, s(&p, "tabId"))?;
-    let log = |action: &str, command: &str, risk: &str, outcome: Value| app.audit.add(json!({ "client": p["client"], "host": t.host, "reason": redact(s(&p, "reason")), "rollback": redact(s(&p, "rollback")), "action": action, "command": redact(command), "risk": risk, "outcome": outcome }));
+    let log = |action: &str, command: &str, risk: &str, outcome: Value| app.audit.add(json!({ "client": p["client"], "host": t.host, "reason": logged(s(&p, "reason")), "rollback": logged(s(&p, "rollback")), "action": action, "command": logged(command), "risk": risk, "outcome": outcome }));
     if d["approve"] != true { let note = redact(s(d, "note")); log("rifiutato", s(&p, "command"), s(&p, "risk"), if note.is_empty() { Value::Null } else { json!(note.clone()) }); settle(app, |x| x.p["id"] == id, &format!("RIFIUTATO dall'utente.{}", if note.is_empty() { String::new() } else { format!(" Nota: {note}") })); return Ok(()) }
     let command = s(d, "command").trim(); validate_command(command)?; let risk = classify(command); if risk == "pericoloso" && d["backup"] != true { return Err(tr!("Comando rischioso: conferma prima di avere un backup o uno snapshot")) }
     // Fra la lettura e il sì il terminale può essere passato a un altro utente o a un'altra macchina.
     if s(d, "place") != mirror::place(&t) { replace(app, &t); return Err(tr!("Il terminale è cambiato mentre leggevi: controlla dove partirà il comando e conferma di nuovo")) }
     // Se non parte, la proposta resta in attesa e l'utente può riprovare.
     { let mut l = app.ai.list.lock().unwrap(); let x = l.iter_mut().find(|x| x.p["id"] == id && x.step == Step::Waiting).ok_or_else(gone)?; x.step = Step::Running }
-    let prompt = match mirror::begin(&t, command) { Ok(p) => p, Err(e) => { if let Some(x) = app.ai.list.lock().unwrap().iter_mut().find(|x| x.p["id"] == id) { x.step = Step::Waiting } return Err(e) } }; notify(app);
+    let back = || if let Some(x) = app.ai.list.lock().unwrap().iter_mut().find(|x| x.p["id"] == id && x.step == Step::Running) { x.step = Step::Waiting };
+    // Il posto si ricontrolla su un prompt appena scritto dalla shell: quello di prima poteva essere un disegno.
+    if let Err(e) = mirror::fresh(&t).await { back(); return Err(e) }
+    if !t.ai.load(SeqCst) { back(); drop_tab(app, &t.id); return Err(gone()) }
+    if s(d, "place") != mirror::place(&t) { back(); replace(app, &t); return Err(tr!("Il terminale è cambiato mentre leggevi: controlla dove partirà il comando e conferma di nuovo")) }
+    let prompt = match mirror::begin(&t, command) { Ok(p) => p, Err(e) => { back(); return Err(e) } }; notify(app);
     let (out, end) = mirror::finish(&t, prompt, Duration::from_secs(40)).await; t.used.store(vault::now(), SeqCst); replace(app, &t); let same = command == s(&p, "command");
     log(if same { "eseguito" } else { "eseguito (modificato dall'utente)" }, command, risk, json!(if end { "terminato" } else { "ancora in corso dopo 40 s" }));
     // Spenta mentre il comando girava: quello che è uscito resta all'utente.
@@ -233,8 +245,16 @@ pub async fn decide(app: &'static App, id: &str, d: &Value) -> Result<(), String
 }
 
 // ---------- avvio ----------
-/// Qui dentro l'AI lavora sui server con gli strumenti di Plancia, e ogni comando lo approva l'utente. Sul PC non deve poter eseguire programmi né scrivere file: aggirerebbe la conferma e arriverebbe al registro.
-const NO_LOCAL: &str = "Bash,PowerShell,Monitor,Edit,Write,NotebookEdit,WebFetch,Agent,Task,Workflow";
+/// Qui dentro l'AI lavora sui server con gli strumenti di Plancia, e ogni comando lo approva l'utente. Sul PC non deve poter eseguire programmi, leggere o scrivere file, né parlare con altre sessioni AI: aggirerebbe la conferma e il registro.
+/// Vale l'elenco di quelli ammessi: uno strumento nuovo di Claude Code resta fuori da solo.
+const ONLY: &str = "ToolSearch,AskUserQuestion,TodoWrite";
+/// Gli stessi divieti per nome, se un'impostazione dell'utente ne riaccendesse uno.
+const NO_LOCAL: &str = "Bash,PowerShell,Monitor,Read,Glob,Grep,LSP,Edit,Write,NotebookEdit,WebFetch,Agent,Task,Workflow,SendMessage,ListAgents,Skill,CronCreate,RemoteTrigger,EnterWorktree";
+fn codex_config() -> String { let dir = std::env::var_os("CODEX_HOME").filter(|d| !d.is_empty()).map_or_else(|| Path::new(&term::home()).join(".codex"), PathBuf::from); std::fs::read_to_string(dir.join("config.toml")).unwrap_or_default() }
+/// I server MCP che l'utente ha già in Codex. Codex non ha un'opzione per ignorarli tutti: si spengono per nome, solo qui dentro.
+fn others(conf: &str) -> std::collections::BTreeSet<String> {
+    conf.lines().filter_map(|l| { let n = l.trim().strip_prefix('[')?.trim_start().strip_prefix("mcp_servers")?.trim_start().strip_prefix('.')?.trim_start().split([']', '.']).next()?.trim().trim_matches(['"', '\'']); (!n.is_empty() && n != "plancia" && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')).then(|| n.to_string()) }).collect()
+}
 pub fn find(cmd: &str) -> Option<PathBuf> {
     let c = Path::new(cmd); if c.is_absolute() { return c.is_file().then(|| c.into()) } let ext: Vec<String> = if cfg!(windows) && c.extension().is_none() { std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT".into()).split(';').map(String::from).collect() } else { vec![String::new()] };
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect(); dirs.push(Path::new(&term::home()).join(".local").join("bin")); if cfg!(windows) && let Some(a) = std::env::var_os("APPDATA") { dirs.push(Path::new(&a).join("npm")) }
@@ -254,13 +274,14 @@ pub async fn open(app: &'static App, id: String, which: &str, cols: u16, rows: u
     if claude {
         // Il gettone resta nell'ambiente del processo: su disco finisce solo il suo nome.
         let cfg = app.dir.join("claude-mcp.json"); std::fs::write(&cfg, json!({ "mcpServers": { "plancia": { "type": "http", "url": url, "headers": { "Authorization": "Bearer ${PLANCIA_TOKEN}" } } } }).to_string()).map_err(|e| e.to_string())?;
-        args.extend(["--mcp-config".into(), cfg.to_string_lossy().into(), "--disallowedTools".into(), NO_LOCAL.into(), "--allowedTools".into(), ["list_sessions", "read_terminal", "open_session", "propose_command", "wait_command"].map(|t| format!("mcp__plancia__{t}")).join(",")])
-    } else { for v in [format!("mcp_servers.plancia.url={url}"), "mcp_servers.plancia.bearer_token_env_var=PLANCIA_TOKEN".into(), "mcp_servers.plancia.tool_timeout_sec=120".into(), "mcp_servers.plancia.default_tools_approval_mode=approve".into(), "features.shell_tool=false".into(), "sandbox_mode=read-only".into(), "shell_environment_policy.inherit=core".into()] { args.extend(["-c".into(), v]) } }
+        args.extend(["--mcp-config".into(), cfg.to_string_lossy().into(), /* Gli altri server MCP dell'utente (SSH, browser…) agirebbero senza passare dalla scheda di conferma. */ "--strict-mcp-config".into(), "--tools".into(), ONLY.into(), "--disallowedTools".into(), NO_LOCAL.into(), "--allowedTools".into(), ["list_sessions", "read_terminal", "open_session", "propose_command", "wait_command"].map(|t| format!("mcp__plancia__{t}")).join(",")])
+    } else { for v in [format!("mcp_servers.plancia.url={url}"), "mcp_servers.plancia.bearer_token_env_var=PLANCIA_TOKEN".into(), "mcp_servers.plancia.tool_timeout_sec=120".into(), "mcp_servers.plancia.default_tools_approval_mode=approve".into(), "features.shell_tool=false".into(), "sandbox_mode=read-only".into(), "shell_environment_policy.inherit=core".into()].into_iter().chain(others(&codex_config()).into_iter().map(|n| format!("mcp_servers.{n}.enabled=false"))) { args.extend(["-c".into(), v]) } }
     let argv = shell(&file, args)?; admit(app, token.clone(), name, Source::BuiltIn); let t = token.clone(); let r = term::open_pty(app, id, name, "agent", &argv, &dir.to_string_lossy(), &[("PLANCIA_TOKEN", &token)], cols, rows, move || revoke(app, &t)); if r.is_err() { revoke(app, &token) } r
 }
 
 #[cfg(test)]
 mod tests { use super::*; #[test] fn taglio() { let t = "è".repeat(20000); let c = clip(&t); assert!(c.contains("tolti 4000") && c.chars().count() < 16100); assert_eq!(clip("x"), "x") }
+    #[test] fn altri_server() { assert_eq!(others("[mcp_servers.pve-local]\ncommand='x'\n[mcp_servers.pve-local.env]\n[ mcp_servers.\"due\" ]\n[mcp_servers.plancia]\n[profiles.x]\n").into_iter().collect::<Vec<_>>(), ["due", "pve-local"]) }
     #[test] fn comando_modificato() { assert_eq!(without("u@m:~$ mysql -psegreta\nok", "mysql -psegreta"), "ok"); assert_eq!(without("u@m:~$ uno\nmysql -px\nA\nu@m:~$ mysql -px\nB", "uno\nmysql -px"), "A\nB"); assert_eq!(without("", "x"), "") } }
 
 #[cfg(test)]
@@ -271,7 +292,8 @@ mod access_tests {
         assert!(validate_command("").is_err());
         assert!(validate_command("echo \t ok").is_err());
         assert!(validate_command(r#"echo "unfinished"#).is_err());
-        assert!(validate_command(r#"echo "ciao!""#).is_ok());
+        assert!(validate_command("echo ciao!").is_ok());
+        for c in ["echo 'è; touch x'", "echo a # ; touch x", "echo 'x!y'", &"x".repeat(1001)] { assert!(validate_command(c).is_err(), "{c}") }
     }
     #[test]
     fn external_permissions_are_read_only() {

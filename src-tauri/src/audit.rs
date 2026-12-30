@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{io::Write, path::{Path, PathBuf}, sync::Mutex};
 
-struct Inner { last: String, count: usize, key: Option<Vec<u8>>, mark: Option<(usize, String)>, /** Da questa riga in poi la firma è obbligatoria. */ from: Option<usize>, /** Quante righe all'inizio nessuno può garantire: il loro sigillo è sparito. */ lost: usize, /** Righe nate prima di avere la chiave (archivio ancora bloccato): aspettano la firma. */ early: Vec<Map<String, Value>>, fresh: bool, /** Righe che il disco non ha ancora accettato: restano qui e si riprova. */ waiting: Vec<String> }
+struct Inner { last: String, count: usize, key: Option<Vec<u8>>, mark: Option<(usize, String)>, /** Da questa riga in poi la firma è obbligatoria. */ from: Option<usize>, /** Il file non arrivava al punto salvato: quel punto non si sposta più, o la riga dopo farebbe sembrare tutto in ordine. */ cut: bool, /** Quante righe all'inizio nessuno può garantire: il loro sigillo è sparito. */ lost: usize, /** Righe nate prima di avere la chiave (archivio ancora bloccato): aspettano la firma. */ early: Vec<Map<String, Value>>, fresh: bool, /** Righe che il disco non ha ancora accettato: restano qui e si riprova. */ waiting: Vec<String> }
 impl Inner {
     /// Aggiunge al file le righe in attesa. Una scritta a metà si toglie, così il file resta leggibile.
     fn flush(&mut self, file: &Path) -> bool {
@@ -17,7 +17,7 @@ impl Inner {
     /// Firma la riga e la mette in catena. L'impronta copre anche la firma: toglierla rompe la catena.
     fn push(&mut self, mut r: Map<String, Value>, file: &Path) {
         let Some(key) = &self.key else { self.early.push(r); self.fresh = true; return }; r.insert("v".into(), json!(2)); r.insert("prev".into(), json!(self.last)); let mac = sign(key, &digest(&r)); r.insert("mac".into(), json!(mac)); let hash = digest(&r); r.insert("hash".into(), json!(hash));
-        self.waiting.push(serde_json::to_string(&r).unwrap() + "\n"); self.last = hash; self.count += 1; self.mark = Some((self.count, self.last.clone())); self.fresh = true; self.flush(file);
+        self.waiting.push(serde_json::to_string(&r).unwrap() + "\n"); self.last = hash; self.count += 1; if !self.cut { self.mark = Some((self.count, self.last.clone())) } self.fresh = true; self.flush(file);
     }
 }
 pub struct Audit { file: PathBuf, i: Mutex<Inner> }
@@ -29,7 +29,7 @@ fn sign(key: &[u8], hash: &str) -> String { let mut m = Hmac::<Sha256>::new_from
 fn zero() -> String { "0".repeat(64) }
 fn read(f: &Path) -> Vec<Value> { std::fs::read_to_string(f).unwrap_or_default().split('\n').filter(|l| !l.is_empty()).map(|l| serde_json::from_str(l).ok().filter(Value::is_object).unwrap_or_else(|| json!({ "at": "", "client": "", "host": "", "action": "riga illeggibile", "prev": "", "hash": "" }))).collect() }
 impl Audit {
-    pub fn new(dir: &Path) -> Self { let file = dir.join("registro-ai.jsonl"); let r = read(&file); Self { i: Mutex::new(Inner { last: r.last().map_or_else(zero, |x| s(x, "hash").into()), count: r.len(), key: None, mark: None, from: None, lost: 0, early: vec![], fresh: false, waiting: vec![] }), file } }
+    pub fn new(dir: &Path) -> Self { let file = dir.join("registro-ai.jsonl"); let r = read(&file); Self { i: Mutex::new(Inner { last: r.last().map_or_else(zero, |x| s(x, "hash").into()), count: r.len(), key: None, mark: None, from: None, cut: false, lost: 0, early: vec![], fresh: false, waiting: vec![] }), file } }
     /// Tutte le righe, comprese quelle non ancora su disco.
     pub fn rows(&self) -> Vec<Value> { let i = self.i.lock().unwrap(); let mut l = self.all(&i); l.extend(i.early.iter().cloned().map(Value::Object)); l }
     fn all(&self, i: &Inner) -> Vec<Value> { let mut l = read(&self.file); l.extend(i.waiting.iter().filter_map(|x| serde_json::from_str(x).ok())); l }
@@ -43,7 +43,7 @@ impl Audit {
     }
     /// La chiave è arrivata: da adesso le righe si firmano, comprese quelle in attesa.
     fn adopt(&self, key: Vec<u8>, mark: (usize, String), from: usize, lost: usize) {
-        let mut i = self.i.lock().unwrap(); if i.key.as_ref() == Some(&key) { return } i.key = Some(key); i.mark = Some(mark); i.from = Some(from); i.lost = lost; for r in std::mem::take(&mut i.early) { i.push(r, &self.file) }
+        let mut i = self.i.lock().unwrap(); if i.key.as_ref() == Some(&key) { return } let rows = self.all(&i); i.cut = mark.0 > rows.len() || mark.0 > 0 && s(&rows[mark.0 - 1], "hash") != mark.1; i.key = Some(key); i.mark = Some(mark); i.from = Some(from); i.lost = lost; for r in std::mem::take(&mut i.early) { i.push(r, &self.file) }
     }
     /// Indice della prima riga alterata o mancante, -1 se il registro è integro.
     pub fn verify(&self) -> i64 {
@@ -104,7 +104,9 @@ mod tests { use super::*;
         assert_eq!((again(3), again(1), again(0)), (-1, -1, -1));
         for v2 in [false, true] { for count in [3, 1, 0] { forge(&a.file, v2, |n, r| if n == 2 { r.insert("action".into(), json!("altro")); }); assert!(again(count) >= 0, "{v2} {count}"); std::fs::write(&a.file, &good).unwrap() } }
         // Solo la firma tolta, o l'ultima riga tolta.
-        let mut l: Vec<_> = read(&a.file).into_iter().map(|r| r.as_object().unwrap().clone()).collect(); l[2].shift_remove("mac"); put(&a.file, &l); assert_eq!(again(0), 2); l.pop(); put(&a.file, &l); assert_eq!((again(3), a.verify()), (2, 2)); std::fs::remove_dir_all(d).unwrap()
+        let mut l: Vec<_> = read(&a.file).into_iter().map(|r| r.as_object().unwrap().clone()).collect(); l[2].shift_remove("mac"); put(&a.file, &l); assert_eq!(again(0), 2); l.pop(); put(&a.file, &l); assert_eq!((again(3), a.verify()), (2, 2));
+        // Anche dopo altre righe, o con il file sparito, il taglio si deve continuare a vedere.
+        let last = s(&serde_json::from_slice::<Value>(good.split(|b| *b == b'\n').nth(2).unwrap()).unwrap(), "hash").to_string(); for gone in [false, true] { if gone { std::fs::remove_file(&a.file).unwrap() } let b = Audit::new(&d); b.adopt(vec![7; 32], (3, last.clone()), 0, 0); for x in ["q", "r", "t", "u"] { b.add(json!({ "action": x })); assert!(b.verify() >= 0, "{gone} {x}") } } std::fs::remove_dir_all(d).unwrap()
     }
     /// Un registro scritto dalla 0.7.2: righe senza firma, poi firmate alla vecchia maniera, poi nuove.
     #[test] fn righe_di_prima() {

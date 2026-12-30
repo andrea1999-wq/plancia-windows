@@ -5,7 +5,7 @@ use plancia_motore::{drive, i18n, risk, store, tr, vault, vpnconf};
 use app::{App, Q, defaults, invalid, test};
 use serde_json::{Value, json};
 use tokio_rustls::rustls;
-use risk::{classify, hidden, redact};
+use risk::{classify, hidden};
 use ssh::s;
 use std::{collections::BTreeSet, path::{Path, PathBuf}, sync::{OnceLock, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
 use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -285,8 +285,8 @@ fn multi(ids: &Value, command: &str, backup: bool, run: &str) -> R {
     let ids: BTreeSet<&str> = ids.as_array().into_iter().flatten().filter_map(Value::as_str).collect(); let list: Vec<_> = ids.into_iter().filter_map(tab).filter(|t| t.kind == "ssh" && t.alive.load(SeqCst)).collect(); if list.is_empty() { return Err(tr!("Scegli almeno un server")) }
     let run = if (1..=64).contains(&run.len()) { run.into() } else { new_id() }; let n = list.len();
     for t in list {
-        a.audit.add(json!({ "client": "utente", "host": t.host, "action": format!("invio a {n} server"), "command": redact(&command), "risk": risk })); let (run, id) = (run.clone(), t.id.clone()); let tell = move |state: &str, out: &str| a.send("main", "multi", json!({ "run": run, "tabId": id, "state": state, "output": out })); tell("corso", "");
-        match mirror::begin(&t, &command) { Err(e) => tell("errore", &e), Ok(p) => { tokio::spawn(async move { let (o, end) = mirror::finish(&t, p, Duration::from_secs(300)).await; let o = o.split_once('\n').map_or("", |x| x.1); let cut = o.char_indices().rev().nth(19999).map_or(0, |x| x.0); tell(if end { "fatto" } else { "lungo" }, &o[cut..]) }); } }
+        a.audit.add(json!({ "client": "utente", "host": t.host, "action": format!("invio a {n} server"), "command": risk::logged(&command), "risk": risk })); let (run, id) = (run.clone(), t.id.clone()); let tell = move |state: &str, out: &str| a.send("main", "multi", json!({ "run": run, "tabId": id, "state": state, "output": out })); tell("corso", "");
+        let command = command.clone(); tokio::spawn(async move { if let Err(e) = mirror::fresh(&t).await { return tell("errore", &e) } match mirror::begin(&t, &command) { Err(e) => tell("errore", &e), Ok(p) => { let (o, end) = mirror::finish(&t, p, Duration::from_secs(300)).await; let o = o.split_once('\n').map_or("", |x| x.1); let cut = o.char_indices().rev().nth(19999).map_or(0, |x| x.0); tell(if end { "fatto" } else { "lungo" }, &o[cut..]) } } });
     }
     Ok(json!(run))
 }

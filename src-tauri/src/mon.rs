@@ -2,7 +2,7 @@
 use crate::{app::App, ssh::Link, term::Tab};
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use russh::ChannelMsg;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{collections::HashMap, sync::{Arc, Mutex}, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -69,7 +69,8 @@ impl Drop for Shut { fn drop(&mut self) { if let Some(w) = self.0.take() { tauri
 async fn follow(link: &std::sync::Weak<Link>, cmd: &str, stdin: Option<String>, what: What, show: &(impl Fn(Value) + Sync)) -> End {
     let Some(ch) = ({ let h = link.upgrade().map(|l| l.h.clone()); match h { Some(h) => h.channel_open_session().await.ok(), None => None } }) else { return End::Done };
     let (mut r, w) = ch.split(); let w = Shut(Some(w)); let o = w.0.as_ref().unwrap(); if o.exec(false, cmd).await.is_err() { return End::Done }
-    if let Some(t) = stdin { let _ = o.data_bytes(t.into_bytes()).await; let _ = o.eof().await; }
+    // Solo il comando per Windows risponde in JSON: dagli altri server quelle righe non si ascoltano.
+    let script = stdin.is_none(); if let Some(t) = stdin { let _ = o.data_bytes(t.into_bytes()).await; let _ = o.eof().await; }
     let (mut buf, mut p, mut seen) = (Vec::<u8>::new(), Reader::default(), false);
     loop {
         // La prima risposta può tardare (PowerShell, dischi lenti); poi arriva ogni pochi secondi.
@@ -79,7 +80,8 @@ async fn follow(link: &std::sync::Weak<Link>, cmd: &str, stdin: Option<String>, 
         while let Some(i) = buf.iter().position(|&b| b == b'\n') {
             let l = String::from_utf8_lossy(&buf[..i]).trim_end_matches('\r').to_string(); buf.drain(..=i);
             match &*l { "@@win" => return End::Windows, "@@no" => return End::Done, "@@again" => return End::Again, _ => {} }
-            if let Some(j) = l.strip_prefix("@@w") { if let Ok(v) = serde_json::from_str::<Value>(j) { seen = true; show(from_windows(v)) } }
+            if let Some(j) = l.strip_prefix("@@w") { if script && let Some(v) = serde_json::from_str::<Value>(j).ok().and_then(from_windows) { seen = true; show(v) } }
+            else if l.len() > 8192 {}
             else if let Some(v) = p.line(&l, what) { seen = true; show(v) }
         }
     }
@@ -88,7 +90,9 @@ async fn follow(link: &std::sync::Weak<Link>, cmd: &str, stdin: Option<String>, 
 /// Uscita dello script, riga per riga. Percentuali e velocità nascono dal confronto con la lettura prima.
 #[derive(Default)] struct Reader { on: bool, info: HashMap<String, String>, part: String, rows: HashMap<String, Vec<String>>, was: Was, keep: HashMap<&'static str, Value> }
 #[derive(Default)] struct Was { up: f64, cpu: Vec<(f64, f64)>, net: HashMap<String, (f64, f64)>, io: (f64, f64), proc: HashMap<u64, f64> }
-fn n(t: Option<&&str>) -> f64 { t.and_then(|x| x.parse().ok()).unwrap_or(0.0) }
+fn n(t: Option<&&str>) -> f64 { t.and_then(|x| x.parse().ok()).filter(|x: &f64| x.is_finite()).unwrap_or(0.0) }
+/// Righe tenute per ogni parte di una lettura: il server non deve poter riempire la memoria.
+const ROWS: usize = 20_000;
 fn one(x: f64) -> f64 { (x * 10.0).round() / 10.0 }
 const REAL: [&str; 14] = ["ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "ntfs", "ntfs3", "fuseblk", "f2fs", "exfat", "bcachefs", "jfs", "reiserfs"];
 /// Schede di rete di container e macchine virtuali: contarle insieme a quella vera raddoppierebbe il traffico.
@@ -98,8 +102,8 @@ impl Reader {
         match l {
             "@@info" => { self.on = true; self.part = "info".into() } _ if !self.on => {}
             "@@tick" => { self.rows.clear(); self.part.clear() } "@@end" => return if w == What::Base { self.base() } else { self.detail() },
-            _ if self.part == "info" => { if let Some((k, v)) = l.split_once('=') { self.info.insert(k.into(), v.trim().into()); } }
-            _ => match l.strip_prefix('@') { Some(x) => { let (k, v) = x.split_once(' ').unwrap_or((x, "")); self.part = k.into(); let e = self.rows.entry(k.into()).or_default(); if !v.is_empty() { e.push(v.into()) } } None => if let Some(v) = self.rows.get_mut(&self.part) { v.push(l.into()) } },
+            _ if self.part == "info" => { if let Some((k, v)) = l.split_once('=') && self.info.len() < 64 { self.info.insert(k.into(), clean(v)); } }
+            _ => match l.strip_prefix('@') { Some(x) if self.rows.len() < 64 || self.rows.contains_key(x.split(' ').next().unwrap_or("")) => { let (k, v) = x.split_once(' ').unwrap_or((x, "")); self.part = k.into(); let e = self.rows.entry(k.into()).or_default(); if !v.is_empty() && e.len() < ROWS { e.push(v.into()) } } Some(_) => {} None => if let Some(v) = self.rows.get_mut(&self.part) && v.len() < ROWS { v.push(l.into()) } },
         } None
     }
     fn rows(&self, k: &str) -> impl Iterator<Item = Vec<&str>> { self.rows.get(k).into_iter().flatten().map(|l| l.split_whitespace().collect()) }
@@ -142,11 +146,19 @@ fn hot(l: &[Value]) -> Value {
     let cpu = |x: &&Value| { let k = x["name"].as_str().unwrap_or("").to_lowercase(); ["coretemp", "k10temp", "zenpower", "x86_pkg_temp"].contains(&&*k) || k.contains("cpu") || k.contains("soc") }; let top = |v: Vec<&Value>| v.into_iter().max_by(|a, b| a["c"].as_f64().unwrap_or(0.0).total_cmp(&b["c"].as_f64().unwrap_or(0.0))).cloned();
     top(l.iter().filter(cpu).collect()).or_else(|| top(l.iter().collect())).map_or(Value::Null, |x| x["c"].clone())
 }
-/// PowerShell manda già percentuali e velocità; numeri mancanti o scritti come testo diventano numeri.
-fn from_windows(mut v: Value) -> Value {
-    fn fix(v: &mut Value, key: &str) { match v { Value::Object(o) => for (k, x) in o.iter_mut() { fix(x, k) }, Value::Array(a) => for x in a { fix(x, key) }, Value::String(t) if !["name", "host", "os", "kernel", "model", "mount", "type", "label"].contains(&key) => *v = json!(t.parse::<f64>().unwrap_or(0.0)), Value::Null if !["disks", "temps", "nets", "top", "big", "per"].contains(&key) => *v = json!(0), _ => {} } }
-    fix(&mut v, ""); let o = v.as_object_mut().map(std::mem::take).unwrap_or_default(); let mut o: Map<String, Value> = o; for k in ["disks", "temps", "nets", "top", "big", "per"] { let x = o.get_mut(k).map(Value::take).unwrap_or(Value::Null); o.insert(k.into(), match x { Value::Array(a) => a.into(), Value::Null => json!([]), x => json!([x]) }); }
-    let nets = o["nets"].as_array().cloned().unwrap_or_default(); o.insert("net".into(), main_net(&nets, None)); let t = hot(o["temps"].as_array().map_or(&[], |x| x)); o.insert("temp".into(), t); o.insert("windows".into(), json!(true)); Value::Object(o)
+/// Un testo scritto dal server, da mostrare: una riga, senza caratteri nascosti, corto.
+fn clean(t: &str) -> String { t.trim().chars().filter(|c| !crate::risk::hidden(&c.to_string())).take(200).collect() }
+/// PowerShell manda già percentuali e velocità. La forma la decide Plancia, non il server: l'interfaccia riceve sempre tutti i campi, del tipo giusto e in numero limitato, qualunque cosa arrivi.
+fn from_windows(v: Value) -> Option<Value> {
+    if !v["mem"].is_object() { return None }
+    let num = |v: &Value, k: &str| v[k].as_f64().or_else(|| v[k].as_str().and_then(|t| t.trim().parse().ok())).filter(|x| x.is_finite()).unwrap_or(0.0).max(0.0); let txt = |v: &Value, k: &str| clean(v[k].as_str().unwrap_or(""));
+    // Un elenco con un solo elemento PowerShell lo scrive senza parentesi.
+    let list = |k: &str, max: usize| -> Vec<Value> { match &v[k] { Value::Array(a) => a.iter().take(max).cloned().collect(), Value::Null => vec![], x => vec![x.clone()] } }; let rows = |k: &str, max: usize, f: &dyn Fn(&Value) -> Value| -> Vec<Value> { list(k, max).iter().filter(|x| x.is_object()).map(f).collect() };
+    let two = |k: &str, a: &str, b: &str| json!({ a: num(&v[k], a), b: num(&v[k], b) }); let procs = |k: &str| rows(k, 10, &|x| json!({ "pid": num(x, "pid"), "name": txt(x, "name"), "cpu": num(x, "cpu"), "rss": num(x, "rss") }));
+    let nets = rows("nets", 64, &|x| json!({ "name": txt(x, "name"), "rx": num(x, "rx"), "tx": num(x, "tx") })); let temps: Vec<Value> = rows("temps", 64, &|x| json!({ "name": txt(x, "name"), "label": txt(x, "label"), "c": num(x, "c"), "model": txt(x, "model") })).into_iter().filter(|x| x["c"].as_f64().is_some_and(|c| c > 0.0 && c < 150.0)).collect();
+    let per: Vec<f64> = list("per", 1024).iter().map(|x| num(&json!({ "x": x }), "x").min(100.0)).collect(); let disks = rows("disks", 64, &|x| json!({ "mount": txt(x, "mount"), "type": txt(x, "type"), "used": num(x, "used"), "total": num(x, "total") }));
+    Some(json!({ "host": txt(&v, "host"), "os": txt(&v, "os"), "kernel": txt(&v, "kernel"), "model": txt(&v, "model"), "up": num(&v, "up"), "cpu": num(&v, "cpu").min(100.0), "per": per, "mem": two("mem", "total", "used"), "swap": two("swap", "total", "used"), "net": main_net(&nets, None), "nets": nets, "io": two("io", "r", "w"),
+        "temp": hot(&temps), "temps": temps, "disks": disks, "top": procs("top"), "big": procs("big"), "windows": true }))
 }
 
 #[cfg(test)]
@@ -160,5 +172,5 @@ mod tests { use super::*;
     }
     #[test] fn processi() { let mut p = Reader::default(); feed(&mut p, "@@info\npage=4096\nhz=100\n@@tick\n@up 10.0 1\n@proc\n7 100 2 a (b) c\n8 0 9 x\n@@end", What::Detail); let v = feed(&mut p, "@@tick\n@up 14.0 1\n@proc\n7 300 2 a (b) c\n8 0 9 x\n@fail\nnginx.service\n@users 2\n@reboot\n@@end", What::Detail); assert_eq!((v["top"][0]["cpu"].as_f64(), v["top"][0]["name"].as_str(), v["big"][0]["pid"].as_u64(), v["failed"][0].as_str(), v["reboot"].as_bool(), v["users"].as_f64()), (Some(50.0), Some("a (b) c"), Some(8), Some("nginx.service"), Some(true), Some(2.0))); }
     #[test] fn a_capo() { let t = LINUX.replace('\r', ""); assert_eq!(linux(&t.replace('\n', "\r\n"), What::Base), linux(&t, What::Base)); assert!(!linux(LINUX, What::Detail).contains('\r')); }
-    #[test] fn windows_breve() { assert!(windows().len() < 8000, "cmd.exe si ferma a 8191: {}", windows().len()); let v = from_windows(json!({ "disks": { "mount": "C:", "total": "100" }, "temps": null, "cpu": "7", "nets": [{ "name": "e", "rx": "5", "tx": 1 }], "top": [], "big": [], "per": 7 })); assert_eq!((v["disks"][0]["total"].as_f64(), v["cpu"].as_f64(), v["net"]["rx"].as_f64(), v["per"][0].as_f64(), v["temp"].is_null()), (Some(100.0), Some(7.0), Some(5.0), Some(7.0), true)); }
+    #[test] fn windows_breve() { assert!(windows().len() < 8000, "cmd.exe si ferma a 8191: {}", windows().len()); for bad in [json!({}), json!([]), json!(1), json!({ "mem": 3 })] { assert!(from_windows(bad).is_none()) } let odd = from_windows(json!({ "mem": {}, "nets": [1, { "name": { "a": 1 }, "rx": "x" }], "top": "x", "temps": { "c": 1e9 }, "host": [], "per": [{}, "5"], "cpu": 1e300, "id": "altra", "none": true })).unwrap(); assert_eq!((&odd["mem"]["total"], odd["nets"].as_array().unwrap().len(), &odd["cpu"], &odd["host"], &odd["io"]["r"], &odd["temp"], &odd["id"], &odd["none"]), (&json!(0.0), 1, &json!(100.0), &json!(""), &json!(0.0), &Value::Null, &Value::Null, &Value::Null)); let v = from_windows(json!({ "mem": { "total": 5, "used": 1 }, "disks": { "mount": "C:", "total": "100" }, "temps": null, "cpu": "7", "nets": [{ "name": "e", "rx": "5", "tx": 1 }], "top": [], "big": [], "per": 7 })).unwrap(); assert_eq!((v["disks"][0]["total"].as_f64(), v["cpu"].as_f64(), v["net"]["rx"].as_f64(), v["per"][0].as_f64(), v["temp"].is_null()), (Some(100.0), Some(7.0), Some(5.0), Some(7.0), true)); }
 }

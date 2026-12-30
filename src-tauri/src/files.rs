@@ -134,8 +134,9 @@ pub async fn rename(r: &dyn Remote, a: &str, b: &str) -> E<()> { if r.stat(b).aw
 
 /// I nomi arrivano dal server: si puliscono, così non possono uscire dalla cartella scelta né essere non validi su Windows.
 pub fn safe_name(n: &str) -> String {
-    let mut c: String = n.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') || (c as u32) < 32 { '_' } else { c }).collect(); let t = c.trim_end_matches(['.', ' ']).len(); if t < c.len() { c.truncate(t); c.push('_') }
-    let stem = c.split('.').next().unwrap_or("").to_lowercase(); let device = matches!(&*stem, "con" | "prn" | "aux" | "nul") || stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.ends_with(|c: char| c.is_ascii_digit()); if c.is_empty() || device { format!("_{c}") } else { c }
+    // Il % diventerebbe una variabile di Windows (%AppData%) nella finestra di salvataggio.
+    let mut c: String = n.chars().map(|c| if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' | '%') || c.is_control() { '_' } else { c }).collect(); let t = c.trim_end_matches(['.', ' ']).len(); if t < c.len() { c.truncate(t); c.push('_') }
+    let stem = c.split('.').next().unwrap_or("").trim().to_lowercase(); let device = matches!(&*stem, "con" | "prn" | "aux" | "nul" | "clock$" | "conin$" | "conout$") || stem.strip_prefix("com").or(stem.strip_prefix("lpt")).is_some_and(|x| x.chars().count() == 1 && x.ends_with(|c: char| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'))); if c.is_empty() || device { format!("_{c}") } else { c }
 }
 
 /// Conta i byte che passano e lo dice all'interfaccia, al massimo dieci volte al secondo.
@@ -220,7 +221,7 @@ mod tests { use super::*;
     }
     #[tokio::test] async fn tetto() { let mut c = Cap(vec![], 10, "troppo".into()); copy(&mut &[1u8; 10][..], &mut c).await.unwrap(); assert_eq!(copy(&mut &[1u8; 1][..], &mut c).await, Err("troppo".into())); assert_eq!(c.0.len(), 10) }
     #[test] fn nomi() {
-        for (a, b) in [("../../x", ".._.._x"), ("a:b", "a_b"), ("con.txt", "_con.txt"), ("fine. ", "fine_"), ("..", "_"), ("", "_"), ("com1", "_com1"), ("comune", "comune")] { assert_eq!(safe_name(a), b, "{a}") }
+        for (a, b) in [("../../x", ".._.._x"), ("a:b", "a_b"), ("con.txt", "_con.txt"), ("fine. ", "fine_"), ("..", "_"), ("", "_"), ("com1", "_com1"), ("comune", "comune"), ("COM²", "_COM²"), ("nul .txt", "_nul .txt"), ("CLOCK$", "_CLOCK$"), ("%AppData%\\x", "_AppData__x")] { assert_eq!(safe_name(a), b, "{a}") }
         let mut l = vec!["file10", "File2", "a", "B"]; l.sort_by(|a, b| natural(a, b)); assert_eq!(l, ["a", "B", "File2", "file10"]); assert_eq!((join("/", "a"), join("/x/", "a"), base("/x/y/")), ("/a".into(), "/x/a".into(), "y"))
     }
 }
