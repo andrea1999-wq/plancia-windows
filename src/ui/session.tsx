@@ -6,6 +6,7 @@ import { close, Field, Modal } from './dialogs'
 import { Icon } from './icons'
 import { available, type Kind, kindOf } from './kinds'
 import { addTab, attempt, call, groupsOf, openSession, PublicSession, RDP_SIZES, tinted, toast, useUi } from './lib'
+import { StepCaEditor } from './stepca'
 import { importVpn, VPN_KIND } from './vpn'
 
 export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSession> }) {
@@ -22,7 +23,9 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
     }),
     [err, setErr] = useState(''),
     [ports, setPorts] = useState<string[]>([]),
-    [distros, setDistros] = useState<string[]>([])
+    [distros, setDistros] = useState<string[]>([]),
+    // Which step-ca entry is being changed: '' = a new one.
+    [stepCa, setStepCa] = useState<string | null>(null)
   const up = (p: any) => setF({ ...f, ...p }),
     txt = (k: string) => ({ value: f[k] ?? '', onInput: (e: any) => up({ [k]: e.currentTarget.value }) }),
     kind = f.kind as Kind,
@@ -32,6 +35,7 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
     folders = groupsOf(app!),
     key = f.auth === 'key' && ssh ? app!.keys.find(k => k.id === f.keyId) : undefined,
     certFile = key && app!.settings.certFiles?.[key.id],
+    [more, setMore] = useState(!!(s.legacy || s.x11 || s.noClip || s.tmux || s.mac || key?.stepCa)),
     K = kindOf(kind)
   const all = available(app!.platform),
     secret = is('s3') ? tr`Chiave segreta` : tr`Password`,
@@ -69,6 +73,21 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
       }}
     >{tr`Installalo`}</button>
   )
+  if (stepCa !== null) {
+    // A connection uses the VPN of the first bridge server, if it has one: only there may the CA answer.
+    let first = f
+    for (let i = 0; i < 5 && first.jumpId; i++) first = app!.sessions.find(x => x.id === first.jumpId) ?? {}
+    return (
+      <StepCaEditor
+        ca={app!.keys.find(k => k.id === stepCa)}
+        vpnId={first.vpnId || f.vpnId}
+        done={id => {
+          setStepCa(null)
+          if (id !== undefined) up(id ? { auth: 'key', keyId: id } : { auth: 'password', keyId: '' })
+        }}
+      />
+    )
+  }
   return (
     <Modal
       title={s.id ? tr`Modifica sessione` : tr`Nuova sessione`}
@@ -292,7 +311,7 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
           </div>
         </Field>
       )}
-      {key && (
+      {key && !key.stepCa && (
         <Field
           label={tr`Certificato (facoltativo)`}
           hint={
@@ -321,27 +340,29 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
           </div>
         </Field>
       )}
-      {f.auth !== 'agent' && !is('rsh', 'wsl', 'xdmcp', 'browser', 'seriale') && (
-        <Field
-          label={secret}
-          hint={
-            s.hasPassword && f.password === undefined
-              ? tr`Già salvata. Scrivi per cambiarla.`
-              : tr`Vuota = te la chiede ogni volta`
-          }
-        >
-          <div class="inline">
-            <input
-              type="password"
-              placeholder={s.hasPassword && f.password === undefined ? '••••••••' : ''}
-              {...txt('password')}
-            />
-            {s.hasPassword && f.password !== '' && (
-              <button class="btn" onClick={() => up({ password: '' })}>{tr`Dimentica`}</button>
-            )}
-          </div>
-        </Field>
-      )}
+      {f.auth !== 'agent' &&
+        (!key?.stepCa || s.hasPassword || f.password) &&
+        !is('rsh', 'wsl', 'xdmcp', 'browser', 'seriale') && (
+          <Field
+            label={secret}
+            hint={
+              s.hasPassword && f.password === undefined
+                ? tr`Già salvata. Scrivi per cambiarla.`
+                : tr`Vuota = te la chiede ogni volta`
+            }
+          >
+            <div class="inline">
+              <input
+                type="password"
+                placeholder={s.hasPassword && f.password === undefined ? '••••••••' : ''}
+                {...txt('password')}
+              />
+              {s.hasPassword && f.password !== '' && (
+                <button class="btn" onClick={() => up({ password: '' })}>{tr`Dimentica`}</button>
+              )}
+            </div>
+          </Field>
+        )}
       {rdp && (
         <Field label={tr`Risoluzione`}>
           <select value={f.size ?? ''} onChange={e => up({ size: e.currentTarget.value })}>
@@ -412,7 +433,7 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
         </Field>
       )}
       {(ssh || rdp || is('vnc')) && (
-        <details class="more" open={!!(s.legacy || s.x11 || s.noClip || s.tmux || s.mac)}>
+        <details class="more" open={more}>
           <summary>{tr`Altre opzioni`}</summary>
           {is('ssh') && (
             <>
@@ -473,6 +494,40 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
                   : tr`Solo per switch e apparati datati (SHA-1, CBC)`}
               </small>
             </label>
+          )}
+          {ssh && (
+            <Field
+              label={tr`Certificato da step-ca`}
+              hint={tr`Plancia chiede alla tua CA un certificato di breve durata ogni volta che serve.`}
+            >
+              <div class="inline">
+                <select
+                  value={key?.stepCa ? key.id : ''}
+                  onChange={e => {
+                    const id = e.currentTarget.value
+                    up({ auth: id ? 'key' : 'password', keyId: id })
+                  }}
+                >
+                  <option value="">{tr`No`}</option>
+                  {app!.keys
+                    .filter(k => k.stepCa)
+                    .map(k => (
+                      <option value={k.id}>
+                        {k.name} · {k.stepCa!.url.replace('https://', '')}
+                      </option>
+                    ))}
+                </select>
+                <button
+                  class="btn"
+                  onClick={() => {
+                    setMore(true)
+                    setStepCa(key?.stepCa ? key.id : '')
+                  }}
+                >
+                  {key?.stepCa ? tr`Modifica` : tr`Configura…`}
+                </button>
+              </div>
+            </Field>
           )}
           <Field
             label={tr`Indirizzo MAC, per accenderlo da spento`}

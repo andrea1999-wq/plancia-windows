@@ -78,6 +78,9 @@
 .more .sub {
   margin-left: 25px;
 }
+.more .field + .field {
+  margin-top: 14px;
+}
 .count {
   margin-left: auto;
   font-size: 11px;

@@ -7,9 +7,12 @@ use crate::{
     cert, exec, moba,
     risk::hidden,
     ssh::{self, s},
-    tr,
+    stepca, tr, vault,
 };
-use russh::keys::{HashAlg, PublicKey};
+use russh::keys::{
+    HashAlg, PrivateKey, PublicKey,
+    ssh_key::{LineEnding, private::Ed25519Keypair},
+};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
@@ -111,6 +114,8 @@ pub async fn run(call: &Call<'_>) -> Answer {
             app.put(vec![k])?;
             Value::Null
         }
+        "stepCaList" => stepca::provisioners(app, data).await?,
+        "stepCaSave" => step_ca_save(data)?,
         "hostCaSave" => host_ca_save(data).await?,
         "snippetSave" => {
             let command = text(&data["command"], 8000)?.replace("\r\n", "\n").replace('\r', "\n");
@@ -411,6 +416,33 @@ async fn host_ca_save(v: &Value) -> R {
     n["folder"] = if folder.is_empty() { Value::Null } else { json!(folder) };
     let id = n["id"].clone();
     a.put(vec![clean(n)])?;
+    Ok(id)
+}
+
+/// A key that takes its certificates from a step-ca. The key itself is made here and is worth nothing without them:
+/// older versions try it and are refused.
+fn step_ca_save(v: &Value) -> R {
+    let (provisioner, name) = (text(&v["provisioner"], 200)?, text(&v["name"], 200)?);
+    if provisioner.is_empty() || hidden(&provisioner) || hidden(&name) {
+        return Err(invalid());
+    }
+    let mut n = match app().store.get_as(s(v, "id"), "key").filter(|k| k["stepCa"].is_object()) {
+        Some(k) => k,
+        None => {
+            let key = PrivateKey::from(Ed25519Keypair::from_seed(&vault::random::<32>()?));
+            let key = key.to_openssh(LineEnding::LF).map_err(|e| e.to_string())?;
+            json!({ "id": new_id(), "type": "key", "privateKey": *key })
+        }
+    };
+    n["updatedAt"] = json!(0);
+    n["name"] = json!(if name.is_empty() { &provisioner } else { &name });
+    n["stepCa"] = json!({
+        "url": stepca::clean_url(&text(&v["url"], 500)?)?,
+        "fingerprint": stepca::clean_fingerprint(&text(&v["fingerprint"], 500)?)?,
+        "provisioner": provisioner,
+    });
+    let id = n["id"].clone();
+    app().put(vec![n])?;
     Ok(id)
 }
 

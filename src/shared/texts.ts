@@ -1304,6 +1304,124 @@ export const TEXTS: Record<string, [string, string]> = {
     'The certificate of {0} is not valid: {1}',
     'Das Zertifikat von {0} ist ungültig: {1}',
   ],
+  'Certificato da step-ca': ['Certificate from step-ca', 'Zertifikat von step-ca'],
+  'Plancia chiede alla tua CA un certificato di breve durata ogni volta che serve.': [
+    'Plancia asks your CA for a short-lived certificate whenever it needs one.',
+    'Plancia holt bei Bedarf ein kurzlebiges Zertifikat von deiner CA.',
+  ],
+  No: ['No', 'Nein'],
+  'Configura…': ['Set up…', 'Einrichten…'],
+  'Indirizzo della CA': ['CA address', 'Adresse der CA'],
+  "Scrivi l'indirizzo come nella configurazione della CA, senza alias.": [
+    "Use the address from the CA's configuration, not an alias.",
+    'Nutze die Adresse aus der Konfiguration der CA, keinen Alias.',
+  ],
+  'Impronta della CA radice': ['Root CA fingerprint', 'Fingerabdruck der Root-CA'],
+  "Lo dice chi gestisce la CA: step certificate fingerprint root_ca.crt. Vuota solo se l'indirizzo ha un certificato valido per i browser.":
+    [
+      "Whoever runs the CA gets it with: step certificate fingerprint root_ca.crt. Leave it empty only if browsers already trust the address's certificate.",
+      'Der Betreiber der CA findet ihn mit: step certificate fingerprint root_ca.crt. Lass das Feld nur leer, wenn Browser dem Zertifikat der Adresse schon vertrauen.',
+    ],
+  Provisioner: ['Provisioner', 'Provisioner'],
+  '{0} (password)': ['{0} (password)', '{0} (Passwort)'],
+  '{0} (browser)': ['{0} (browser)', '{0} (Browser)'],
+  "Il certificato vale per l'utente della sessione, se il provisioner non decide diversamente.": [
+    "The certificate is for the session's user, unless the provisioner decides otherwise.",
+    'Das Zertifikat gilt für den Benutzer der Sitzung, sofern der Provisioner nichts anderes festlegt.',
+  ],
+  "L'indirizzo della CA deve iniziare con https://": [
+    'The CA address must start with https://',
+    'Die Adresse der CA muss mit https:// beginnen',
+  ],
+  "L'impronta deve avere 64 cifre esadecimali": [
+    'The fingerprint must have 64 hexadecimal digits',
+    'Der Fingerabdruck muss 64 Hexadezimalziffern haben',
+  ],
+  'Questa CA non ha provisioner per certificati SSH con password o browser': [
+    'This CA has no provisioner for SSH certificates with a password or browser',
+    'Diese CA hat keinen Provisioner für SSH-Zertifikate mit Passwort oder Browser',
+  ],
+  'Password del provisioner {0}': ['Password of the provisioner {0}', 'Passwort des Provisioners {0}'],
+  'CA: {0}': ['CA: {0}', 'CA: {0}'],
+  'Serve per il certificato SSH. Resta su questo PC e Plancia la dimentica quando si blocca.': [
+    'It is needed for the SSH certificate. It stays on this PC, and Plancia forgets it when it locks.',
+    'Es wird für das SSH-Zertifikat gebraucht. Es bleibt auf diesem PC, und Plancia vergisst es beim Sperren.',
+  ],
+  'Il certificato non basta: il server chiede altro. Non scrivere qui la password del provisioner.': [
+    'The certificate is not enough: the server wants more. Do not type the password of the provisioner here.',
+    'Das Zertifikat reicht nicht: Der Server verlangt noch etwas. Gib hier nicht das Passwort des Provisioners ein.',
+  ],
+  'Password sbagliata: riprova.': ['Wrong password: try again.', 'Falsches Passwort: Versuche es noch einmal.'],
+  'La password del provisioner {0} è sbagliata': [
+    'The password of the provisioner {0} is wrong',
+    'Das Passwort des Provisioners {0} ist falsch',
+  ],
+  'Accedi nel browser': ['Sign in with the browser', 'Im Browser anmelden'],
+  "Il provisioner {0} ti fa accedere su:\n{1}\n\nDopo l'accesso torna qui: Plancia continua da sola.": [
+    'The provisioner {0} signs you in at:\n{1}\n\nAfterwards come back here: Plancia continues by itself.',
+    'Der Provisioner {0} meldet dich hier an:\n{1}\n\nKomm danach zurück: Plancia macht von selbst weiter.',
+  ],
+  "ATTENZIONE: l'accesso passa da indirizzi diversi. Continua solo se li riconosci tutti:\n{0}": [
+    'WARNING: the sign-in goes through different addresses. Continue only if you recognise all of them:\n{0}',
+    'ACHTUNG: Die Anmeldung läuft über verschiedene Adressen. Mach nur weiter, wenn du alle kennst:\n{0}',
+  ],
+  'Accesso completato: puoi tornare a Plancia.': [
+    'Signed in: you can go back to Plancia.',
+    'Anmeldung abgeschlossen: Du kannst zu Plancia zurückkehren.',
+  ],
+  'La porta {0}, richiesta dal provisioner, è occupata su questo PC': [
+    'Port {0}, required by the provisioner, is in use on this PC',
+    'Der vom Provisioner verlangte Port {0} ist auf diesem PC belegt',
+  ],
+  "L'accesso nel browser non è riuscito: {0}": [
+    'The browser sign-in failed: {0}',
+    'Die Anmeldung im Browser ist fehlgeschlagen: {0}',
+  ],
+  'La CA {0} non risponde: controlla rete o VPN': [
+    'The CA {0} does not answer: check the network or VPN',
+    'Die CA {0} antwortet nicht: Prüfe Netzwerk oder VPN',
+  ],
+  "Quella che risponde su {0} non è la CA con questa impronta. Forse sei in un'altra rete e risponde un altro computer. Se la CA è stata rifatta, chiedi la nuova impronta a chi la gestisce.":
+    [
+      'What answers at {0} is not the CA with this fingerprint. You may be on another network, with another computer answering. If the CA was rebuilt, ask whoever runs it for the new fingerprint.',
+      'Unter {0} antwortet nicht die CA mit diesem Fingerabdruck. Vielleicht bist du in einem anderen Netz, und ein anderer Rechner antwortet. Wenn die CA neu aufgesetzt wurde, frage den Betreiber nach dem neuen Fingerabdruck.',
+    ],
+  "L'impronta è giusta, ma il certificato di {0} viene da un'altra radice, non vale per questo indirizzo o è scaduto. Usa l'indirizzo della configurazione della CA e controlla l'ora. Se la CA ha una radice nuova, chiedi la nuova impronta. Se davanti c'è un proxy con un certificato valido per i browser, lascia vuota l'impronta.":
+    [
+      "The fingerprint is right, but the certificate of {0} comes from another root, is not valid for this address or has expired. Use the address from the CA's configuration and check the time. If the CA has a new root, ask for the new fingerprint. If there is a proxy in front whose certificate browsers trust, leave the fingerprint empty.",
+      'Der Fingerabdruck stimmt, aber das Zertifikat von {0} kommt von einer anderen Root-CA, gilt nicht für diese Adresse oder ist abgelaufen. Nutze die Adresse aus der Konfiguration der CA und prüfe die Uhrzeit. Hat die CA eine neue Root-CA, frage nach dem neuen Fingerabdruck. Wenn davor ein Proxy steht, dessen Zertifikat Browser vertrauen, lass den Fingerabdruck leer.',
+    ],
+  "Questo PC non conosce il certificato di {0}: scrivi l'impronta della CA radice": [
+    'This PC does not know the certificate of {0}: enter the root CA fingerprint',
+    'Dieser PC kennt das Zertifikat von {0} nicht: Gib den Fingerabdruck der Root-CA ein',
+  ],
+  'Su {0} non risponde una CA step-ca': ['What answers at {0} is not a step-ca', 'Unter {0} antwortet keine step-ca'],
+  "L'orologio di questo PC e quello della CA non vanno d'accordo: correggi l'ora": [
+    "This PC's clock and the CA's clock do not agree: correct the time",
+    'Die Uhren dieses PCs und der CA stimmen nicht überein: Stelle die Zeit richtig',
+  ],
+  'Il provisioner {0} non esiste più sulla CA: modificalo nella sessione': [
+    'The provisioner {0} no longer exists on the CA: change it in the session',
+    'Den Provisioner {0} gibt es auf der CA nicht mehr: Ändere ihn in der Sitzung',
+  ],
+  'Plancia non sa usare la chiave del provisioner {0}': [
+    'Plancia cannot use the key of the provisioner {0}',
+    'Plancia kann den Schlüssel des Provisioners {0} nicht verwenden',
+  ],
+  "La CA ha rifiutato la richiesta. Controlla l'indirizzo e che il provisioner {0} possa firmare certificati SSH. Il motivo preciso è nel registro della CA.":
+    [
+      "The CA refused the request. Check the address and that the provisioner {0} may sign SSH certificates. The exact reason is in the CA's log.",
+      'Die CA hat die Anfrage abgelehnt. Prüfe die Adresse und ob der Provisioner {0} SSH-Zertifikate signieren darf. Der genaue Grund steht im Log der CA.',
+    ],
+  'La CA ha rifiutato la richiesta ({0})': [
+    'The CA refused the request ({0})',
+    'Die CA hat die Anfrage abgelehnt ({0})',
+  ],
+  'Risposta di {0}: {1}': ['Answer from {0}: {1}', 'Antwort von {0}: {1}'],
+  'La CA ha mandato un certificato che non va bene per questa chiave': [
+    'The CA sent a certificate that does not fit this key',
+    'Die CA hat ein Zertifikat geschickt, das nicht zu diesem Schlüssel passt',
+  ],
   'Esiste già un archivio su questo PC': [
     'A vault already exists on this PC',
     'Auf diesem PC gibt es schon einen Tresor',

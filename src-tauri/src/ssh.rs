@@ -2,7 +2,7 @@
 use crate::{
     app::{App, Q},
     cert::{self, Cas},
-    ident, tr, trace,
+    ident, stepca, tr, trace,
     vpn::{self, Route},
     x11::X11,
 };
@@ -11,7 +11,7 @@ use russh::{
     client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse as Kbd},
     kex,
     keys::{
-        Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
+        Algorithm, Certificate, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
         agent::{AgentIdentity, client::AgentClient},
         decode_secret_key,
         ssh_key::Fingerprint,
@@ -484,6 +484,9 @@ impl Way {
         note_opening(x, link.is_some(), vpn.is_some());
         Ok(Way { link, vpn })
     }
+    pub async fn vpn(app: &'static App, win: &str, id: &str) -> Result<Way, String> {
+        Ok(Way { link: None, vpn: Some(vpn::acquire(app, win, id).await?) })
+    }
     pub async fn dial(&self, host: &str, port: u16) -> Result<Boxed, String> {
         match &self.link {
             Some(l) => l.forward(host, port).await,
@@ -542,7 +545,8 @@ impl Link {
             }
             chain.insert(0, next);
         }
-        let vpn = vpn_for(app, win, chain[0]["vpnId"].as_str().or(own.as_deref()).or(vpn), &chain[0]).await?;
+        let vpn_id = chain[0]["vpnId"].as_str().or(own.as_deref()).or(vpn);
+        let vpn = vpn_for(app, win, vpn_id, &chain[0]).await?;
         note_opening(chain.last().unwrap(), chain.len() > 1, vpn.is_some());
         let hooks = Arc::new(Hooks::default());
         let mut hops: Vec<Arc<Handle<Client>>> = vec![];
@@ -550,6 +554,7 @@ impl Link {
         for hop in &chain {
             let (host, port) = (s(hop, "host"), hop["port"].as_u64().unwrap_or(22) as u16);
             let (mut cas, odd) = (cert::cas(app, hop), Arc::<Mutex<Option<String>>>::default());
+            let mut given = None;
             let h = loop {
                 let sock: Boxed = match hops.last() {
                     None => first_hop(&vpn, host, port).await?,
@@ -568,14 +573,19 @@ impl Link {
                     hooks: if hops.len() + 1 == chain.len() { hooks.clone() } else { Arc::default() },
                     _alive: tx,
                 };
-                let r = connect(app, win, hop, sock, handler).await;
-                // A certificate that isn't valid: once more without asking for one, so that the server shows the same
-                // key as always.
-                if r.is_err() && !cas.keys.is_empty() && odd.lock().unwrap().is_some() {
-                    cas.keys.clear();
-                    continue;
+                match connect(app, win, hop, sock, handler, given.as_ref()).await {
+                    Ok(h) => break h,
+                    // The server is there and it is the right one: only now is it worth asking for a password, and with
+                    // the connection closed, because servers don't wait long for a sign-in.
+                    Err(Stop::Certificate(user)) => {
+                        let c = stepca::certificate(app, win, hop, &user, vpn_id).await?;
+                        given = Some((user, c))
+                    }
+                    // A certificate that isn't valid: once more without asking for one, so that the server shows the
+                    // same key as always.
+                    Err(Stop::Error(_)) if !cas.keys.is_empty() && odd.lock().unwrap().is_some() => cas.keys.clear(),
+                    Err(Stop::Error(e)) => return Err(e),
                 }
-                break r?;
             };
             hops.push(Arc::new(h));
         }
@@ -641,18 +651,34 @@ fn hung_up(r: Result<Kbd, russh::Error>) -> Result<Kbd, russh::Error> {
         r => r,
     }
 }
+/// Two servers can have the same address and the same user: whoever types a password must see which session is asking for
+/// it.
+pub fn who(x: &Value) -> String {
+    tr!("Sessione: {0}", ident::place(x)) + "\n" + &label(x)
+}
+/// Why there is no connection.
+enum Stop {
+    /// The key takes its certificate from a step-ca, and one for this user is needed first.
+    Certificate(String),
+    Error(String),
+}
+impl From<String> for Stop {
+    fn from(e: String) -> Self {
+        Stop::Error(e)
+    }
+}
+/// `given`: the user of an earlier attempt, and the certificate obtained for them.
 async fn connect(
     app: &'static App,
     win: &str,
     c: &Value,
     sock: Boxed,
     handler: Client,
-) -> Result<Handle<Client>, String> {
+    given: Option<&(String, Certificate)>,
+) -> Result<Handle<Client>, Stop> {
     let (label, legacy) = (label(c), c["legacy"] == true);
     let cancelled = || tr!("Annullato");
-    // Two servers can have the same address and the same user: whoever types the password must see which session is
-    // asking for it.
-    let who = tr!("Sessione: {0}", ident::place(c)) + &format!("\n{label}");
+    let mut who = who(c);
     let fail = |e| explain(e, &label);
     let certs = !handler.cas.keys.is_empty();
     let (odd, seen, unsure) = (handler.odd.clone(), handler.seen.clone(), handler.cas.unsure.clone());
@@ -667,7 +693,7 @@ async fn connect(
         odd.or(unsure).filter(|_| only_certificates(&e)).unwrap_or_else(|| fail(e))
     })?;
     // Only now: with a certificate that isn't valid the connection starts over, and nobody should be asked twice.
-    let mut user = s(c, "user").to_string();
+    let mut user = given.map_or(s(c, "user"), |g| &g.0).to_string();
     if user.is_empty() {
         user = app
             .ask(
@@ -717,7 +743,7 @@ async fn connect(
                 .store
                 .get_as(s(c, "keyId"), "key")
                 .ok_or_else(|| tr!("La chiave SSH scelta non esiste più: modificala nella sessione"))?;
-            let (text, name) = (s(&k, "privateKey"), s(&k, "name"));
+            let (text, name, step_ca) = (s(&k, "privateKey"), s(&k, "name"), k["stepCa"].is_object());
             let mut phrase = k["passphrase"].as_str().map(String::from);
             if phrase.is_none() && locked(text) {
                 phrase = Some(
@@ -737,7 +763,15 @@ async fn connect(
             }
             let key =
                 load_key(text, phrase.as_deref()).map_err(|e| tr!("Chiave \"{0}\" non leggibile: {1}", name, e))?;
-            let found = cert::of_key(app, &k, &key).await;
+            let found = if step_ca {
+                let Some(c) = given.map(|g| g.1.clone()).or_else(|| app.stepca.ready(&k, &user)) else {
+                    let _ = h.disconnect(russh::Disconnect::ByApplication, "", "").await;
+                    return Err(Stop::Certificate(user));
+                };
+                Ok(Some(c))
+            } else {
+                cert::of_key(app, &k, &key).await
+            };
             let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
             match found {
                 Ok(Some(c)) => {
@@ -748,7 +782,16 @@ async fn connect(
                 Ok(None) => {}
                 Err(e) => why = Some(e),
             }
-            if keys_allowed(&left) {
+            if step_ca && why.is_some() {
+                // No server knows the plain key, and a password asked now could get the provisioner's.
+                app.stepca.forget(&k, &user);
+                left = Some(MethodSet::empty())
+            } else if step_ca {
+                who += "\n\n";
+                who += &tr!(
+                    "Il certificato non basta: il server chiede altro. Non scrivere qui la password del provisioner."
+                )
+            } else if keys_allowed(&left) {
                 done!(h.authenticate_publickey(&user, key).await.map_err(fail)?)
             }
         }
@@ -786,7 +829,7 @@ async fn connect(
                         }
                     }
                     AgentIdentity::Certificate { certificate: c, comment } if c.cert_type().is_user() => {
-                        let (name, names) = (cert::brief(&comment), cert::names(&c));
+                        let (name, names) = (cert::brief(&comment, 100), cert::names(&c));
                         if let Err(e) = cert::dates(&c, &name) {
                             why.get_or_insert(e);
                         } else if let Ok(r) = h.authenticate_certificate_with(&user, c, hash, &mut agent).await {
@@ -875,10 +918,10 @@ async fn connect(
         done!(h.authenticate_password(&user, p).await.map_err(fail)?)
     }
     let _ = h.disconnect(russh::Disconnect::NoMoreAuthMethodsAvailable, "", "").await;
-    Err(match why {
+    Err(Stop::Error(match why {
         Some(w) => tr!("Accesso rifiutato da {0}. {1}", label, w),
         None => tr!("Accesso rifiutato da {0}: controlla utente, password o chiave", label),
-    })
+    }))
 }
 
 #[cfg(test)]

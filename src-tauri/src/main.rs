@@ -25,6 +25,7 @@ mod peer;
 mod rdp;
 mod s3;
 mod ssh;
+mod stepca;
 mod term;
 mod trace;
 mod tunnels;

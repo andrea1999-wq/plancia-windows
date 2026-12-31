@@ -64,6 +64,14 @@ export interface SshKey extends Base {
   passphrase?: string
   /** The -cert.pub signed by a CA. This PC's file, if there is one (Settings.certFiles), comes first. */
   certificate?: string
+  /** No certificate of its own: Plancia asks this step-ca for short-lived ones. The key was made for this only. */
+  stepCa?: StepCa
+}
+export interface StepCa {
+  url: string
+  /** SHA-256 of the root CA. Empty = the address has a certificate this PC already trusts. */
+  fingerprint: string
+  provisioner: string
 }
 /**
  * A CA whose word is enough for the servers in hosts ("*.example.com, !db.example.com"). Old versions ignore this entry
@@ -155,6 +163,7 @@ export interface PublicKey {
   id: string
   name: string
   certificate: boolean
+  stepCa?: StepCa | null
 }
 
 export interface TunnelState {

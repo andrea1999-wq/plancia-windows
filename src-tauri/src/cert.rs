@@ -130,14 +130,14 @@ pub fn dates(c: &Certificate, name: &str) -> Result<(), String> {
 pub fn names(c: &Certificate) -> String {
     let good = |n: &&String| !n.is_empty() && !n.contains(char::is_whitespace) && !hidden(n);
     let l: Vec<&str> = c.valid_principals().iter().filter(good).take(5).map(String::as_str).collect();
-    match brief(&l.join(", ")) {
+    match brief(&l.join(", "), 100) {
         t if t.is_empty() => "-".into(),
         t if c.valid_principals().len() > 5 => t + "…",
         t => t,
     }
 }
-pub fn brief(t: &str) -> String {
-    t.chars().filter(|c| !c.is_control() && !hidden(&c.to_string())).take(100).collect()
+pub fn brief(t: &str, max: usize) -> String {
+    t.chars().filter(|c| !c.is_control() && !hidden(&c.to_string())).take(max).collect()
 }
 
 /// Reads a -cert.pub: a user certificate, and of this key if the key can be read.
@@ -342,7 +342,7 @@ mod tests {
         let l: Vec<String> = (0..200).map(|i| format!("n{i}")).collect();
         assert_eq!(names(&server(&l.iter().map(String::as_str).collect::<Vec<_>>())), "n0, n1, n2, n3, n4…");
         assert_eq!(names(&server(&[&"x".repeat(5000)])).len(), 100);
-        assert_eq!(brief("pc\u{200b}\r\n di mario"), "pc di mario")
+        assert_eq!(brief("pc\u{200b}\r\n di mario", 100), "pc di mario")
     }
     #[test]
     fn whose_word_counts() {

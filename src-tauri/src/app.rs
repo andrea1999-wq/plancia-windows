@@ -8,6 +8,7 @@ use crate::{
     i18n,
     rdp::Bridge,
     ssh::s,
+    stepca,
     store::{Store, write_atomic},
     term::Tab,
     tr,
@@ -58,6 +59,7 @@ pub struct App {
     pub desks: Desks,
     pub updater: Updater,
     pub hello: Hello,
+    pub stepca: stepca::Certs,
     soon: AtomicBool,
 }
 
@@ -131,6 +133,7 @@ impl App {
             drops: Default::default(),
             desks: Default::default(),
             updater: Default::default(),
+            stepca: Default::default(),
             soon: false.into(),
         };
         a.apply_lang();
@@ -231,7 +234,10 @@ impl App {
             "sessions": sessions,
             "keys": l("key")
                 .iter()
-                .map(|k| json!({ "id": k["id"], "name": k["name"], "certificate": k["certificate"].is_string() }))
+                .map(|k| {
+                    let c = k["certificate"].is_string();
+                    json!({ "id": k["id"], "name": k["name"], "certificate": c, "stepCa": k["stepCa"] })
+                })
                 .collect::<Vec<_>>(),
             "hostCas": l("hostca"),
             "tunnels": l("tunnel")
@@ -286,6 +292,7 @@ impl App {
     pub fn lock(&self) {
         if self.store.status() == "aperto" {
             self.store.lock();
+            self.stepca.clear();
             self.drops.clear();
             self.drop_asks(None);
             self.all("ask-clear", Value::Null);

@@ -22,7 +22,9 @@ fn find(table: &str, far: u16, me: u16) -> Option<u32> {
     let (a, b) = (format!("0100007F:{far:04X}"), format!("0100007F:{me:04X}"));
     table.lines().skip(1).find_map(|l| {
         let f: Vec<&str> = l.split_whitespace().collect();
-        (f.get(1) == Some(&&*a) && f.get(2) == Some(&&*b)).then(|| f.get(7)?.parse().ok()).flatten()
+        let uid = (f.get(1) == Some(&&*a) && f.get(2) == Some(&&*b)).then(|| f.get(7)?.parse().ok()).flatten();
+        // Once closed it appears to belong to root too, whoever had opened it.
+        uid.filter(|u| *u != 0 || f[3] == "01")
     })
 }
 /// Is it a program of this same user (or of the administrator)?
@@ -89,7 +91,13 @@ mod tests {
         let me = unsafe { libc::geteuid() };
         assert_eq!((owner(&a), owner(&b)), (Some(me), Some(me)));
         assert!(mine(&a) && mine(&b));
+        // Called and gone: it can no longer be known who it was.
+        drop(a);
+        assert!(!mine(&b));
         let t = "  sl  local_address rem_address\n   0: 0100007F:1F90 0100007F:C350 01 00000000:00000000 00:00000000 00000000  1001 0 1 1\n   1: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0 0 1 1";
-        assert_eq!((find(t, 8080, 50000), find(t, 50000, 8080)), (Some(1001), None))
+        assert_eq!((find(t, 8080, 50000), find(t, 50000, 8080)), (Some(1001), None));
+        let root =
+            |state: &str| find(&t.replace("C350 01", &format!("C350 {state}")).replace("1001", "0"), 8080, 50000);
+        assert_eq!((root("01"), root("04"), root("06")), (Some(0), None, None))
     }
 }
