@@ -21,7 +21,11 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     time::timeout,
 };
-use tokio_rustls::rustls::ClientConfig;
+use tokio_rustls::rustls::{
+    ClientConfig, NamedGroup,
+    client::{ClientSessionStore, Resumption, Tls12ClientSessionValue, Tls13ClientSessionValue},
+    pki_types::ServerName,
+};
 
 type E<T> = Result<T, String>;
 pub struct Ftp {
@@ -31,6 +35,8 @@ pub struct Ftp {
     password: String,
     implicit: bool,
     tls: Option<Arc<ClientConfig>>,
+    /** TLS 1.3 may come out of it: each connection then keeps its own tickets. */
+    v13: bool,
     print: String,
     way: Way,
     idle: Mutex<Vec<(Ctl, Instant)>>,
@@ -45,6 +51,51 @@ struct Ctl {
     mlst: bool,
     unix: bool,
     latin: Arc<AtomicBool>,
+    tls: Option<Arc<ClientConfig>>,
+    tickets: Arc<Tickets>,
+    /** The server gives TLS 1.3 tickets. */
+    counted: bool,
+}
+/// Many servers want the same TLS session on the data as on the commands. In TLS 1.3 each ticket counts only once and not
+/// all servers give new ones after an upload: each connection counts its own and, once they run out, is not reused.
+#[derive(Debug, Default)]
+struct Tickets {
+    group: Mutex<Option<NamedGroup>>,
+    old: Mutex<Option<Tls12ClientSessionValue>>,
+    new: Mutex<Vec<(Instant, Tls13ClientSessionValue)>>,
+}
+impl Tickets {
+    /// Old tickets don't count: some servers let them expire after half an hour, less than a transfer can take.
+    fn left(&self) -> usize {
+        self.new.lock().unwrap().iter().filter(|t| t.0.elapsed().as_secs() < 1200).count()
+    }
+}
+impl ClientSessionStore for Tickets {
+    fn set_kx_hint(&self, _: ServerName<'static>, g: NamedGroup) {
+        *self.group.lock().unwrap() = Some(g)
+    }
+    fn kx_hint(&self, _: &ServerName<'_>) -> Option<NamedGroup> {
+        *self.group.lock().unwrap()
+    }
+    fn set_tls12_session(&self, _: ServerName<'static>, v: Tls12ClientSessionValue) {
+        *self.old.lock().unwrap() = Some(v)
+    }
+    fn tls12_session(&self, _: &ServerName<'_>) -> Option<Tls12ClientSessionValue> {
+        self.old.lock().unwrap().clone()
+    }
+    fn remove_tls12_session(&self, _: &ServerName<'static>) {
+        *self.old.lock().unwrap() = None
+    }
+    fn insert_tls13_ticket(&self, _: ServerName<'static>, v: Tls13ClientSessionValue) {
+        let mut l = self.new.lock().unwrap();
+        if l.len() == 8 {
+            l.remove(0);
+        }
+        l.push((Instant::now(), v))
+    }
+    fn take_tls13_ticket(&self, _: &ServerName<'static>) -> Option<Tls13ClientSessionValue> {
+        self.new.lock().unwrap().pop().map(|t| t.1)
+    }
 }
 struct Reply {
     code: u16,
@@ -145,13 +196,15 @@ impl Ftp {
     pub async fn open(app: &'static App, x: &Value) -> E<Self> {
         let (host, port, mode) = (s(x, "host").to_string(), x["port"].as_u64().unwrap_or(21) as u16, s(x, "tls"));
         let (user, password) = crate::app::login(app, x, true).await?;
+        let pqc = app.pqc();
         let mut f = Self {
             host,
             port,
             user,
             password,
             implicit: mode == "implicit",
-            tls: (mode != "none").then(|| tls_config(true)),
+            tls: (mode != "none").then(|| tls_config(!pqc, pqc)),
+            v13: pqc,
             print: String::new(),
             way: Way::open(app, "main", x).await?,
             idle: Mutex::default(),
@@ -161,11 +214,13 @@ impl Ftp {
         // First it checks whether the server can encrypt and who it is, only then is the password sent.
         if f.tls.is_some() {
             // TLS 1.2 first: its session can be resumed any number of times, while TLS 1.3's tickets run out after a
-            // few files and some servers then refuse.
+            // few files and a new connection is then needed. Post-quantum exchanges however exist only in TLS 1.3: with
+            // the experimental option it starts from that.
             let label = format!("{}:{port}", f.host);
             let mut seen = f.probe().await;
             if seen.is_err() {
-                f.tls = Some(tls_config(false));
+                f.tls = Some(tls_config(pqc, pqc));
+                f.v13 = !pqc;
                 seen = f.probe().await
             }
             let seen = seen?;
@@ -221,8 +276,17 @@ impl Ftp {
     }
     async fn hello(&self) -> E<Ctl> {
         let mut raw = self.way.dial(&self.host, self.port).await?;
+        let tickets = Arc::<Tickets>::default();
+        let cfg = self.tls.as_ref().map(|t| {
+            if !self.v13 {
+                return t.clone();
+            }
+            let mut own = (**t).clone();
+            own.resumption = Resumption::store(tickets.clone());
+            Arc::new(own)
+        });
         if self.implicit {
-            let t = tls(self.tls.clone().unwrap(), raw, &self.host)
+            let t = tls(cfg.clone().unwrap(), raw, &self.host)
                 .await
                 .map_err(|e| tr!("TLS con il server FTP non riuscito: {0}", e))?;
             if !self.print.is_empty() && peer_fingerprint(&t).as_ref() != Some(&self.print) {
@@ -230,7 +294,16 @@ impl Ftp {
             }
             raw = Box::new(t)
         }
-        let mut c = Ctl { io: BufReader::new(raw), busy: true, mlst: false, unix: true, latin: self.latin.clone() };
+        let mut c = Ctl {
+            io: BufReader::new(raw),
+            busy: true,
+            mlst: false,
+            unix: true,
+            latin: self.latin.clone(),
+            tls: cfg,
+            tickets,
+            counted: false,
+        };
         loop {
             let r = c.reply().await?;
             if r.code != 120 {
@@ -241,7 +314,7 @@ impl Ftp {
     }
     /// Turns on TLS and returns the server's certificates; None = the server can't do it.
     async fn secure(&self, c: &mut Ctl) -> E<Option<Chain>> {
-        let Some(cfg) = &self.tls else { return Ok(None) };
+        let Some(cfg) = c.tls.clone() else { return Ok(None) };
         let fail = |e: std::io::Error| tr!("TLS con il server FTP non riuscito: {0}", e);
         if self.implicit {
             let raw = self.way.dial(&self.host, self.port).await?;
@@ -285,6 +358,7 @@ impl Ftp {
             c.unix = !c.cmd("SYST").await?.text.to_uppercase().contains("WINDOWS")
         }
         c.cmd("TYPE I").await?.ok()?;
+        c.counted = c.tickets.left() > 0;
         Ok(c)
     }
     async fn take(&self) -> E<Ctl> {
@@ -300,7 +374,7 @@ impl Ftp {
     }
     fn back(&self, c: Ctl) {
         let mut l = self.idle.lock().unwrap();
-        if !c.busy && l.len() < 3 {
+        if !c.busy && l.len() < 3 && (!c.counted || c.tickets.left() > 0) {
             l.push((c, Instant::now()))
         }
     }
@@ -331,7 +405,7 @@ impl Ftp {
             });
         }
         r.ok()?;
-        match &self.tls {
+        match &c.tls {
             Some(t) => {
                 let t = tls(t.clone(), raw, &self.host)
                     .await
@@ -457,6 +531,11 @@ impl Remote for Ftp {
             let mut d = self.data(c, &format!("STOR {f}")).await?;
             copy(from, &mut d).await?;
             let _ = d.shutdown().await;
+            if c.counted {
+                // Read to the end, to receive the new ticket.
+                let (mut rest, mut nowhere) = (Lenient(&mut d), tokio::io::sink());
+                let _ = timeout(Duration::from_secs(5), tokio::io::copy(&mut rest, &mut nowhere)).await;
+            }
             drop(d);
             c.reply().await?.ok()?;
             if let Some(m) = mode {

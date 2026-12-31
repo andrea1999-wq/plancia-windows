@@ -467,10 +467,10 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
             <label class="check">
               <input type="checkbox" checked={!!f.legacy} onChange={e => up({ legacy: e.currentTarget.checked })} />
               {tr`Permetti cifrature vecchie`}
-              <small>
+              <small class="hint">
                 {rdp
-                  ? tr`Solo per Windows fino al 2008 R2 (TLS 1.0)`
-                  : tr`Solo per switch e apparati datati (SHA-1, CBC)`}
+                  ? tr`Solo per Windows fino a 8.1 / Server 2012 R2, sconsigliato`
+                  : tr`Solo per switch e apparati datati (SHA-1, CBC), sconsigliato`}
               </small>
             </label>
           )}

@@ -4,14 +4,14 @@ name: Windows
 on:
   workflow_dispatch:
     inputs:
-      da: { description: "Etichetta della versione pubblicata da aggiornare con il nuovo installer, per esempio v0.6.4", type: string, default: "" }
-      solo: { description: "Solo alcune parti, per esempio vpn,openvpn: salta tutto il resto", type: string, default: "" }
+      from: { description: "Tag of the published release to update with the new installer, for example v0.6.4", type: string, default: "" }
+      only: { description: "Only some parts, for example vpn,openvpn: skip everything else", type: string, default: "" }
 permissions: { contents: read }
 jobs:
   prova:
     runs-on: windows-latest
     timeout-minutes: 60
-    env: { SHOTS: "${{ github.workspace }}/uscita/schermate", SOLO: "${{ inputs.solo }}" }
+    env: { SHOTS: "${{ github.workspace }}/uscita/schermate", SOLO: "${{ inputs.only }}" }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false, submodules: true }
@@ -59,12 +59,12 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Installer
         id: pacchetto
-        if: always() && steps.app.outcome == 'success' && !inputs.solo
+        if: always() && steps.app.outcome == 'success' && !inputs.only
         run: node scripts/rust-pacchetti.mjs
       - name: Installazione, avvio, disinstallazione
         if: always() && steps.pacchetto.outcome == 'success'
         shell: pwsh
-        env: { GH_TOKEN: "${{ github.token }}", PRIMA: "${{ inputs.da }}" }
+        env: { GH_TOKEN: "${{ github.token }}", PRIMA: "${{ inputs.from }}" }
         run: |
           if ($env:PRIMA) { if ($env:PRIMA -notmatch '^v[0-9a-z.-]+$') { throw 'Etichetta non valida' }; gh release download $env:PRIMA -R $env:GITHUB_REPOSITORY -D prima -p '*.exe'; if ($LASTEXITCODE) { exit 1 } }
           ./test/rust-installer.ps1
