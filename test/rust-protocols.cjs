@@ -261,6 +261,11 @@ const port = p =>
       )
       await all(t, T + '/r-vs')
       ok('FTPS implicito')
+      await val('settings', { pqc: true })
+      t = await files(await add({ kind: 'ftp', name: 'FtpsPq', port: 22922 }))
+      await all(t, T + '/r-vs')
+      await val('settings', { pqc: false })
+      ok('FTPS con i metodi post-quantistici sperimentali: TLS 1.3 per primo, sessione ripresa anche dopo gli invii')
       py?.kill()
       // Same address, but now someone in the middle says there is no encryption: the password must not leave.
       kids.find(k => k.spawnargs.includes(`${T}/vs22922`)).kill()

@@ -82,6 +82,7 @@ pub fn defaults() -> Map<String, Value> {
         "backupOnEdit": true,
         "rdpTabs": false,
         "monitor": true,
+        "pqc": false,
         "mcp": false,
         "desks": {},
         "certFiles": {},
@@ -138,6 +139,10 @@ impl App {
         };
         a.apply_lang();
         Ok(a)
+    }
+    /// Experimental post-quantum methods, from the advanced settings. The established ones are always on.
+    pub fn pqc(&self) -> bool {
+        self.settings.read().unwrap().get("pqc") == Some(&Value::Bool(true))
     }
     pub fn settings(&self) -> Value {
         Value::Object(self.settings.read().unwrap().clone())

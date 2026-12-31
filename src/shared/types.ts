@@ -234,6 +234,8 @@ export interface Settings {
   rdpTabs?: boolean
   /** Bar and dashboard with the status of the SSH servers. Missing = on. */
   monitor?: boolean
+  /** Experimental post-quantum methods. The established ones are always on. */
+  pqc?: boolean
   /** The AI programs outside Plancia can connect (`plancia mcp`). */
   mcp?: boolean
   mcpPermissions?: { list: boolean; terminal: boolean; status: boolean }

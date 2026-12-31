@@ -350,6 +350,16 @@ export function Settings() {
         />
         {tr`Quando modifico un file sul server, lascia accanto una copia .bak`}
       </label>
+      <h3>{tr`Avanzate`}</h3>
+      <div class="set">
+        <div>
+          <b>{tr`Metodi post-quantistici sperimentali`}</b>
+          <p>{tr`Plancia usa già da sola quelli consolidati, se il server li conosce. Qui si aggiungono i più nuovi: TLS 1.3 per FTPS e altre combinazioni per SSH e desktop remoti. Spegnilo se un server non si collega più.`}</p>
+        </div>
+        <button class="btn" onClick={() => save({ pqc: !s.pqc })}>
+          {s.pqc ? tr`Spegni` : tr`Accendi`}
+        </button>
+      </div>
     </Modal>
   )
 }

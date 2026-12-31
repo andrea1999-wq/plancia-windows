@@ -261,13 +261,19 @@ impl client::Handler for Client {
     }
 }
 
-/// Normally no SHA-1 and no CBC. With "legacy" the old devices' ciphers are added at the end. `certs` only for a server
-/// that a CA covers: certificates come first, so another key than the usual one would show up.
-fn config(legacy: bool, certs: bool) -> Arc<client::Config> {
+/// Normally no SHA-1 and no CBC. With "legacy" the old devices' ciphers are added at the end.
+/// OpenSSH's hybrid post-quantum exchanges come first, ML-KEM and sntrup761, always together with X25519: whoever does not
+/// know them stays on the classic ones. With `pqc` also those with the NIST curves.
+/// `certs` only for a server that a CA covers: certificates come first, so another key than the usual one would show up.
+fn config(legacy: bool, pqc: bool, certs: bool) -> Arc<client::Config> {
     let mut p = Preferred::DEFAULT;
     let (mut kx, mut key, mut ci, mut mc) = (p.kex.to_vec(), p.key.to_vec(), p.cipher.to_vec(), p.mac.to_vec());
     ci.push(cipher::AES_128_GCM);
     kx.extend([kex::ECDH_SHA2_NISTP256, kex::ECDH_SHA2_NISTP384, kex::ECDH_SHA2_NISTP521]);
+    if pqc {
+        let i = kx.iter().position(|k| *k == kex::CURVE25519).unwrap_or(0);
+        kx.splice(i..i, [kex::MLKEM768NISTP256_SHA256, kex::MLKEM1024NISTP384_SHA384]);
+    }
     if legacy {
         kx.extend([kex::DH_GEX_SHA1, kex::DH_G14_SHA1, kex::DH_G1_SHA1]);
         ci.extend([cipher::AES_256_CBC, cipher::AES_192_CBC, cipher::AES_128_CBC, cipher::TRIPLE_DES_CBC]);
@@ -427,15 +433,18 @@ async fn reachable_without_vpn(app: &'static App, x: &Value) -> bool {
     let look = async {
         if ssh {
             let same = Arc::new(AtomicBool::new(false));
-            let conf = config(x["legacy"] == true, !cas.is_empty());
+            let conf = config(x["legacy"] == true, app.pqc(), !cas.is_empty());
             let _ =
                 client::connect_stream(conf, sock, Look { app, x: x.clone(), known, cas, same: same.clone() }).await;
             same.load(SeqCst)
         } else {
-            crate::rdp::identity(sock, host).await.is_some_and(|f| known == Some(f))
+            let seen = crate::rdp::identity(sock, host, port, app.pqc(), x["legacy"] == true).await;
+            seen.is_some_and(|f| known == Some(f))
         }
     };
-    tokio::time::timeout(Duration::from_secs(4), look).await.unwrap_or(false)
+    // An old Windows takes several attempts, and the first may make Schannel look for the certificate's chain.
+    let patience = Duration::from_secs(if !ssh && x["legacy"] == true { 20 } else { 4 });
+    tokio::time::timeout(patience, look).await.unwrap_or(false)
 }
 /// Looks at the server's key and closes at once.
 struct Look {
@@ -682,7 +691,7 @@ async fn connect(
     let fail = |e| explain(e, &label);
     let certs = !handler.cas.keys.is_empty();
     let (odd, seen, unsure) = (handler.odd.clone(), handler.seen.clone(), handler.cas.unsure.clone());
-    let mut h = client::connect_stream(config(legacy, certs), sock, handler).await.map_err(|e| {
+    let mut h = client::connect_stream(config(legacy, app.pqc(), certs), sock, handler).await.map_err(|e| {
         use russh::Error::{Keys, SshEncoding, SshKey, UnknownKey};
         // A user's certificate, or one that can't be read: russh stops before asking us.
         if certs && !seen.load(SeqCst) && matches!(e, UnknownKey | Keys(_) | SshKey(_) | SshEncoding(_)) {
@@ -946,5 +955,70 @@ mod waiting {
         let t = Instant::now();
         assert!(connect_patiently(up, "127.0.0.1", free()).await.is_err());
         assert!(t.elapsed() < Duration::from_secs(4));
+    }
+}
+
+#[cfg(test)]
+mod exchanges {
+    use super::*;
+    use russh::{keys::ssh_key::private::Ed25519Keypair, server};
+    struct Alone;
+    impl server::Handler for Alone {
+        type Error = russh::Error;
+    }
+    struct Seen(Arc<AtomicBool>);
+    impl client::Handler for Seen {
+        type Error = russh::Error;
+        async fn check_server_key(&mut self, _: &PublicKeyOrCertificate) -> Result<bool, russh::Error> {
+            self.0.store(true, SeqCst);
+            Ok(false)
+        }
+    }
+    /// A server that knows a single exchange: if its key arrives, the exchange worked.
+    async fn works(only: kex::Name, pqc: bool) -> bool {
+        let (a, b) = tokio::io::duplex(1 << 16);
+        let s = server::Config {
+            keys: vec![Ed25519Keypair::from_seed(&[7; 32]).into()],
+            preferred: Preferred { kex: Cow::Owned(vec![only]), ..Preferred::DEFAULT },
+            ..Default::default()
+        };
+        tokio::spawn(async move {
+            if let Ok(r) = server::run_stream(Arc::new(s), a, Alone).await {
+                let _ = r.await;
+            }
+        });
+        let seen = Arc::new(AtomicBool::new(false));
+        let c = client::connect_stream(config(false, pqc, false), b, Seen(seen.clone()));
+        let _ = tokio::time::timeout(Duration::from_secs(10), c).await;
+        seen.load(SeqCst)
+    }
+    /// The same order as OpenSSH: hybrids first, then the classic ones. Never a post-quantum method on its own.
+    #[test]
+    fn hybrids_first() {
+        let names = |legacy, pqc| {
+            config(legacy, pqc, false).preferred.kex.iter().map(|k| k.as_ref().to_string()).collect::<Vec<_>>()
+        };
+        let base = ["mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"];
+        let nist = ["mlkem768nistp256-sha256", "mlkem1024nistp384-sha384"];
+        for legacy in [false, true] {
+            assert_eq!(names(legacy, false)[..4], [&base[..], &["curve25519-sha256"]].concat());
+            assert_eq!(names(legacy, true)[..6], [&base[..], &nist, &["curve25519-sha256"]].concat())
+        }
+        assert!(names(false, true).iter().all(|k| !k.contains("sha1")));
+    }
+    #[tokio::test]
+    async fn server_with_a_single_exchange() {
+        for k in [
+            kex::MLKEM768X25519_SHA256,
+            kex::SNTRUP761X25519_SHA512,
+            kex::SNTRUP761X25519_SHA512_OPENSSH,
+            kex::CURVE25519,
+            kex::ECDH_SHA2_NISTP256,
+        ] {
+            assert!(works(k, false).await, "{}", k.as_ref())
+        }
+        for k in [kex::MLKEM768NISTP256_SHA256, kex::MLKEM1024NISTP384_SHA384] {
+            assert!(!works(k, false).await && works(k, true).await, "{}", k.as_ref())
+        }
     }
 }

@@ -16,12 +16,12 @@ use aes_gcm::{
         cipher::{BlockDecrypt, generic_array::GenericArray},
     },
 };
+use aws_lc_rs::{pbkdf2, rand::SystemRandom, signature};
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64},
 };
 use reqwest::{Client, ClientBuilder, RequestBuilder, Url};
-use ring::{pbkdf2, rand::SystemRandom, signature};
 use russh::keys::Certificate;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -446,7 +446,7 @@ fn sign(jwk: &str, kid: &str, claims: &Value) -> Option<String> {
     let sig = match j.alg {
         "ES256" => {
             let (rng, kind) = (SystemRandom::new(), &signature::ECDSA_P256_SHA256_FIXED_SIGNING);
-            signature::EcdsaKeyPair::from_private_key_and_public_key(kind, &d, &[&[4], &x[..], &y].concat(), &rng)
+            signature::EcdsaKeyPair::from_private_key_and_public_key(kind, &d, &[&[4], &x[..], &y].concat())
                 .ok()?
                 .sign(&rng, m.as_bytes())
                 .ok()?
