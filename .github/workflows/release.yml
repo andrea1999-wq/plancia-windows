@@ -1,0 +1,115 @@
+name: Release
+# From a v0.0.0 tag to a draft release: packages built here, signed, and with GitHub's attestation of where they come
+# from. Started by hand it does the same with throwaway keys, without attestation or draft: it is for testing.
+#
+# On a tag it does nothing until the variable RELEASE_FROM_GITHUB is "yes" (Settings → Secrets and variables → Actions):
+# until then the packages are built on the publisher's PC. Before turning it on, once: Settings → Environments →
+# "release", with yourself as "Required reviewer", only "v*" tags, and two secrets:
+#   WINDOWS_SIGNING_P12        base64 -w0 firma/plancia-windows.p12
+#   WINDOWS_SIGNING_PASSWORD   the content of firma/password.txt
+# The key of the updates (firma/aggiornamenti.pem) stays on the PC: without the cards signed with it no copy updates.
+#
+# Every time: push the tag, approve the signature and, when the draft is ready, finish it from the PC. Whoever has the
+# whole project uses "npm run pubblica -- note.md"; from this repository alone:
+#   gh release download v0.0.0 -D uscita && for f in uscita/*0.0.0*; do gh attestation verify "$f" -R andrea1999-wq/plancia-windows; done
+#   node scripts/schede.mjs note.md uscita/Plancia-Installa-0.0.0.exe uscita/Plancia-0.0.0.AppImage uscita/plancia_0.0.0_amd64.deb
+#   gh release upload v0.0.0 uscita/aggiornamento*.json && gh release edit v0.0.0 --notes-file note.md --draft=false
+on:
+  push: { tags: ["v[0-9]*"] }
+  workflow_dispatch:
+permissions: {}
+jobs:
+  linux:
+    if: github.event_name == 'workflow_dispatch' || vars.RELEASE_FROM_GITHUB == 'yes'
+    runs-on: ubuntu-latest
+    # The AppImage's libraries come from here: Debian 12 as until now, so it runs on less recent systems too.
+    container: debian:12@sha256:b67460dbc208490b4a9bc304fbf64bdbba683ac535343686e2fe5639eeffd9e6
+    timeout-minutes: 90
+    permissions: { contents: read }
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git build-essential curl file unzip binutils xz-utils python3 patchelf xdg-utils libssl-dev libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev > /dev/null
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false, submodules: true }
+      # In the container the files belong to another user: without this Git refuses them and "go build" stops.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with: { node-version: 22 }
+      - name: The tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "::error::Tag $GITHUB_REF_NAME, but src-tauri/Cargo.toml says $v"; exit 1; }
+      - name: Rust
+        run: |
+          curl -fsSLO https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  rustup-init" | sha256sum -c
+          chmod +x rustup-init && ./rustup-init -y --profile minimal && rm rustup-init && echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts
+      - run: node scripts/strumenti.mjs linux
+      - run: node scripts/rust-pacchetti.mjs
+      # The sources of the AppImage's libraries.
+      - run: npm run sorgenti
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: packages-linux, path: uscita/*, if-no-files-found: error, retention-days: 7 }
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' || vars.RELEASE_FROM_GITHUB == 'yes'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false, submodules: true }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - run: node scripts/strumenti.mjs windows
+      - run: node scripts/rust-pacchetti.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: installer-unsigned, path: uscita/*.exe, if-no-files-found: error, retention-days: 7 }
+
+  # A job of its own: the keys never pass where npm, cargo and other people's code run.
+  sign:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with: { node-version: 22 }
+      - run: node scripts/strumenti.mjs firma
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: installer-unsigned, path: uscita }
+      - name: Key
+        if: github.ref_type == 'tag'
+        env:
+          P12: ${{ secrets.WINDOWS_SIGNING_P12 }}
+          PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        run: |
+          [ -n "$P12" ] && [ -n "$PASSWORD" ] || { echo "::error::WINDOWS_SIGNING_P12 or WINDOWS_SIGNING_PASSWORD is missing in the release environment"; exit 1; }
+          umask 077; mkdir -p firma; printf %s "$P12" | base64 -d > firma/plancia-windows.p12; printf %s "$PASSWORD" > firma/password.txt
+      - run: for f in uscita/*.exe; do npm run firma -- "$f"; done
+      - if: always()
+        run: rm -rf firma
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: packages-windows, path: uscita/*, if-no-files-found: error, retention-days: 7 }
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [linux, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: write, id-token: write, attestations: write }
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: packages-*, path: uscita, merge-multiple: true }
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with: { subject-path: uscita/* }
+      - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Plancia ${GITHUB_REF_NAME#v}" --notes "" uscita/*

@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks'
 import { getLang, LANGS, tr } from '../shared/i18n'
 import { Field, Modal } from './dialogs'
 import { useDrives } from './gate'
-import { attempt, call, set, toast, useUi } from './lib'
+import { attempt, call, getState, set, toast, useUi } from './lib'
 
 function Updates() {
   const { app } = useUi(),
@@ -142,7 +142,7 @@ export function Settings() {
   const drives = useDrives()
   // Starting with the PC can be changed outside Plancia, for example from Task Manager.
   useEffect(() => {
-    void call('state').then(
+    void getState().then(
       app => set({ app }),
       () => {},
     )
@@ -294,7 +294,7 @@ export function Settings() {
       <div class="cols">
         <Field label={tr`Lingua`}>
           <select value={s.lang} onChange={e => save({ lang: e.currentTarget.value })}>
-            <option value="auto">{tr`Come il sistema`}</option>
+            <option value="auto">{tr`Automatica`}</option>
             {LANGS.map(([k, n]) => (
               <option value={k}>{n}</option>
             ))}

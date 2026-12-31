@@ -14,19 +14,24 @@ const F = 'firma',
   bin = n => (existsSync('android/strumenti/jdk/bin/' + n) ? 'android/strumenti/jdk/bin/' + n : n),
   file = process.argv[2]
 mkdirSync(F, { recursive: true, mode: 0o700 })
-if (!existsSync(UP)) {
-  writeFileSync(UP, generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 })
-  console.log('creata', UP, '(firma degli aggiornamenti)')
+// GitHub only signs the installer: the key of the updates must not be there, and no fake one is made.
+if (!process.env.GITHUB_ACTIONS) {
+  if (!existsSync(UP)) {
+    writeFileSync(UP, generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }), {
+      mode: 0o600,
+    })
+    console.log('creata', UP, '(firma degli aggiornamenti)')
+  }
+  const pub = createPublicKey(createPrivateKey(readFileSync(UP)))
+      .export({ format: 'der', type: 'spki' })
+      .toString('base64'),
+    c = JSON.parse(readFileSync(SRV, 'utf8'))
+  if (!c.chiave) {
+    c.chiave = pub
+    writeFileSync(SRV, JSON.stringify(c, null, 2) + '\n')
+    console.log('scritta la chiave pubblica in', SRV)
+  } else if (c.chiave !== pub) throw new Error(`La chiave in ${SRV} non è quella di ${UP}`)
 }
-const pub = createPublicKey(createPrivateKey(readFileSync(UP)))
-    .export({ format: 'der', type: 'spki' })
-    .toString('base64'),
-  c = JSON.parse(readFileSync(SRV, 'utf8'))
-if (!c.chiave) {
-  c.chiave = pub
-  writeFileSync(SRV, JSON.stringify(c, null, 2) + '\n')
-  console.log('scritta la chiave pubblica in', SRV)
-} else if (c.chiave !== pub) throw new Error(`La chiave in ${SRV} non è quella di ${UP}`)
 if (!existsSync(OWN)) {
   if (!existsSync(KS)) {
     writeFileSync(PW, randomBytes(24).toString('hex'), { mode: 0o600 })

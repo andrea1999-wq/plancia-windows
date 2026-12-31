@@ -33,6 +33,8 @@ A remote client in the spirit of MobaXterm. There is no Plancia server and no ac
 - **Windows**: download `Plancia-Installa-….exe` and open it. The signature is self-made, so SmartScreen warns the first time.
 - **Linux**: download the `.AppImage`, make it executable (`chmod +x Plancia-*.AppImage`) and open it; or install the `.deb` on Debian and Ubuntu.
 
+Releases built on GitHub carry a proof that each file comes from this public code. To check one, use the [GitHub CLI](https://cli.github.com): `gh attestation verify FILE -R andrea1999-wq/plancia-windows`. If it finds nothing, that release was built on the author's PC.
+
 At the first start choose a main password. Nobody can recover it, so keep it safe.
 
 | The family | |
@@ -140,6 +142,8 @@ Per PC a 64 bit. Tutto si trova nella **[pagina di scaricamento](https://github.
 
 - **Windows**: scarica `Plancia-Installa-….exe` e aprilo. La firma è fatta in casa, quindi SmartScreen avvisa la prima volta.
 - **Linux**: scarica l'`.AppImage`, rendila eseguibile (`chmod +x Plancia-*.AppImage`) e aprila; oppure installa il `.deb` su Debian e Ubuntu.
+
+Le versioni compilate su GitHub portano la prova che ogni file viene da questo codice pubblico. Per controllarne uno c'è la [GitHub CLI](https://cli.github.com): `gh attestation verify FILE -R andrea1999-wq/plancia-windows`. Se non trova niente, quella versione è stata compilata sul PC dell'autore.
 
 Al primo avvio si sceglie una password principale. Nessuno può recuperarla: conservala bene.
 

@@ -114,6 +114,19 @@ async fn locked(call: &Call<'_>) -> Answer {
             app.touch();
             Value::Null
         }
+        // The language can be chosen even before opening the vault; the rest of the settings can't.
+        "lang" => {
+            let language = call.text(0);
+            if !["auto", "it", "en", "de"].contains(&language) {
+                return Err(invalid());
+            }
+            app.set(|settings| {
+                settings.insert("lang".into(), json!(language));
+            })?;
+            app.apply_lang();
+            app.push();
+            Value::Null
+        }
         // How much text of a terminal has been drawn since the last time.
         "drawn" => {
             if let Some(t) = tab(call.text(0)) {

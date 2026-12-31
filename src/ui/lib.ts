@@ -191,10 +191,16 @@ export async function reason(get: () => string) {
   return get()
 }
 
-on('state', (app: AppState) => {
+/**
+ * The language arrives with the state: it must be set also when it is the interface that asks for the state, or the
+ * first screen stays in Italian.
+ */
+const withLanguage = <T extends AppState>(app: T) => {
   document.documentElement.lang = setLang(app.lang)
-  set({ app })
-})
+  return app
+}
+export const getState = () => call('state').then(withLanguage<any>)
+on('state', (app: AppState) => set({ app: withLanguage(app) }))
 on('ask', (q: AskQ) => set({ asks: [...ui.asks, q] }))
 on('ask-clear', () => set({ asks: [] }))
 on('ask-gone', (id: string) => set({ asks: ui.asks.filter(q => q.id !== id) }))

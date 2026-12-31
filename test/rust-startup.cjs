@@ -5,6 +5,39 @@ const F = path.join(T, 'casa/.config/autostart/Plancia.desktop'),
 fs.mkdirSync(env.HOME, { recursive: true })
 fs.writeFileSync(T + '/hello', 'chiave')
 ;(async () => {
+  // The first screen is already in the system's language, not only after the state's first update.
+  for (const [code, text] of [
+    ['en-US', 'Welcome to Plancia'],
+    ['de-DE', 'Willkommen bei Plancia'],
+  ]) {
+    const plancia = await launch({ PLANCIA_DATA: path.join(T, 'lingua-' + code), PLANCIA_LANG: code })
+    await until(() => plancia.has(text), 'prima schermata ' + code)
+    shot('avvio-' + code)
+    plancia.app.kill()
+    await until(() => plancia.gone, 'chiusa')
+    ok('prima schermata ' + code)
+  }
+  // From the first screen the language can be changed, but nothing else, and the choice stays.
+  {
+    const data = { PLANCIA_DATA: path.join(T, 'scelta'), PLANCIA_LANG: 'en-US' }
+    let plancia = await launch(data)
+    await until(() => plancia.has('Welcome to Plancia'), 'inglese')
+    assert.match(await plancia.err('settings', { lang: 'de' }), /locked/)
+    assert.notEqual(await plancia.err('lang', 'xx'), '')
+    await plancia.ev(
+      '() => { const s = document.querySelector(".gate select"); s.value = "de"; s.dispatchEvent(new Event("change", { bubbles: true })) }',
+    )
+    await until(() => plancia.has('Willkommen bei Plancia'), 'tedesco')
+    await sleep(400)
+    shot('avvio-scelta')
+    plancia.app.kill()
+    await until(() => plancia.gone, 'chiusa')
+    plancia = await launch(data)
+    await until(() => plancia.has('Willkommen bei Plancia'), 'tedesco dopo il riavvio')
+    plancia.app.kill()
+    await until(() => plancia.gone, 'chiusa')
+    ok('lingua scelta dalla prima schermata')
+  }
   let P = await launch(env),
     st = () => P.val('state')
   await until(() => P.has('Benvenuto'), 'avvio')

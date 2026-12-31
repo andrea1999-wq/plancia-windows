@@ -8,6 +8,7 @@ import {
   call,
   closeTab,
   fullTab,
+  getState,
   on,
   patchTab,
   PublicSession,
@@ -366,7 +367,7 @@ export function DeskWindow({ id }: { id: string }) {
       }
     })
   useEffect(() => {
-    void call('state').then(async app => {
+    void getState().then(async app => {
       const s: PublicSession = app.sessions.find((x: PublicSession) => x.id === id)
       if (!s) return cmd('chiudi')
       const { saved, monitors } = await call('deskInfo', id),

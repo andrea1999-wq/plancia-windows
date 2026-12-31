@@ -1,8 +1,8 @@
 /** The entrance: creating the archive, unlocking it, taking the one on a drive. */
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { tr } from '../shared/i18n'
+import { LANGS, tr } from '../shared/i18n'
 import { Icon, Logo } from './icons'
-import { call, lock, useUi } from './lib'
+import { attempt, call, lock, useUi } from './lib'
 
 /** The drives installed on this PC, with the place of Plancia's vault and whether it is already there. */
 interface Drive {
@@ -150,6 +150,26 @@ export function Gate() {
           >
             {mode === 'crea' ? tr`Ho già un archivio` : tr`Crea un archivio nuovo`}
           </button>
+        )}
+        {/* Only in the main window: the desktops' windows can't change the settings. */}
+        {!location.hash && (
+          <label class="gate-lang">
+            <Icon n="globe" s={15} />
+            {tr`Lingua`}
+            <select
+              aria-label={tr`Lingua`}
+              value={app!.settings.lang}
+              onChange={e => {
+                const language = e.currentTarget.value
+                void attempt(() => call('lang', language))
+              }}
+            >
+              <option value="auto">{tr`Automatica`}</option>
+              {LANGS.map(([code, name]) => (
+                <option value={code}>{name}</option>
+              ))}
+            </select>
+          </label>
         )}
       </form>
     </div>

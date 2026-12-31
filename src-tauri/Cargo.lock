@@ -3671,7 +3671,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plancia"
-version = "0.7.9"
+version = "0.7.10"
 dependencies = [
  "aes-gcm 0.10.3",
  "alacritty_terminal",
@@ -3723,7 +3723,7 @@ dependencies = [
 
 [[package]]
 name = "plancia-motore"
-version = "0.7.9"
+version = "0.7.10"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",

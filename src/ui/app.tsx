@@ -25,6 +25,7 @@ import {
   call,
   closeTab,
   fullTab,
+  getState,
   lockNow,
   moveTab,
   on,
@@ -443,7 +444,7 @@ function App() {
     { app } = u,
     last = useRef(0)
   useEffect(() => {
-    void call('state').then(app => set({ app }))
+    void getState().then(app => set({ app }))
     const act = () => {
       if (Date.now() - last.current > 10000) {
         last.current = Date.now()

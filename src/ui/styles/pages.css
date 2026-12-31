@@ -209,6 +209,13 @@
   height: 42px;
   text-align: center;
 }
+.gate-lang {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  color: var(--dim);
+}
 .gate .btn {
   width: 100%;
   display: flex;
