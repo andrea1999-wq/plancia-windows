@@ -19,6 +19,7 @@ mod mcp;
 mod mirror;
 mod moba;
 mod mon;
+mod oldtls;
 #[cfg(any(windows, target_os = "linux"))]
 mod peer;
 mod rdp;

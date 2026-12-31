@@ -55,9 +55,12 @@ serialport = { version = "4", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+openssl = "0.10"
+tokio-openssl = "0.6"
 zbus = "6.9"
 
 [target.'cfg(windows)'.dependencies]
+schannel = "0.1"
 # Different from Tauri's (0.62) on purpose: with our options that one would have to be rebuilt whole, and it needs a lot
 # of memory.
 windows = { version = "0.61", features = ["Security_Credentials", "Security_Cryptography", "Storage_Streams"] }

@@ -328,10 +328,12 @@ async fn reachable_without_vpn(app: &'static App, x: &Value) -> bool {
             let f = seen.lock().unwrap().take();
             f
         } else {
-            crate::rdp::identity(sock, host, app.pqc()).await
+            crate::rdp::identity(sock, host, port, app.pqc(), x["legacy"] == true).await
         }
     };
-    tokio::time::timeout(Duration::from_secs(4), look).await.ok().flatten().is_some_and(|f| known == f)
+    // An old Windows takes several attempts, and the first may make Schannel look for the certificate's chain.
+    let patience = Duration::from_secs(if !ssh && x["legacy"] == true { 20 } else { 4 });
+    tokio::time::timeout(patience, look).await.ok().flatten().is_some_and(|f| known == f)
 }
 /// Looks at the server's key and closes at once.
 struct Look(Arc<Mutex<Option<String>>>);

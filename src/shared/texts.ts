@@ -488,9 +488,13 @@ export const TEXTS: Record<string, [string, string]> = {
   'Installa VcXsrv': ['Install VcXsrv', 'VcXsrv installieren'],
   Installalo: ['Install it', 'Installieren'],
   'Permetti cifrature vecchie': ['Allow old encryption', 'Alte Verschlüsselung erlauben'],
-  'Solo per Windows fino a Server 2008 R2, sconsigliato': [
-    'Only for Windows up to Server 2008 R2, not recommended',
-    'Nur für Windows bis Server 2008 R2, nicht empfohlen',
+  'Solo per Windows fino a 8.1 / Server 2012 R2, sconsigliato': [
+    'Only for Windows up to 8.1 / Server 2012 R2, not recommended',
+    'Nur für Windows bis 8.1 / Server 2012 R2, nicht empfohlen',
+  ],
+  'Solo per Windows fino a 7 / Server 2008 R2, sconsigliato': [
+    'Only for Windows up to 7 / Server 2008 R2, not recommended',
+    'Nur für Windows bis 7 / Server 2008 R2, nicht empfohlen',
   ],
   'Solo per switch e apparati datati (SHA-1, CBC), sconsigliato': [
     'Only for old switches and devices (SHA-1, CBC), not recommended',
@@ -1080,10 +1084,10 @@ export const TEXTS: Record<string, [string, string]> = {
     'The server only offers old RDP security without TLS: enable TLS or NLA on the server',
     'Der Server bietet nur die alte RDP-Sicherheit ohne TLS: Aktiviere TLS oder NLA auf dem Server',
   ],
-  'Il server non accetta TLS 1.2. Se è un Windows vecchio (fino al 2008 R2), attiva "Permetti cifrature vecchie" nella sessione':
+  'Nessuna cifratura attuale in comune con il server, oppure ha chiuso la connessione ({0}). Solo se è un Windows fino a 8.1 / Server 2012 R2, attiva "Permetti cifrature vecchie" nella sessione':
     [
-      'The server does not accept TLS 1.2. If it is an old Windows (up to 2008 R2), turn on "Allow old encryption" in the session',
-      'Der Server akzeptiert kein TLS 1.2. Ist es ein altes Windows (bis 2008 R2), aktiviere "Alte Verschlüsselung erlauben" in der Sitzung',
+      'No current encryption in common with the server, or it closed the connection ({0}). Only if it is a Windows up to 8.1 / Server 2012 R2, turn on "Allow old encryption" in the session',
+      'Keine aktuelle Verschlüsselung mit dem Server gemeinsam, oder er hat die Verbindung getrennt ({0}). Nur bei einem Windows bis 8.1 / Server 2012 R2 in der Sitzung "Alte Verschlüsselung erlauben" einschalten',
     ],
   'TLS con il server RDP non riuscito: {0}': [
     'TLS with the RDP server failed: {0}',
@@ -1543,10 +1547,11 @@ export const TEXTS: Record<string, [string, string]> = {
     'Dieser Cloudspeicher erlaubt das Schreiben der Datei nicht: Wähle einen anderen',
   ],
   'Nessun browser trovato': ['No browser found', 'Kein Browser gefunden'],
-  'Il server non accetta TLS 1.2. Se è un Windows vecchio, attiva "Permetti cifrature vecchie" nella sessione': [
-    'The server does not accept TLS 1.2. If it is an old Windows, turn on "Allow old encryption" in the session',
-    'Der Server akzeptiert kein TLS 1.2. Bei einem alten Windows in der Sitzung "Alte Verschlüsselung erlauben" einschalten',
-  ],
+  'Nessuna cifratura attuale in comune con il server, oppure ha chiuso la connessione ({0}). Solo se è un Windows fino a 7 / Server 2008 R2, attiva "Permetti cifrature vecchie" nella sessione':
+    [
+      'No current encryption in common with the server, or it closed the connection ({0}). Only if it is a Windows up to 7 / Server 2008 R2, turn on "Allow old encryption" in the session',
+      'Keine aktuelle Verschlüsselung mit dem Server gemeinsam, oder er hat die Verbindung getrennt ({0}). Nur bei einem Windows bis 7 / Server 2008 R2 in der Sitzung "Alte Verschlüsselung erlauben" einschalten',
+    ],
   'Su questa porta non risponde un server S3': [
     'No S3 server answers on this port',
     'Auf diesem Port antwortet kein S3-Server',

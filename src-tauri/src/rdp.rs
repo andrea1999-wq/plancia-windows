@@ -2,7 +2,7 @@
 //! one-time ticket.
 use crate::{
     app::App,
-    ident,
+    ident, oldtls,
     ssh::{Boxed, Way, s, trust},
     tr, trace, vault,
 };
@@ -489,48 +489,103 @@ async fn rfb(app: &App, win: &str, x: &Value, ws: &mut Ws, c: &mut Boxed) -> Res
     ws.send(Message::binary(if old { head } else { vec![1, pick] })).await.map_err(|_| gone())
 }
 /// Fingerprint of an RDP server's certificate, without signing in.
-pub async fn identity(mut raw: Boxed, host: &str, pqc: bool) -> Option<String> {
-    raw.write_all(&[3, 0, 0, 19, 14, 0xe0, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0]).await.ok()?;
-    let a = tpkt(&mut raw).await.ok()?;
-    if a[11] != 2 {
-        return None;
+pub async fn identity(mut raw: Boxed, host: &str, port: u16, pqc: bool, legacy: bool) -> Option<String> {
+    let mut step = 0;
+    loop {
+        match hello(raw, host, &[3, 0, 0, 19, 14, 0xe0, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0], pqc, step).await {
+            Ok((_, sec)) => return sec?.1.first().map(|c| fingerprint(c)),
+            Err(Failed::Nothing(..)) if legacy && step < oldtls::STEPS => {
+                step += 1;
+                raw = Box::new(crate::ssh::tcp(host, port).await.ok()?)
+            }
+            Err(_) => return None,
+        }
     }
-    let t = tls(tls_config(false, pqc), raw, host).await.ok()?;
-    t.get_ref().1.peer_certificates()?.first().map(|c| fingerprint(c))
 }
-/// First exchange with the server; with TLS if it accepts it.
+/// What went wrong in the first exchange: only if the server found nothing in common does an older TLS make sense.
+enum Failed {
+    /// `true` = it said so. `false` = it closed without a word: old Windows do that, but it may also be the network.
+    Nothing(bool, String),
+    Other(String),
+}
+/// The encrypted channel and the server's certificates.
+type Secure = (Boxed, Vec<Vec<u8>>);
+/// First exchange with the server; with TLS if it accepts it. `step` 0 = rustls, then the attempts of `oldtls`.
 async fn hello(
     mut raw: Boxed,
     host: &str,
     x224: &[u8],
     pqc: bool,
-) -> Result<(Vec<u8>, Option<TlsStream<Boxed>>), String> {
-    raw.write_all(x224).await.map_err(|e| e.to_string())?;
-    let answer = tpkt(&mut raw).await?;
+    step: usize,
+) -> Result<(Vec<u8>, Option<Secure>), Failed> {
+    raw.write_all(x224).await.map_err(|e| Failed::Other(e.to_string()))?;
+    let answer = tpkt(&mut raw).await.map_err(Failed::Other)?;
     if answer[11] != 2 || answer[15..19] == [0; 4] {
         return Ok((answer, None));
     }
-    let sec =
-        tls(tls_config(false, pqc), raw, host).await.map_err(|e| tr!("TLS con il server RDP non riuscito: {0}", e))?;
+    let sec = if step == 0 {
+        let t = tls(tls_config(false, pqc), raw, host).await.map_err(|e| match nothing_in_common(&e) {
+            Some(sure) => Failed::Nothing(
+                sure,
+                tr!("Nessuna cifratura attuale in comune con il server, oppure ha chiuso la connessione ({0}). Solo se è un Windows fino a 8.1 / Server 2012 R2, attiva \"Permetti cifrature vecchie\" nella sessione", e),
+            ),
+            None => Failed::Other(tr!("TLS con il server RDP non riuscito: {0}", e)),
+        })?;
+        let chain = chain(&t).iter().map(|c| c.to_vec()).collect();
+        (Box::new(t) as Boxed, chain)
+    } else {
+        let (t, cert) = oldtls::connect(raw, host, step - 1).await.map_err(|e| {
+            let text = tr!("TLS con il server RDP non riuscito: {0}", e);
+            match e.kind() {
+                std::io::ErrorKind::TimedOut => Failed::Other(text),
+                std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset => Failed::Nothing(false, text),
+                _ => Failed::Nothing(true, text),
+            }
+        })?;
+        (t, vec![cert])
+    };
     Ok((answer, Some(sec)))
+}
+/// Did the server find nothing in common? Some(true) = it said so, Some(false) = it closed without a word.
+fn nothing_in_common(e: &std::io::Error) -> Option<bool> {
+    use rustls::{AlertDescription::*, Error};
+    match e.get_ref().and_then(|e| e.downcast_ref::<Error>()) {
+        Some(Error::AlertReceived(HandshakeFailure | ProtocolVersion | InsufficientSecurity)) => Some(true),
+        Some(Error::PeerIncompatible(_)) => Some(true),
+        Some(_) => None,
+        None => {
+            matches!(e.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset).then_some(false)
+        }
+    }
 }
 async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) -> Result<(), String> {
     let (host, port, win) =
         (s(session, "host"), session["port"].as_u64().unwrap_or(3389) as u16, app.window_of(s(session, "id")));
     let label = format!("{host}:{port}");
     let way = Way::open(app, &win, session).await?;
+    let (mut step, mut again) = (0, false);
     let (answer, sec) = loop {
         let raw = way.dial(host, port).await?;
-        match hello(raw, host, &anonymous(x224), app.pqc()).await {
+        let e = match hello(raw, host, &anonymous(x224), app.pqc(), step).await {
             Ok(x) => break x,
-            Err(e) => {
-                trace::note("rdp", &format!("{label}: {e}"));
-                if !way.vpn_just_started() {
-                    return Err(e);
+            Err(Failed::Nothing(sure, e)) if session["legacy"] == true && step < oldtls::STEPS => {
+                trace::note("rdp", &format!("{label}: {e} (tentativo {step})"));
+                // A line that dropped must not be enough to give up a better TLS: without an explicit answer each
+                // attempt is made twice.
+                again = !sure && !again;
+                if !again {
+                    step += 1
                 }
-                tokio::time::sleep(Duration::from_secs(1)).await
+                continue;
             }
+            Err(Failed::Nothing(_, e) | Failed::Other(e)) => e,
+        };
+        trace::note("rdp", &format!("{label}: {e}"));
+        if !way.vpn_just_started() {
+            return Err(e);
         }
+        (step, again) = (0, false);
+        tokio::time::sleep(Duration::from_secs(1)).await
     };
     // Byte 11: 2 = the server accepts TLS/NLA, 3 = refusal. Without an answer the server speaks only the old RDP
     // encryption.
@@ -541,9 +596,7 @@ async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) ->
     if answer[11] != 2 || answer[15..19] == [0; 4] {
         return Err(tr!("Il server offre solo la vecchia sicurezza RDP senza TLS: attiva TLS o NLA sul server"));
     }
-    let Some(sec) = sec else { return Err(tr!("Risposta RDP non valida")) };
-    let chain: Vec<Vec<u8>> =
-        sec.get_ref().1.peer_certificates().unwrap_or_default().iter().map(|c| c.to_vec()).collect();
+    let Some((sec, chain)) = sec else { return Err(tr!("Risposta RDP non valida")) };
     if chain.is_empty() {
         return Err(tr!("Il server RDP non ha presentato un certificato"));
     }
