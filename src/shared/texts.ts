@@ -448,6 +448,21 @@ export const TEXTS: Record<string, [string, string]> = {
     'Nur wenn dieser Server ausschließlich über einen anderen erreichbar ist (Sprungserver)',
   ],
   'No, collegati direttamente': ['No, connect directly', 'Nein, direkt verbinden'],
+  Avanzate: ['Advanced', 'Erweitert'],
+  'Metodi post-quantistici sperimentali': [
+    'Experimental post-quantum methods',
+    'Experimentelle Post-Quanten-Verfahren',
+  ],
+  'Plancia usa già da sola quelli consolidati, se il server li conosce. Qui si aggiungono i più nuovi: TLS 1.3 per FTPS e altre combinazioni per SSH e desktop remoti. Spegnilo se un server non si collega più.':
+    [
+      'Plancia already uses the established ones by itself when the server knows them. This adds the newest: TLS 1.3 for FTPS and more combinations for SSH and remote desktops. Turn it off if a server no longer connects.',
+      'Die bewährten nutzt Plancia schon von selbst, wenn der Server sie kennt. Hier kommen die neuesten dazu: TLS 1.3 für FTPS und weitere Kombinationen für SSH und Remotedesktops. Ausschalten, wenn sich ein Server nicht mehr verbindet.',
+    ],
+  'Plancia usa già da sola quelli consolidati, se il server li conosce. Qui si aggiungono i più nuovi: ML-KEM per i desktop remoti e altre combinazioni per SSH. Spegnilo se un server non si collega più.':
+    [
+      'Plancia already uses the established ones by itself when the server knows them. This adds the newest: ML-KEM for remote desktops and more combinations for SSH. Turn it off if a server no longer connects.',
+      'Die bewährten nutzt Plancia schon von selbst, wenn der Server sie kennt. Hier kommen die neuesten dazu: ML-KEM für Remotedesktops und weitere Kombinationen für SSH. Ausschalten, wenn sich ein Server nicht mehr verbindet.',
+    ],
   'Altre opzioni': ['More options', 'Weitere Optionen'],
   'Mostra le finestre grafiche del server (X11)': [
     "Show the server's graphical windows (X11)",
@@ -473,13 +488,13 @@ export const TEXTS: Record<string, [string, string]> = {
   'Installa VcXsrv': ['Install VcXsrv', 'VcXsrv installieren'],
   Installalo: ['Install it', 'Installieren'],
   'Permetti cifrature vecchie': ['Allow old encryption', 'Alte Verschlüsselung erlauben'],
-  'Solo per Windows fino al 2008 R2 (TLS 1.0)': [
-    'Only for Windows up to 2008 R2 (TLS 1.0)',
-    'Nur für Windows bis 2008 R2 (TLS 1.0)',
+  'Solo per Windows fino a Server 2008 R2, sconsigliato': [
+    'Only for Windows up to Server 2008 R2, not recommended',
+    'Nur für Windows bis Server 2008 R2, nicht empfohlen',
   ],
-  'Solo per switch e apparati datati (SHA-1, CBC)': [
-    'Only for old switches and devices (SHA-1, CBC)',
-    'Nur für alte Switches und Geräte (SHA-1, CBC)',
+  'Solo per switch e apparati datati (SHA-1, CBC), sconsigliato': [
+    'Only for old switches and devices (SHA-1, CBC), not recommended',
+    'Nur für alte Switches und Geräte (SHA-1, CBC), nicht empfohlen',
   ],
   Note: ['Notes', 'Notizen'],
   'Cerco…': ['Checking…', 'Suche…'],
@@ -1441,10 +1456,6 @@ export const TEXTS: Record<string, [string, string]> = {
   'Vuota = la chiede ogni volta': ['Empty = asks every time', 'Leer = fragt jedes Mal'],
   'Nessuna (si importano dal PC)': ['None (import them on the PC)', 'Keine (Import am PC)'],
   'Server ponte': ['Jump server', 'Sprungserver'],
-  'Permetti cifrature vecchie (solo per apparati datati)': [
-    'Allow old encryption (only for dated devices)',
-    'Alte Verschlüsselung erlauben (nur für ältere Geräte)',
-  ],
   'Elimina davvero': ['Really delete', 'Wirklich löschen'],
   'Elimina sessione': ['Delete session', 'Sitzung löschen'],
   'I tuoi server, anche qui': ['Your servers, here too', 'Deine Server, auch hier'],

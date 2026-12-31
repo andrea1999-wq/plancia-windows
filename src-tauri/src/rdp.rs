@@ -30,8 +30,15 @@ use tokio_rustls::{
     client::TlsStream,
     rustls::{
         self, ClientConfig, DigitallySignedStruct, SignatureScheme,
-        client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
-        crypto::{CryptoProvider, ring, verify_tls12_signature, verify_tls13_signature},
+        client::{
+            KeyShareSelection, KeyShareSelector,
+            danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+        },
+        crypto::{
+            CryptoProvider, SupportedKxGroup,
+            aws_lc_rs::{self, kx_group},
+            verify_tls12_signature, verify_tls13_signature,
+        },
         pki_types::{CertificateDer, ServerName, UnixTime},
     },
 };
@@ -185,17 +192,33 @@ impl ServerCertVerifier for ByPrint {
 /// `old` = TLS 1.2 only. Whoever uses it several times resumes the same TLS session: some FTP servers demand it for the
 /// files.
 const OLD: &[&rustls::SupportedProtocolVersion] = &[&rustls::version::TLS12];
-#[allow(deprecated)] // ring is enough: RDP servers don't use post-quantum exchanges yet
-pub fn tls_config(old: bool) -> Arc<ClientConfig> {
-    let p = Arc::new(ring::default_provider());
-    Arc::new(
-        ClientConfig::builder_with_provider(p.clone())
-            .with_protocol_versions(if old { OLD } else { rustls::ALL_VERSIONS })
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(ByPrint(p)))
-            .with_no_client_auth(),
-    )
+/// With `pqc` the first message carries a ready key only for X25519MLKEM768: were there a classic one too, some servers
+/// would take that one even though they know another hybrid.
+#[derive(Debug)]
+struct Hybrid;
+impl KeyShareSelector for Hybrid {
+    fn select_key_shares(&self, hint: Option<usize>, _: &[&'static dyn SupportedKxGroup]) -> KeyShareSelection {
+        KeyShareSelection::new().with(hint.unwrap_or(0))
+    }
+}
+/// First the post-quantum hybrid X25519MLKEM768, as rustls does by default, then the classic exchanges. With `pqc` also
+/// the other two hybrids: a Windows may have only one of those turned on.
+pub fn tls_config(old: bool, pqc: bool) -> Arc<ClientConfig> {
+    let mut p = aws_lc_rs::default_provider();
+    if pqc {
+        p.kx_groups.splice(1..1, [kx_group::SECP384R1MLKEM1024, kx_group::SECP256R1MLKEM768]);
+    }
+    let p = Arc::new(p);
+    let mut c = ClientConfig::builder_with_provider(p.clone())
+        .with_protocol_versions(if old { OLD } else { rustls::ALL_VERSIONS })
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(ByPrint(p)))
+        .with_no_client_auth();
+    if pqc {
+        c.kx_selector = &Hybrid
+    }
+    Arc::new(c)
 }
 pub async fn tls(c: Arc<ClientConfig>, raw: Boxed, host: &str) -> std::io::Result<TlsStream<Boxed>> {
     let name = ServerName::try_from(host.trim_matches(['[', ']']).to_string())
@@ -222,7 +245,7 @@ pub async fn public(chain: Chain, host: &str) -> bool {
         return false;
     }
     crate::app::heavy(move || {
-        rustls_platform_verifier::Verifier::new(Arc::new(ring::default_provider()))
+        rustls_platform_verifier::Verifier::new(Arc::new(aws_lc_rs::default_provider()))
             .is_ok_and(|v| v.verify_server_cert(&chain[0], &chain[1..], &name, &[], UnixTime::now()).is_ok())
     })
     .await
@@ -466,23 +489,29 @@ async fn rfb(app: &App, win: &str, x: &Value, ws: &mut Ws, c: &mut Boxed) -> Res
     ws.send(Message::binary(if old { head } else { vec![1, pick] })).await.map_err(|_| gone())
 }
 /// Fingerprint of an RDP server's certificate, without signing in.
-pub async fn identity(mut raw: Boxed, host: &str) -> Option<String> {
+pub async fn identity(mut raw: Boxed, host: &str, pqc: bool) -> Option<String> {
     raw.write_all(&[3, 0, 0, 19, 14, 0xe0, 0, 0, 0, 0, 0, 1, 0, 8, 0, 3, 0, 0, 0]).await.ok()?;
     let a = tpkt(&mut raw).await.ok()?;
     if a[11] != 2 {
         return None;
     }
-    let t = tls(tls_config(false), raw, host).await.ok()?;
+    let t = tls(tls_config(false, pqc), raw, host).await.ok()?;
     t.get_ref().1.peer_certificates()?.first().map(|c| fingerprint(c))
 }
 /// First exchange with the server; with TLS if it accepts it.
-async fn hello(mut raw: Boxed, host: &str, x224: &[u8]) -> Result<(Vec<u8>, Option<TlsStream<Boxed>>), String> {
+async fn hello(
+    mut raw: Boxed,
+    host: &str,
+    x224: &[u8],
+    pqc: bool,
+) -> Result<(Vec<u8>, Option<TlsStream<Boxed>>), String> {
     raw.write_all(x224).await.map_err(|e| e.to_string())?;
     let answer = tpkt(&mut raw).await?;
     if answer[11] != 2 || answer[15..19] == [0; 4] {
         return Ok((answer, None));
     }
-    let sec = tls(tls_config(false), raw, host).await.map_err(|e| tr!("TLS con il server RDP non riuscito: {0}", e))?;
+    let sec =
+        tls(tls_config(false, pqc), raw, host).await.map_err(|e| tr!("TLS con il server RDP non riuscito: {0}", e))?;
     Ok((answer, Some(sec)))
 }
 async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) -> Result<(), String> {
@@ -492,7 +521,7 @@ async fn bridge(app: &'static App, ws: &mut Ws, session: &Value, x224: &[u8]) ->
     let way = Way::open(app, &win, session).await?;
     let (answer, sec) = loop {
         let raw = way.dial(host, port).await?;
-        match hello(raw, host, &anonymous(x224)).await {
+        match hello(raw, host, &anonymous(x224), app.pqc()).await {
             Ok(x) => break x,
             Err(e) => {
                 trace::note("rdp", &format!("{label}: {e}"));
@@ -694,5 +723,50 @@ fn sign_in_alone() {
         let mut y = x.clone();
         assert!(!autologon(&mut y));
         assert_eq!(x, y)
+    }
+}
+
+#[cfg(test)]
+mod groups {
+    use super::*;
+    #[test]
+    fn hybrids_first() {
+        let names = |pqc| {
+            let c = tls_config(false, pqc);
+            c.crypto_provider().kx_groups.iter().map(|g| format!("{:?}", g.name())).collect::<Vec<_>>()
+        };
+        let classic = ["secp384r1", "X25519", "secp256r1"];
+        assert_eq!(names(false), [&["X25519MLKEM768"][..], &classic].concat());
+        assert_eq!(
+            names(true),
+            [&["X25519MLKEM768", "secp384r1MLKEM1024", "secp256r1MLKEM768"][..], &classic].concat()
+        );
+    }
+    /// The keys ready in the first message, read from the bytes that really leave.
+    fn ready(pqc: bool) -> Vec<u16> {
+        let mut c = rustls::ClientConnection::new(tls_config(false, pqc), "server.test".try_into().unwrap()).unwrap();
+        let mut b = vec![];
+        c.write_tls(&mut b).unwrap();
+        let n = |i: usize| u16::from_be_bytes([b[i], b[i + 1]]) as usize;
+        let mut i = 43; // after record, message, version and random: session, ciphers, compression, extensions
+        i += 1 + b[i] as usize;
+        i += 2 + n(i);
+        i += 1 + b[i] as usize;
+        i += 2;
+        while n(i) != 51 {
+            i += 4 + n(i + 2)
+        }
+        let end = i + 6 + n(i + 4);
+        i += 6;
+        let mut l = vec![];
+        while i < end {
+            l.push(n(i) as u16);
+            i += 4 + n(i + 2)
+        }
+        l
+    }
+    #[test]
+    fn a_single_ready_key() {
+        assert_eq!((ready(false), ready(true)), (vec![0x11ec, 0x0018], vec![0x11ec]))
     }
 }

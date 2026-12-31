@@ -268,10 +268,9 @@ fn obey_tests() {
     });
 }
 
-#[allow(deprecated)] // ring is enough for HTTPS and RDP
 fn main() {
     no_dumps();
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         return mcp::bridge();
     }

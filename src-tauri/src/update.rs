@@ -118,7 +118,7 @@ fn manifest(raw: &str, key: &str, kind: Kind) -> Result<Found, String> {
         let (d, sig) = (v["dati"].as_str()?, B64.decode(v["firma"].as_str()?).ok()?);
         let k = B64.decode(key).ok()?;
         let k = k.strip_prefix(&[0x30, 0x2a, 0x30, 5, 6, 3, 0x2b, 0x65, 0x70, 3, 0x21, 0][..])?;
-        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, k)
+        aws_lc_rs::signature::UnparsedPublicKey::new(&aws_lc_rs::signature::ED25519, k)
             .verify(format!("plancia-aggiornamento-1\n{d}").as_bytes(), &sig)
             .ok()?;
         let m: Value = serde_json::from_str(d).ok()?;
@@ -416,7 +416,7 @@ pub fn outcome(a: &'static App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
     #[test]
     fn copy_before_installing() {
         let d = std::env::temp_dir().join(format!("plancia-copia-{}", uuid::Uuid::new_v4()));
@@ -464,7 +464,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn real_channel() {
-        let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
+        let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
         for k in [Kind::Exe, Kind::AppImage, Kind::Deb] {
             let f = latest(k, "0.0.1").await.unwrap().expect("nessuna versione");
             let b = get(&f.url).await.unwrap().bytes().await.unwrap();
