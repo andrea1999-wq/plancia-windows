@@ -1,0 +1,12 @@
+dist-rust
+dist-test
+build
+engine/data
+src-tauri
+licenses
+node_modules
+package-lock.json
+android/strumenti
+uscita
+*.md
+*.yml

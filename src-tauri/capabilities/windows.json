@@ -1,1 +1,1 @@
-{ "identifier": "finestre", "description": "Eventi, trascinamento della finestra e i due comandi di Plancia", "windows": ["main", "desk-*"], "permissions": ["allow-call", "allow-piece", "core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"] }
+{ "identifier": "finestre", "description": "Eventi, trascinamento della finestra e i comandi di Plancia", "windows": ["main", "desk-*"], "permissions": ["allow-call", "allow-piece", "allow-screen", "core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-start-dragging"] }

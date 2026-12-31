@@ -13,7 +13,8 @@ import (
 	"tailscale.com/ipn"
 )
 
-// store tiene l'identità del dispositivo in un file cifrato (AES-256-GCM). La chiave sta nell'archivio di Plancia: il file da solo non serve a nessuno.
+// store keeps the device's identity in an encrypted file (AES-256-GCM). The key is in Plancia's vault: the file alone
+// is of no use to anyone.
 type store struct {
 	m    sync.Mutex
 	path string
@@ -38,7 +39,7 @@ func openStore(path string, secret []byte) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Un file rovinato o di un altro archivio non si può leggere: si riparte come dispositivo nuovo.
+	// A damaged file, or one from another vault, can't be read: it starts again as a new device.
 	if n := g.NonceSize(); len(raw) > n {
 		if t, err := g.Open(nil, raw[:n], raw[n:], nil); err == nil {
 			if json.Unmarshal(t, &s.data) != nil || s.data == nil {

@@ -1,4 +1,5 @@
-// Per le prove: un dispositivo della rete che risponde. Uso: test SERVER CHIAVE CARTELLA PORTA DESTINAZIONE [rete annunciata]
+// For the tests: a device of the network that answers. Usage: test SERVER KEY FOLDER PORT DESTINATION [announced
+// network]
 package main
 
 import (

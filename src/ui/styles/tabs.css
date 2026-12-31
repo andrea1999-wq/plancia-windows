@@ -1,0 +1,256 @@
+/* The tabs, the panes and the terminal. */
+.stage {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  column-gap: 8px;
+}
+.strip {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 4px 6px 0;
+}
+.tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  height: 100%;
+}
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 90px;
+  max-width: 210px;
+  padding: 0 5px 0 11px;
+  border-radius: 9px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.tab span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab:hover {
+  background: var(--hover);
+}
+.tab.on {
+  background: var(--raise);
+  color: var(--text);
+}
+[data-theme='chiaro'] .tab.on {
+  box-shadow: 0 1px 3px #1b274026;
+}
+.strip.focus .tab.on {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.tab .ib {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+.ai-dot {
+  color: var(--ai);
+}
+.node.hue,
+.tab.hue {
+  position: relative;
+}
+.node.hue:before,
+.tab.hue:before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--g);
+}
+.tab.hue:before {
+  inset: auto 9px 0;
+  width: auto;
+  height: 2.5px;
+}
+.blob {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--g);
+}
+.rdp-bar .blob {
+  margin-right: 7px;
+}
+.hues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 4px;
+}
+.hues button {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--g, transparent);
+  border: 2px solid transparent;
+}
+.hues .none {
+  border: 2px dashed var(--dim);
+  background: color-mix(in srgb, var(--g, transparent) 35%, transparent);
+}
+.hues button[aria-checked='true'] {
+  box-shadow:
+    0 0 0 2px var(--raise),
+    0 0 0 4px var(--text);
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dim);
+  flex: none;
+}
+.dot.aperta {
+  background: var(--ok);
+}
+.dot.apre {
+  background: var(--warn);
+  animation: pulse 1s infinite alternate;
+}
+.dot.chiusa {
+  background: var(--bad);
+}
+@keyframes pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  color: var(--dim);
+  white-space: nowrap;
+  font-size: 12.5px;
+  flex: none;
+}
+.chip:not(:disabled):hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.chip.on {
+  color: var(--accent);
+  border-color: currentColor;
+}
+.chip.ai.on {
+  color: var(--ai);
+}
+.view {
+  container-type: inline-size;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+.blank {
+  display: grid;
+  place-items: center;
+  overflow: auto;
+}
+.n2 .blank.focus,
+.n3 .blank.focus,
+.n4 .blank.focus {
+  border-color: var(--accent);
+}
+.term {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 4px 6px 12px;
+}
+.term-box {
+  width: 100%;
+  height: 100%;
+}
+.xterm .xterm-viewport {
+  background: transparent !important;
+}
+.find {
+  position: absolute;
+  top: 10px;
+  right: 20px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 6px 4px 11px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  z-index: 5;
+}
+.find input {
+  background: none;
+  border: 0;
+  width: 190px;
+  outline: none;
+}
+.over {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  background: var(--card);
+  z-index: 4;
+}
+.over.end {
+  background: color-mix(in srgb, var(--card) 62%, transparent);
+  align-content: end;
+  padding-bottom: 26px;
+}
+.over-card {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+  max-width: 440px;
+  padding: 18px 22px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+.spin {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+  margin-bottom: 6px;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}

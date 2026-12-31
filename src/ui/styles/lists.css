@@ -1,0 +1,303 @@
+/* Notices, tunnels, VPNs, commands, more servers. */
+.toasts {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  z-index: 50;
+  pointer-events: none;
+}
+.toasts div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: min(560px, 90vw);
+  padding: 10px 15px;
+  border-radius: 11px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  animation: fade 0.15s;
+}
+.toasts .ico {
+  color: var(--ok);
+}
+.toasts .bad .ico {
+  color: var(--bad);
+}
+.u {
+  text-decoration: underline;
+}
+.hint {
+  color: var(--warn);
+  font-size: 12.5px;
+}
+.mono,
+.cmd {
+  font:
+    12.5px/1.5 'Cascadia Code',
+    'JetBrains Mono',
+    Consolas,
+    'DejaVu Sans Mono',
+    monospace !important;
+}
+.cmd,
+.results pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.more {
+  display: grid;
+}
+.more summary {
+  color: var(--dim);
+  cursor: pointer;
+  width: fit-content;
+}
+.more[open] summary {
+  margin-bottom: 10px;
+}
+.more .check {
+  padding: 5px 0;
+  flex-wrap: wrap;
+}
+.more .check small {
+  width: 100%;
+  padding-left: 25px;
+  margin-top: -4px;
+}
+.more .sub {
+  margin-left: 25px;
+}
+.count {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 1px 7px;
+  border-radius: 20px;
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+}
+.rows {
+  display: grid;
+  align-content: start;
+}
+.rows h3 {
+  margin: 12px 0 2px;
+}
+.trow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 4px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.rows > .trow:first-child {
+  border-top: 0;
+}
+.trow .grow,
+.trow .hit {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+.trow .hit {
+  flex: 1;
+  border-radius: 8px;
+  padding: 2px 6px;
+}
+.trow .hit:hover b {
+  color: var(--accent);
+}
+.trow code,
+.trow small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dim);
+  font-size: 12px;
+}
+.trow code {
+  font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, 'DejaVu Sans Mono', monospace;
+}
+.switch {
+  flex: none;
+  width: 36px;
+  height: 21px;
+  border-radius: 20px;
+  background: var(--line);
+  padding: 2.5px;
+  transition: background 0.15s;
+}
+.switch i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text);
+  transition: transform 0.15s;
+}
+.switch.on {
+  background: var(--accent);
+}
+.switch.on i {
+  transform: translateX(15px);
+  background: var(--on-accent);
+}
+.tag {
+  flex: none;
+  font-size: 12px;
+  color: var(--dim);
+}
+.tag.attivo {
+  color: var(--ok);
+}
+.tag.apre {
+  color: var(--warn);
+}
+.tag.errore {
+  color: var(--bad);
+}
+.cols.multi {
+  grid-auto-flow: row;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 20px;
+}
+.multi > div {
+  display: grid;
+  gap: 9px;
+  align-content: start;
+  min-width: 0;
+}
+.multi .inline {
+  min-height: 28px;
+}
+.multi select,
+.multi textarea {
+  padding: 5px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.multi .inline select {
+  max-width: 220px;
+}
+.multi textarea {
+  resize: vertical;
+  padding: 9px 11px;
+}
+.picks {
+  display: grid;
+  gap: 2px;
+  max-height: 230px;
+  overflow: auto;
+}
+.picks .check {
+  padding: 5px 2px;
+}
+.picks span {
+  display: grid;
+  min-width: 0;
+}
+.results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+.results section {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  overflow: hidden;
+  min-width: 0;
+}
+.results header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 12px;
+}
+.results .modal header,
+.results header {
+  color: var(--text);
+}
+.results pre {
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  max-height: 220px;
+  overflow: auto;
+  font:
+    12px/1.5 'Cascadia Code',
+    'JetBrains Mono',
+    Consolas,
+    'DejaVu Sans Mono',
+    monospace;
+}
+.node.dir .ib {
+  width: 22px;
+  height: 22px;
+}
+.node.dir .grow {
+  text-align: left;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 10px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--dim);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@container (max-width:640px) {
+  .files {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(340px, 100%);
+    background: var(--card);
+    z-index: 3;
+    box-shadow: var(--shadow);
+  }
+}
+@container (max-width:460px) {
+  .strip .chip {
+    width: 29px;
+    padding: 0;
+    justify-content: center;
+    font-size: 0;
+    gap: 0;
+  }
+}
+@media (max-width: 1000px) {
+  .omni {
+    display: none;
+  }
+  .side {
+    width: 210px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01s !important;
+    transition: none !important;
+  }
+}

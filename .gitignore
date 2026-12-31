@@ -13,6 +13,7 @@ firma
 *.p12
 *.pfx
 build/linux
+build/sorgenti
 src-tauri/target
 src-tauri/gen
 engine/target
@@ -20,3 +21,4 @@ engine/android/target
 dist-rust
 /target
 /android/target
+__pycache__/

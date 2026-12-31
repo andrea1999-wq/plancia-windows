@@ -1,13 +1,15 @@
-// Motore Headscale di Plancia: collega solo Plancia alla rete, senza toccare quella del PC o del telefono e senza amministratore.
-// Usa la libreria open source di Tailscale (tsnet), la stessa per Windows, Linux e Android.
+// Plancia's Headscale engine: it connects only Plancia to the network, without touching that of the PC or the phone and
+// without administrator rights.
+// It uses Tailscale's open source library (tsnet), the same for Windows, Linux and Android.
 //
-// Da stdin arrivano righe "chiave=valore" e una riga vuota: token, server, name (nome del dispositivo), dir (cartella privata),
-// secret (32 byte in esadecimale: cifra l'identità del dispositivo sul disco), authkey (facoltativa), e sul telefono dns e address.
-// Dopo, sul telefono, le stesse righe dns e address seguite da una vuota dicono che la rete è cambiata (Wi-Fi, 5G).
-// Quando stdin si chiude, cioè quando Plancia non c'è più, il motore si spegne.
+// From stdin come "key=value" lines and an empty line: token, server, name (the device's name), dir (private folder),
+// secret (32 bytes in hexadecimal: encrypts the device's identity on disk), authkey (optional), and on the phone dns
+// and address. Later, on the phone, the same dns and address lines followed by an empty one say that the network has
+// changed (Wi-Fi, 5G). When stdin closes, that is when Plancia is gone, the engine turns off.
 //
-// Su stdout escono "accesso URL" (il dispositivo va approvato: la pagina da aprire), "porta N" quando è collegato, "errore PERCHÉ [testo in base64]".
-// Sulla porta, solo da questo PC, ogni collegamento comincia con "token host porta\n"; la risposta è "ok\n", "no rotta\n" (fuori dalla rete), "no rete\n" o "no vpn\n".
+// On stdout come "accesso URL" (the device has to be approved: the page to open), "porta N" (the port) when it is
+// connected, "errore WHY [text in base64]". On that port, only from this PC, each connection starts with "token host
+// port\n"; the answer is "ok\n", "no rotta\n" (outside the network), "no rete\n" (no network) or "no vpn\n".
 package main
 
 import (
@@ -45,7 +47,7 @@ func die(why string, err error) {
 	os.Exit(1)
 }
 
-// loopback: senza cifratura solo su questo stesso computer (le prove).
+// loopback: without encryption only on this very computer (the tests).
 func loopback(h string) bool { return h == "localhost" || h == "127.0.0.1" || h == "::1" }
 
 func main() {
@@ -74,7 +76,7 @@ func main() {
 	if err != nil || len(secret) != 32 || len(one("token")) < 32 || one("dir") == "" || bad != nil || u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
 		die("configurazione", nil)
 	}
-	// Niente registri tecnici mandati a Tailscale.
+	// No technical logs sent to Tailscale.
 	envknob.SetNoLogsNoSupport()
 	if err := os.MkdirAll(one("dir"), 0o700); err != nil {
 		die("cartella", err)
@@ -99,7 +101,7 @@ func main() {
 		die("avvio", err)
 	}
 	ctx := context.Background()
-	// Le reti di casa o dell'ufficio annunciate dagli altri dispositivi.
+	// The home or office networks announced by the other devices.
 	if _, err := lc.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{RouteAll: true}, RouteAllSet: true}); err != nil {
 		die("avvio", err)
 	}
@@ -122,7 +124,8 @@ func main() {
 	}
 }
 
-// follow segue lo stato: dice quando il dispositivo va approvato, quando è collegato e se l'accesso viene tolto.
+// follow follows the state: it says when the device has to be approved, when it is connected and whether the access is
+// taken away.
 func follow(ctx context.Context, lc *local.Client, up *atomic.Bool, ready chan struct{}) {
 	w, err := lc.WatchIPNBus(ctx, ipn.NotifyInitialState|ipn.NotifyInitialPrefs)
 	if err != nil {
@@ -162,7 +165,7 @@ func follow(ctx context.Context, lc *local.Client, up *atomic.Bool, ready chan s
 
 var errRoute = errors.New("fuori dalla rete")
 
-// inside: l'indirizzo è di un dispositivo o di una rete annunciata. Un'uscita internet (/0) non conta.
+// inside: the address belongs to a device or to an announced network. An internet exit (/0) doesn't count.
 func inside(st *ipnstate.Status, a netip.Addr) bool {
 	for _, p := range st.Peer {
 		if p.AllowedIPs == nil {
@@ -177,7 +180,8 @@ func inside(st *ipnstate.Status, a netip.Addr) bool {
 	return false
 }
 
-// find trova l'indirizzo: prima tra i nomi dei dispositivi, poi con il DNS normale. Ciò che non è della rete si rifiuta, invece di uscire dal PC.
+// find finds the address: first among the devices' names, then with the normal DNS. What doesn't belong to the network
+// is refused, instead of going out from the PC.
 func find(ctx context.Context, st *ipnstate.Status, host string) (netip.Addr, error) {
 	if a, err := netip.ParseAddr(host); err == nil {
 		if a = a.Unmap(); inside(st, a) {
@@ -244,7 +248,7 @@ func serve(c net.Conn, token string, s *tsnet.Server, lc *local.Client, up *atom
 
 func dial(ctx context.Context, s *tsnet.Server, lc *local.Client, host, port string) (net.Conn, error) {
 	var a netip.Addr
-	// Appena collegati l'elenco dei dispositivi può arrivare un attimo dopo.
+	// Just after connecting, the list of devices may arrive a moment later.
 	for i := 0; ; i++ {
 		st, err := lc.Status(ctx)
 		if err != nil {
@@ -265,7 +269,7 @@ func dial(ctx context.Context, s *tsnet.Server, lc *local.Client, host, port str
 	return s.Dial(ctx, "tcp", net.JoinHostPort(a.String(), port))
 }
 
-// listen aspetta i cambi di rete del telefono; quando Plancia non c'è più, spegne tutto.
+// listen waits for the phone's network changes; when Plancia is gone, it turns everything off.
 func listen(in *bufio.Reader, mobile bool, mon *atomic.Pointer[netmon.Monitor]) {
 	var addrs, dns []string
 	for {
@@ -291,10 +295,10 @@ func listen(in *bufio.Reader, mobile bool, mon *atomic.Pointer[netmon.Monitor]) 
 	}
 }
 
-// names sono i server DNS della rete attuale.
+// names are the DNS servers of the current network.
 var names atomic.Pointer[[]string]
 
-// phone: su Android un programma non può leggere né le schede di rete né i server DNS. Glieli dà l'app.
+// phone: on Android a program can read neither the network cards nor the DNS servers. The app gives them to it.
 func phone(addrs, dns []string) {
 	if len(dns) > 0 && names.Swap(&dns) == nil {
 		var n atomic.Uint32

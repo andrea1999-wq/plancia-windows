@@ -1,0 +1,241 @@
+/* Buttons, fields and windows on top. */
+.btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--hover);
+  font-weight: 550;
+  white-space: nowrap;
+}
+.btn:not(:disabled):hover {
+  border-color: var(--dim);
+}
+.btn.main {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+.btn.red {
+  background: var(--bad);
+  color: #1d0508;
+  border-color: transparent;
+}
+[data-theme='chiaro'] .btn.red {
+  color: #fff;
+}
+.btn.main:not(:disabled):hover,
+.btn.red:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+.btn.ghost {
+  background: none;
+  border-color: transparent;
+}
+.btn.big {
+  height: 42px;
+}
+.seg {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--hover);
+  width: fit-content;
+}
+.seg button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 8px;
+  color: var(--dim);
+}
+.seg button.on {
+  background: var(--raise);
+  color: var(--text);
+  box-shadow: 0 1px 4px #0004;
+}
+.seg.sm button {
+  height: 26px;
+  padding: 0 12px;
+}
+input:not([type='checkbox']),
+select,
+textarea {
+  min-width: 0;
+}
+.field {
+  display: grid;
+  gap: 5px;
+  align-content: start;
+  min-width: 0;
+}
+.field > span {
+  font-size: 12.5px;
+  color: var(--dim);
+}
+.field input,
+.field select,
+.field textarea,
+.set select,
+.set input,
+.filter,
+.note,
+.gate input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.field textarea {
+  resize: vertical;
+}
+.field input:focus,
+.field select:focus,
+.field textarea:focus,
+.set input:focus,
+.filter:focus,
+.note:focus,
+.gate input:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+select option {
+  background: var(--raise);
+}
+.cols {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.cols.c3 {
+  grid-auto-flow: row;
+  grid-template-columns: 1fr 96px;
+}
+.cols.c4 {
+  grid-auto-flow: row;
+  grid-template-columns: 1fr 1fr 1fr auto;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+.check input {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.veil {
+  position: fixed;
+  inset: 0;
+  background: #05070cb3;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  z-index: 20;
+  animation: fade 0.12s;
+}
+[data-theme='chiaro'] .veil {
+  background: #1b274059;
+}
+.veil.top {
+  z-index: 30;
+}
+.veil.pal {
+  place-items: start center;
+  padding-top: 13vh;
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+.modal {
+  width: min(560px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+.modal.wide {
+  width: min(900px, 100%);
+}
+.modal.ask {
+  width: min(460px, 100%);
+}
+.modal header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 16px 6px 20px;
+  color: var(--accent);
+}
+.modal.danger header {
+  color: var(--bad);
+}
+.modal h2 {
+  flex: 1;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.modal .body {
+  padding: 12px 20px 18px;
+  overflow: auto;
+  display: grid;
+  gap: 14px;
+}
+.modal footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+.modal h3 {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--accent);
+  margin-top: 8px;
+}
+.set {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.notes {
+  max-height: 150px;
+  overflow: auto;
+  font-size: 12.5px;
+}
+.set input.grow {
+  min-width: 0;
+}
+.set.col {
+  display: grid;
+  gap: 10px;
+}
+.set p {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.set select {
+  width: auto;
+}
+.set .btn,
+.set .inline {
+  flex: none;
+}

@@ -85,7 +85,19 @@ npm run rust:pacchetti -- windows
 ```
 **With your own updates.** Write your public repository in `pc` inside `src/shared/channel.json`, empty `chiave`, and run `npm run chiavi`: it creates your keys in `firma/`, which git ignores, and writes the public one there. For no updates leave `pc` empty. Keep `firma/` somewhere safe: whoever has it can sign updates your PCs accept, and without it installed copies stop updating. `npm run firma -- FILE.exe` signs the installer, `scripts/schede.mjs` writes the signed update cards to put in the release next to the packages.
 
-Code comments and script messages are in Italian.
+Where things are:
+
+| Folder | What it holds |
+|---|---|
+| `src/ui/` | the interface (Preact), one screen per file; its styles are in `src/ui/styles/` |
+| `src/shared/` | types, texts, risk rules and how a server's status is read |
+| `src-tauri/src/commands/` | what the interface can ask of the program, by subject |
+| `src-tauri/src/vpn/`, `src-tauri/src/ai/` | the VPNs, Claude Code and Codex |
+| `src-tauri/src/` | terminals, files, remote desktops, tunnels, updates |
+| `engine/` | the vault and the rules shared with the phone: [plancia-api](https://github.com/andrea1999-wq/plancia-api) |
+| `test/` | tests that drive the real program |
+
+Names and comments in the code are in English; script messages are in Italian.
 
 ## License
 
@@ -180,6 +192,20 @@ sudo apt install nsis mingw-w64 default-jre-headless && rustup target add x86_64
 npm run rust:pacchetti -- windows
 ```
 **Con i propri aggiornamenti.** Scrivi il tuo repository pubblico in `pc`, dentro `src/shared/channel.json`, svuota `chiave` e lancia `npm run chiavi`: crea le tue chiavi in `firma/`, che git ignora, e scrive lì quella pubblica. Per non avere aggiornamenti lascia vuoto `pc`. Tieni `firma/` al sicuro: chi ce l'ha può firmare aggiornamenti che i tuoi PC accettano, e senza le copie installate non si aggiornano più. `npm run firma -- FILE.exe` firma l'installer, `scripts/schede.mjs` scrive le schede firmate da mettere nella release accanto ai pacchetti.
+
+Dove si trova che cosa:
+
+| Cartella | Che cosa contiene |
+|---|---|
+| `src/ui/` | l'interfaccia (Preact), una schermata per file; gli stili sono in `src/ui/styles/` |
+| `src/shared/` | tipi, testi, regole sui rischi e lettura dello stato dei server |
+| `src-tauri/src/commands/` | quello che l'interfaccia può chiedere al programma, per argomento |
+| `src-tauri/src/vpn/`, `src-tauri/src/ai/` | le VPN, Claude Code e Codex |
+| `src-tauri/src/` | terminali, file, desktop remoti, tunnel, aggiornamenti |
+| `engine/` | l'archivio e le regole in comune con il telefono: [plancia-api](https://github.com/andrea1999-wq/plancia-api) |
+| `test/` | prove che usano il programma vero |
+
+Nel codice nomi e commenti sono in inglese; i messaggi degli script sono in italiano.
 
 ## Licenza
 

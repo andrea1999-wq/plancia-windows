@@ -1,6 +1,33 @@
-// Ogni testo usato in Rust e nell'app Android deve esistere nel dizionario comune, altrimenti in inglese e tedesco resta in italiano.
+// Every text used in Rust and in the Android app must exist in the shared dictionary, otherwise in English and German
+// it stays in Italian.
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-const T = JSON.parse(readFileSync('engine/data/i18n.json', 'utf8')), has = new Set(Array.isArray(T) ? T.map(x => x[0]) : Object.keys(T)), out = []
-for (const f of ['src-tauri/src/', 'engine/src/', 'engine/android/src/'].filter(existsSync).flatMap(d => readdirSync(d).filter(f => f.endsWith('.rs')).map(f => d + f))) for (const m of readFileSync(f, 'utf8').matchAll(/\btr!\("((?:[^"\\]|\\.)*)"/g)) { const k = JSON.parse(`"${m[1]}"`); if (!has.has(k)) out.push([f, k]) }
-for (const f of ['android/kotlin/it/plancia/app/', 'android/java/it/plancia/app/'].filter(existsSync).flatMap(d => readdirSync(d).map(f => d + f))) for (const m of readFileSync(f, 'utf8').matchAll(/\bT\.r\("((?:[^"\\]|\\.)*)"/g)) { const k = JSON.parse(`"${m[1]}"`); if (!has.has(k)) out.push([f, k]) }
-if (out.length) { console.log(out.map(x => x.join(': ')).join('\n')); process.exit(1) } console.log('testi Rust e Android: tutti tradotti')
+
+const dictionary = JSON.parse(readFileSync('engine/data/i18n.json', 'utf8'))
+const known = new Set(Array.isArray(dictionary) ? dictionary.map(x => x[0]) : Object.keys(dictionary))
+const missing = []
+
+/** Looks for the texts in every file of these folders, the folders inside included. */
+function look(folders, extensions, call) {
+  for (const folder of folders.filter(existsSync)) {
+    for (const name of readdirSync(folder, { recursive: true }).filter(f => extensions.some(e => f.endsWith(e)))) {
+      for (const m of readFileSync(folder + name, 'utf8').matchAll(call)) {
+        const text = JSON.parse(`"${m[1]}"`)
+        if (!known.has(text)) missing.push(`${folder}${name}: ${text}`)
+        found++
+      }
+    }
+  }
+}
+let found = 0
+look(['src-tauri/src/', 'engine/src/', 'engine/android/src/'], ['.rs'], /\btr!\(\s*"((?:[^"\\]|\\.)*)"/g)
+look(
+  ['android/kotlin/it/plancia/app/', 'android/java/it/plancia/app/'],
+  ['.kt', '.java'],
+  /\bT\.r\(\s*"((?:[^"\\]|\\.)*)"/g,
+)
+
+if (missing.length) {
+  console.log(missing.join('\n'))
+  process.exit(1)
+}
+console.log(`testi Rust e Android: ${found}, tutti tradotti`)

@@ -14,7 +14,7 @@ var (
 	once sync.Once
 )
 
-// interfaces dà a Tailscale una sola scheda di rete, con gli indirizzi letti dall'app.
+// interfaces gives Tailscale a single network card, with the addresses read by the app.
 func interfaces(addrs []string) {
 	var l []net.Addr
 	for _, a := range addrs {

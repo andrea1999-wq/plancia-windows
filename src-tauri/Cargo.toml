@@ -1,6 +1,6 @@
 [package]
 name = "plancia"
-version = "0.7.8"
+version = "0.7.9"
 description = "Client SSH, SFTP e desktop remoto"
 edition = "2024"
 publish = false
@@ -56,18 +56,20 @@ libc = "0.2"
 zbus = "6.9"
 
 [target.'cfg(windows)'.dependencies]
-# Di proposito diversa da quella di Tauri (0.62): con le nostre opzioni quella andrebbe ricompilata intera, e serve molta memoria.
+# Different from Tauri's (0.62) on purpose: with our options that one would have to be rebuilt whole, and it needs a lot
+# of memory.
 windows = { version = "0.61", features = ["Security_Credentials", "Security_Cryptography", "Storage_Streams"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_DataExchange", "Win32_System_ErrorReporting", "Win32_System_RemoteDesktop", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = true
 codegen-units = 1
-opt-level = "s"
+# For speed and not for size: opening the vault takes half the time, encryption a quarter.
+opt-level = 3
 panic = "abort"
 strip = true
 
-# Senza ottimizzazione scrypt impiega decine di secondi anche nelle prove.
+# Without optimisation scrypt takes tens of seconds even in the tests.
 [profile.dev.package."*"]
 opt-level = 2
 debug = false

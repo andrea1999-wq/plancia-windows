@@ -1,42 +1,117 @@
-//! Di quale server è un'identità già accettata. Ogni sessione ha la sua: due clienti possono avere un server allo stesso indirizzo.
-//! Stesse regole di src/shared/identita.ts.
+//! Which server an identity already accepted belongs to. Each session has its own: two customers can have a server at
+//! the same address.
+//! The same rules as android/kotlin/it/plancia/app/ServerPath.kt.
 use crate::{app::App, ssh::s};
 use serde_json::Value;
 
-fn family(x: &Value) -> &str { match s(x, "kind") { "ssh" | "sftp" | "mosh" => "hk", k => k } }
-/// Fino alla 0.5.8 contava solo l'indirizzo.
-fn old_id(x: &Value) -> String { format!("{}:{}:{}", family(x), s(x, "host"), x["port"]) }
-pub fn own_id(x: &Value) -> String { format!("{}#{}", old_id(x), s(x, "id")) }
-/// Stesso gruppo e stessa strada: è lo stesso server salvato due volte (per esempio SSH e SFTP).
-fn together(a: &Value, b: &Value) -> bool { ["folder", "vpnId", "jumpId"].iter().all(|k| s(a, k) == s(b, k)) }
-fn same_address<'a>(all: &'a [Value], x: &'a Value) -> impl Iterator<Item = &'a Value> { all.iter().filter(move |y| y["id"] != x["id"] && old_id(y) == old_id(x)) }
-/// Impronta già accettata per questa sessione. Quella vecchia, legata al solo indirizzo, vale se nessun altro server salvato ce l'ha uguale.
-fn find(all: &[Value], print: impl Fn(&str) -> Option<String>, x: &Value) -> Option<String> {
-    print(&own_id(x)).or_else(|| same_address(all, x).filter(|y| together(x, y)).find_map(|y| print(&own_id(y)))).or_else(|| if same_address(all, x).all(|y| together(x, y)) { print(&old_id(x)) } else { None })
+fn family(x: &Value) -> &str {
+    match s(x, "kind") {
+        "ssh" | "sftp" | "mosh" => "hk",
+        k => k,
+    }
 }
-/// Un altro server salvato, allo stesso indirizzo ma altrove, che ha proprio questa identità.
-fn double(all: &[Value], print: impl Fn(&str) -> Option<String>, x: &Value, fp: &str) -> Option<String> {
-    same_address(all, x).find(|y| !together(x, y) && print(&own_id(y)).as_deref() == Some(fp)).map(|y| if s(y, "folder").is_empty() { s(y, "name").into() } else { format!("{} / {}", s(y, "folder").replace('/', " / "), s(y, "name")) })
+/// Up to 0.5.8 only the address counted.
+fn old_id(x: &Value) -> String {
+    format!("{}:{}:{}", family(x), s(x, "host"), x["port"])
 }
-fn print(app: &App) -> impl Fn(&str) -> Option<String> + '_ { |id| app.store.get_as(id, "hostkey").map(|k| s(&k, "fingerprint").to_string()) }
-/// Che protezione ha già usato questo server: "nla" = la password non arriva mai in chiaro, "tls" o "chiaro" = l'utente ha accettato di farne a meno. Le versioni vecchie di Plancia ignorano questa voce.
-fn level_id(x: &Value) -> String { format!("sicurezza:{}", own_id(x)) }
-pub fn level(app: &App, x: &Value) -> Option<String> { app.store.get_as(&level_id(x), "sicurezza").map(|k| s(&k, "level").to_string()) }
-pub fn set_level(app: &App, x: &Value, l: &str) { if app.store.status() == "aperto" && level(app, x).as_deref() != Some(l) { let _ = app.put(vec![serde_json::json!({ "id": level_id(x), "type": "sicurezza", "updatedAt": 0, "level": l })]); } }
-pub fn known(app: &App, x: &Value) -> Option<String> { find(&app.store.items("session"), print(app), x) }
-pub fn twin(app: &App, x: &Value, fp: &str) -> Option<String> { double(&app.store.items("session"), print(app), x, fp) }
+pub fn own_id(x: &Value) -> String {
+    format!("{}#{}", old_id(x), s(x, "id"))
+}
+/// Same group and same way: it is the same server saved twice (for example SSH and SFTP).
+fn together(a: &Value, b: &Value) -> bool {
+    ["folder", "vpnId", "jumpId"].iter().all(|k| s(a, k) == s(b, k))
+}
+fn same_address<'a>(all: &'a [Value], x: &'a Value) -> impl Iterator<Item = &'a Value> {
+    all.iter().filter(move |y| y["id"] != x["id"] && old_id(y) == old_id(x))
+}
+/// Fingerprint already accepted for this session. The old one, tied to the address alone, is valid if no other saved
+/// server has the same one.
+fn find(all: &[Value], saved: impl Fn(&str) -> Option<String>, x: &Value) -> Option<String> {
+    saved(&own_id(x))
+        .or_else(|| same_address(all, x).filter(|y| together(x, y)).find_map(|y| saved(&own_id(y))))
+        .or_else(|| if same_address(all, x).all(|y| together(x, y)) { saved(&old_id(x)) } else { None })
+}
+/// Another saved server, at the same address but elsewhere, that has exactly this identity.
+fn server_with_same_identity(
+    all: &[Value],
+    saved: impl Fn(&str) -> Option<String>,
+    x: &Value,
+    fp: &str,
+) -> Option<String> {
+    same_address(all, x).find(|y| !together(x, y) && saved(&own_id(y)).as_deref() == Some(fp)).map(|y| {
+        if s(y, "folder").is_empty() {
+            s(y, "name").into()
+        } else {
+            format!("{} / {}", s(y, "folder").replace('/', " / "), s(y, "name"))
+        }
+    })
+}
+fn saved_fingerprints(app: &App) -> impl Fn(&str) -> Option<String> + '_ {
+    |id| app.store.get_as(id, "hostkey").map(|k| s(&k, "fingerprint").to_string())
+}
+/// Which protection this server has already used: "nla" = the password never arrives in the clear, "tls" or "chiaro" =
+/// the user agreed to do without. Old versions of Plancia ignore this entry.
+fn level_id(x: &Value) -> String {
+    format!("sicurezza:{}", own_id(x))
+}
+pub fn level(app: &App, x: &Value) -> Option<String> {
+    app.store.get_as(&level_id(x), "sicurezza").map(|k| s(&k, "level").to_string())
+}
+pub fn set_level(app: &App, x: &Value, l: &str) {
+    if app.store.status() == "aperto" && level(app, x).as_deref() != Some(l) {
+        let _ =
+            app.put(vec![serde_json::json!({ "id": level_id(x), "type": "sicurezza", "updatedAt": 0, "level": l })]);
+    }
+}
+pub fn known(app: &App, x: &Value) -> Option<String> {
+    find(&app.store.items("session"), saved_fingerprints(app), x)
+}
+pub fn twin(app: &App, x: &Value, fp: &str) -> Option<String> {
+    server_with_same_identity(&app.store.items("session"), saved_fingerprints(app), x, fp)
+}
 
 #[cfg(test)]
-mod tests { use super::*; use serde_json::json; use std::collections::HashMap;
-    #[test] fn clienti_con_lo_stesso_indirizzo() {
-        let x = |id: &str, kind: &str, folder: &str, vpn: &str| { let mut v = json!({ "id": id, "name": format!("DC-{id}"), "kind": kind, "host": "192.168.1.10", "port": if kind == "rdp" { 3389 } else { 22 }, "folder": folder }); if !vpn.is_empty() { v["vpnId"] = json!(vpn) } v };
-        let (a, b, files, desk) = (x("a", "ssh", "A", "va"), x("b", "ssh", "B", "vb"), x("c", "sftp", "A", "va"), x("d", "rdp", "B", "vb")); let mut m: HashMap<String, String> = HashMap::from([("hk:192.168.1.10:22".into(), "vecchia".into())]);
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::collections::HashMap;
+    #[test]
+    fn customers_with_the_same_address() {
+        let x = |id: &str, kind: &str, folder: &str, vpn: &str| {
+            let mut v = json!({
+                "id": id,
+                "name": format!("DC-{id}"),
+                "kind": kind,
+                "host": "192.168.1.10",
+                "port": if kind == "rdp" { 3389 } else { 22 },
+                "folder": folder,
+            });
+            if !vpn.is_empty() {
+                v["vpnId"] = json!(vpn)
+            }
+            v
+        };
+        let (a, b, files, desk) =
+            (x("a", "ssh", "A", "va"), x("b", "ssh", "B", "vb"), x("c", "sftp", "A", "va"), x("d", "rdp", "B", "vb"));
+        let mut m: HashMap<String, String> = HashMap::from([("hk:192.168.1.10:22".into(), "vecchia".into())]);
         let get = |m: &HashMap<String, String>, all: &[Value], x: &Value| find(all, |k| m.get(k).cloned(), x);
-        // Da solo a quell'indirizzo: vale l'identità salvata dalle versioni vecchie. Con un altro cliente no: non si sa di chi sia.
-        assert_eq!(get(&m, &[a.clone(), files.clone(), desk.clone()], &a).as_deref(), Some("vecchia")); let all = [a.clone(), b.clone(), files.clone(), desk]; assert_eq!(get(&m, &all, &a), None); assert_eq!(get(&m, &all, &b), None);
-        m.insert(own_id(&a), "di-a".into()); assert_eq!(get(&m, &all, &a).as_deref(), Some("di-a")); assert_eq!(get(&m, &all, &files).as_deref(), Some("di-a")); assert_eq!(get(&m, &all, &b), None);
-        let d = |x: &Value, fp: &str| double(&all, |k| m.get(k).cloned(), x, fp); assert_eq!(d(&b, "di-a").as_deref(), Some("A / DC-a")); assert_eq!(d(&b, "altra"), None); assert_eq!(d(&files, "di-a"), None);
-        // Anche senza VPN salvata (per esempio con un programma VPN esterno) bastano gruppi diversi.
-        let (e, f) = (x("e", "ssh", "E", ""), x("f", "ssh", "F", "")); m.insert(own_id(&e), "di-e".into()); assert_eq!(get(&m, &[e.clone(), f.clone()], &f), None)
+        // Alone at that address: the identity saved by old versions is valid. With another customer it isn't: nobody
+        // knows whose it is.
+        assert_eq!(get(&m, &[a.clone(), files.clone(), desk.clone()], &a).as_deref(), Some("vecchia"));
+        let all = [a.clone(), b.clone(), files.clone(), desk];
+        assert_eq!(get(&m, &all, &a), None);
+        assert_eq!(get(&m, &all, &b), None);
+        m.insert(own_id(&a), "di-a".into());
+        assert_eq!(get(&m, &all, &a).as_deref(), Some("di-a"));
+        assert_eq!(get(&m, &all, &files).as_deref(), Some("di-a"));
+        assert_eq!(get(&m, &all, &b), None);
+        let d = |x: &Value, fp: &str| server_with_same_identity(&all, |k| m.get(k).cloned(), x, fp);
+        assert_eq!(d(&b, "di-a").as_deref(), Some("A / DC-a"));
+        assert_eq!(d(&b, "altra"), None);
+        assert_eq!(d(&files, "di-a"), None);
+        // Even without a saved VPN (for example with an external VPN program) different groups are enough.
+        let (e, f) = (x("e", "ssh", "E", ""), x("f", "ssh", "F", ""));
+        m.insert(own_id(&e), "di-e".into());
+        assert_eq!(get(&m, &[e.clone(), f.clone()], &f), None)
     }
 }

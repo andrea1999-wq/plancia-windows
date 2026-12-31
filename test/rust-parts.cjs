@@ -1,133 +1,739 @@
-// Prova in Rust le parti che parlano con un server vero: SFTP, trascinamento, tunnel, più server, AI, X11, import, VPN, aggiornamenti. Solo Linux.
-const { avvia, T, kids, sleep, ok, run, x, shot, until, spawn, execFileSync, fs, os, path, assert, Server, utils } = require('./rust-base.cjs'), net = require('net'), http = require('http'), crypto = require('crypto')
-const only = process.env.SOLO?.split(','), part = async (n, f) => { if (!only || only.includes(n)) { console.log(n); await f() } }, OVPN = process.env.OPENVPN
+// Tests in Rust the parts that talk to a real server: SFTP, dragging, tunnels, several servers, AI, X11, import, VPN,
+// updates. Linux only.
+const {
+    launch,
+    T,
+    kids,
+    sleep,
+    ok,
+    run,
+    x,
+    shot,
+    until,
+    spawn,
+    execFileSync,
+    fs,
+    os,
+    path,
+    assert,
+    Server,
+    utils,
+  } = require('./rust-base.cjs'),
+  net = require('net'),
+  http = require('http'),
+  crypto = require('crypto')
+const only = process.env.SOLO?.split(','),
+  part = async (n, f) => {
+    if (!only || only.includes(n)) {
+      console.log(n)
+      await f()
+    }
+  }
+const OVPN = process.env.OPENVPN
 ;(async () => {
   let code = 0
   try {
-    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', T + '/host']); execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', 'frase', '-f', T + '/id']); execFileSync('ssh-keygen', ['-q', '-t', 'rsa', '-b', '3072', '-N', '', '-f', T + '/idrsa']); fs.writeFileSync(T + '/auth', fs.readFileSync(T + '/id.pub', 'utf8') + fs.readFileSync(T + '/idrsa.pub', 'utf8'))
-    const conf = (p, more = '') => { fs.writeFileSync(`${T}/sshd${p}`, `Port ${p}\nListenAddress 127.0.0.1\nHostKey ${T}/host\nAuthorizedKeysFile ${T}/auth\nPasswordAuthentication no\nUsePAM no\nPidFile none\nStrictModes no\nSubsystem sftp internal-sftp\nAllowTcpForwarding yes\nX11Forwarding yes\nX11UseLocalhost yes\nXAuthLocation /usr/bin/xauth\nMaxStartups 50\n${more}`); return () => run('/usr/sbin/sshd', ['-D', '-e', '-f', `${T}/sshd${p}`]) }; conf(22942)(); let second = conf(22944)(), again = conf(22944)
-    // Finto GitHub con un aggiornamento firmato: come quello vero, manda a un altro indirizzo con un rinvio.
-    const pair = crypto.generateKeyPairSync('ed25519'), file = Buffer.from('#!/bin/sh\n# nuova\n'), names = { appimage: 'Plancia-9.9.9.AppImage' }; let broken = false
-    const gh = http.createServer((q, r) => { const u = q.url; if (u.startsWith('/latest/download/') || u.startsWith('/download/v9.9.9/')) { r.writeHead(302, { location: 'http://127.0.0.1:22950/file/' + u.split('/').pop() }); return r.end() }
-      if (!u.startsWith('/file/')) { r.writeHead(404); return r.end() } if (u.endsWith('/aggiornamento-appimage.json')) { const dati = JSON.stringify({ versione: '9.9.9', file: names.appimage, byte: file.length, sha256: crypto.createHash('sha256').update(file).digest('hex'), note: 'Novità' }); return r.end(JSON.stringify({ dati, firma: crypto.sign(null, Buffer.from('plancia-aggiornamento-1\n' + dati), pair.privateKey).toString('base64') })) }
-      r.end(broken ? Buffer.alloc(file.length) : file) }); await new Promise(r => gh.listen(22950, r))
-    fs.mkdirSync(T + '/salva'); fs.writeFileSync(T + '/Plancia.AppImage', 'vecchia'); fs.writeFileSync(T + '/carica.txt', 'dal PC'); fs.mkdirSync(T + '/bin'); fs.writeFileSync(T + '/bin/finto-ai', `#!/bin/sh\necho "$@" > ${T}/ai.args\necho "$PLANCIA_TOKEN" > ${T}/ai.token\necho pronto\nexec cat\n`, { mode: 0o755 })
-    const P = await avvia({ PLANCIA_SALVA: T + '/salva', PLANCIA_CARICA: T + '/carica.txt', APPIMAGE: T + '/Plancia.AppImage', PLANCIA_UPDATE: JSON.stringify({ base: 'http://localhost:22950', kind: 'appimage', key: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64') }), WIREPROXY: path.join(__dirname, '../build/linux/wireproxy/wireproxy'), ...OVPN ? { PLANCIA_OPENVPN: T + '/bin/openvpn' } : {} }), { ev, val, err, has, click, fill, open, screen } = P
-    if (OVPN) fs.writeFileSync(T + '/bin/openvpn', `#!/bin/sh\nexec ${OVPN} "$@" --dev null --ifconfig-noexec --route-noexec\n`, { mode: 0o755 })
-    await until(() => Promise.race([has('Benvenuto in Plancia'), sleep(400)]), 'avvio', 30000); await val('create', 'password-di-prova'); await until(() => has('Non hai ancora server.'), 'archivio')
-    const me = os.userInfo().username, add = o => val('sessionSave', { kind: 'ssh', auth: 'key', folder: '', port: 22942, user: me, host: '127.0.0.1', ...o }), tabs = () => ev('() => Object.keys(window.__terms).filter(k => !k.startsWith("ai-"))'), last = async () => (await tabs()).at(-1)
-    const text = id => ev('i => { const b = window.__terms[i].buffer.active, o = []; for (let y = 0; y < b.length; y++) o.push(b.getLine(y).translateToString(true)); return o.join("\\n").trimEnd() }', [id]), ready = id => until(async () => /[$#>] ?$/.test(await text(id)), 'prompt')
-    // Le chiavi si importano da un export di MobaXterm, come farebbe l'utente.
-    fs.writeFileSync(T + '/m.mxtsessions', `[Bookmarks]\r\nSubRep=\r\nImgNum=42\r\nProva=#109#0%127.0.0.1%22942%${me}%%-1%-1%%%%%0%0%0%${T}/id%%-1#x\r\n[Bookmarks_1]\r\nSubRep=Clienti\\Rossi\r\nponte=#109#0%127.0.0.1%22944%${me}%%-1%-1%%127.0.0.1%22942%${me}%0%0%0%${T}/idrsa%%-1#x\r\nvecchio=#91#4%win.lan%3389%x#x\r\nboh=#1#77%a\r\n`)
-    const r = await val('testImport', T + '/m.mxtsessions'); assert.deepEqual([r.done, r.skipped, r.missingKeys], [3, 1, 0]); assert.equal((await val('testImport', T + '/m.mxtsessions')).already, 3); ok('import da MobaXterm: sessioni, gruppi, chiavi e server ponte')
-    await open('Prova'); await click('Mi fido, continua'); await fill('Passphrase', 'frase'); await click('Sblocca'); const a = await until(last, 'scheda'); await ready(a); ok('accesso con chiave protetta da passphrase')
-    await open('ponte'); await fill('Passphrase', 'frase').catch(() => { }); await click('Sblocca'); await click('Mi fido, continua'); const b = await until(async () => { const l = await tabs(); return l.length === 2 && l[1] }, 'seconda scheda'); await ready(b); ok('chiave RSA attraverso un server ponte')
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', T + '/host'])
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', 'frase', '-f', T + '/id'])
+    execFileSync('ssh-keygen', ['-q', '-t', 'rsa', '-b', '3072', '-N', '', '-f', T + '/idrsa'])
+    fs.writeFileSync(T + '/auth', fs.readFileSync(T + '/id.pub', 'utf8') + fs.readFileSync(T + '/idrsa.pub', 'utf8'))
+    const conf = (p, more = '') => {
+      fs.writeFileSync(
+        `${T}/sshd${p}`,
+        `Port ${p}\nListenAddress 127.0.0.1\nHostKey ${T}/host\nAuthorizedKeysFile ${T}/auth\nPasswordAuthentication no\nUsePAM no\nPidFile none\nStrictModes no\nSubsystem sftp internal-sftp\nAllowTcpForwarding yes\nX11Forwarding yes\nX11UseLocalhost yes\nXAuthLocation /usr/bin/xauth\nMaxStartups 50\n${more}`,
+      )
+      return () => run('/usr/sbin/sshd', ['-D', '-e', '-f', `${T}/sshd${p}`])
+    }
+    conf(22942)()
+    let second = conf(22944)(),
+      again = conf(22944)
+    // A fake GitHub with a signed update: like the real one, it sends to another address with a redirect.
+    const pair = crypto.generateKeyPairSync('ed25519'),
+      file = Buffer.from('#!/bin/sh\n# nuova\n'),
+      names = { appimage: 'Plancia-9.9.9.AppImage' }
+    let broken = false
+    const gh = http.createServer((q, r) => {
+      const u = q.url
+      if (u.startsWith('/latest/download/') || u.startsWith('/download/v9.9.9/')) {
+        r.writeHead(302, { location: 'http://127.0.0.1:22950/file/' + u.split('/').pop() })
+        return r.end()
+      }
+      if (!u.startsWith('/file/')) {
+        r.writeHead(404)
+        return r.end()
+      }
+      if (u.endsWith('/aggiornamento-appimage.json')) {
+        const data = JSON.stringify({
+          versione: '9.9.9',
+          file: names.appimage,
+          byte: file.length,
+          sha256: crypto.createHash('sha256').update(file).digest('hex'),
+          note: 'Novità',
+        })
+        return r.end(
+          JSON.stringify({
+            dati: data,
+            firma: crypto
+              .sign(null, Buffer.from('plancia-aggiornamento-1\n' + data), pair.privateKey)
+              .toString('base64'),
+          }),
+        )
+      }
+      r.end(broken ? Buffer.alloc(file.length) : file)
+    })
+    await new Promise(r => gh.listen(22950, r))
+    fs.mkdirSync(T + '/salva')
+    fs.writeFileSync(T + '/Plancia.AppImage', 'vecchia')
+    fs.writeFileSync(T + '/carica.txt', 'dal PC')
+    fs.mkdirSync(T + '/bin')
+    fs.writeFileSync(
+      T + '/bin/finto-ai',
+      `#!/bin/sh\necho "$@" > ${T}/ai.args\necho "$PLANCIA_TOKEN" > ${T}/ai.token\necho pronto\nexec cat\n`,
+      { mode: 0o755 },
+    )
+    const P = await launch({
+        PLANCIA_SALVA: T + '/salva',
+        PLANCIA_CARICA: T + '/carica.txt',
+        APPIMAGE: T + '/Plancia.AppImage',
+        PLANCIA_UPDATE: JSON.stringify({
+          base: 'http://localhost:22950',
+          kind: 'appimage',
+          key: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+        }),
+        WIREPROXY: path.join(__dirname, '../build/linux/wireproxy/wireproxy'),
+        ...(OVPN ? { PLANCIA_OPENVPN: T + '/bin/openvpn' } : {}),
+      }),
+      { ev, val, err, has, click, fill, open, screen } = P
+    if (OVPN)
+      fs.writeFileSync(
+        T + '/bin/openvpn',
+        `#!/bin/sh\nexec ${OVPN} "$@" --dev null --ifconfig-noexec --route-noexec\n`,
+        { mode: 0o755 },
+      )
+    await until(() => Promise.race([has('Benvenuto in Plancia'), sleep(400)]), 'avvio', 30000)
+    await val('create', 'password-di-prova')
+    await until(() => has('Non hai ancora server.'), 'archivio')
+    const me = os.userInfo().username,
+      add = o =>
+        val('sessionSave', { kind: 'ssh', auth: 'key', folder: '', port: 22942, user: me, host: '127.0.0.1', ...o }),
+      tabs = () => ev('() => Object.keys(window.__terms).filter(k => !k.startsWith("ai-"))'),
+      last = async () => (await tabs()).at(-1)
+    const text = id =>
+        ev(
+          'i => { const b = window.__terms[i].buffer.active, o = []; for (let y = 0; y < b.length; y++) o.push(b.getLine(y).translateToString(true)); return o.join("\\n").trimEnd() }',
+          [id],
+        ),
+      ready = id => until(async () => /[$#>] ?$/.test(await text(id)), 'prompt')
+    // The keys are imported from a MobaXterm export, as the user would do.
+    fs.writeFileSync(
+      T + '/m.mxtsessions',
+      `[Bookmarks]\r\nSubRep=\r\nImgNum=42\r\nProva=#109#0%127.0.0.1%22942%${me}%%-1%-1%%%%%0%0%0%${T}/id%%-1#x\r\n[Bookmarks_1]\r\nSubRep=Clienti\\Rossi\r\nponte=#109#0%127.0.0.1%22944%${me}%%-1%-1%%127.0.0.1%22942%${me}%0%0%0%${T}/idrsa%%-1#x\r\nvecchio=#91#4%win.lan%3389%x#x\r\nboh=#1#77%a\r\n`,
+    )
+    const r = await val('testImport', T + '/m.mxtsessions')
+    assert.deepEqual([r.done, r.skipped, r.missingKeys], [3, 1, 0])
+    assert.equal((await val('testImport', T + '/m.mxtsessions')).already, 3)
+    ok('import da MobaXterm: sessioni, gruppi, chiavi e server ponte')
+    await open('Prova')
+    await click('Mi fido, continua')
+    await fill('Passphrase', 'frase')
+    await click('Sblocca')
+    const a = await until(last, 'scheda')
+    await ready(a)
+    ok('accesso con chiave protetta da passphrase')
+    await open('ponte')
+    await fill('Passphrase', 'frase').catch(() => {})
+    await click('Sblocca')
+    await click('Mi fido, continua')
+    const b = await until(async () => {
+      const l = await tabs()
+      return l.length === 2 && l[1]
+    }, 'seconda scheda')
+    await ready(b)
+    ok('chiave RSA attraverso un server ponte')
 
     await part('stato', async () => {
-      const bar = () => ev('() => [...document.querySelectorAll(".monbar")].find(b => b.innerText.trim())?.innerText.replace(/\\s+/g, " ") ?? ""'), row = () => ev('i => window.__terms[i].rows', [b]), righe = await row()
-      await until(async () => /CPU \d+% RAM [\d.,]+ .B \/ .*Disco.*Rete ↓ .*↑ .*Carico .*Acceso da/.test(await bar()), 'barra'); await sleep(7000); assert.equal(await row(), righe); shot('p-barra'); ok('barra: CPU, memoria, disco, rete, carico e uptime, senza spostare il terminale')
-      await click('Dashboard'); await until(() => ev('() => document.querySelectorAll(".procs tbody tr").length > 3 && document.querySelectorAll(".scard").length === 2'), 'dashboard'); assert.ok(await has('Core del processore')); await sleep(6000); shot('p-dash'); ok('dashboard: tutti i server aperti, processi, dischi e core')
-      // Un server fisico finto: temperature, dischi quasi pieni e GPU, che qui non esistono.
-      await ev(`(id) => { let k = 0; const G = 2 ** 30, send = () => { const s = Math.sin(k++ / 9); window.__mon({ id, host: 'pve-casa', os: 'Debian GNU/Linux 13', kernel: '7.0.14-pve', model: 'Intel Core i7-12700', virt: 'none', up: 1987654, load: [3.1, 2.4, 2.2], cpu: 46 + 30 * s, per: Array.from({ length: 20 }, (_, i) => (i * 37 + k) % 100), mem: { total: 64 * G, used: 56.5 * G }, swap: { total: 8 * G, used: 1.2 * G }, net: { name: 'vmbr0', rx: 4e6 + 3e6 * s, tx: 9e5 - 6e5 * s }, nets: [{ name: 'vmbr0', rx: 4e6, tx: 9e5 }, { name: 'enp3s0', rx: 4e6, tx: 9e5 }, { name: 'tap100i0', rx: 2e5, tx: 1e4 }], io: { r: 2e6 + 1e6 * s, w: 5e7 + 3e7 * s }, temp: 64 + 8 * s, temps: [{ name: 'coretemp', label: 'Package id 0', c: 64 + 8 * s }, { name: 'coretemp', label: 'Core 0', c: 61 }, { name: 'nvme', label: 'Composite', c: 72, model: 'Samsung SSD 980 PRO 2TB' }, { name: 'drivetemp', label: '', c: 41, model: 'WDC WD80EFZZ' }, { name: 'acpitz', label: '', c: 28 }], disks: [{ mount: '/', type: 'ext4', used: 38 * G, total: 94 * G }, { mount: '/mnt/pve/un-nome-molto-lungo-per-un-disco', type: 'zfs', used: 6.9e12, total: 7.3e12 }], gpu: [{ name: 'NVIDIA GeForce RTX 3060', use: 34, used: 5 * G, total: 12 * G, c: 57 }] }) }; for (let i = 0; i < 118; i++) send(); clearInterval(window.__finto); window.__finto = setInterval(send, 200) }`, [b])
-      await until(() => has('NVIDIA GeForce RTX 3060'), 'server fisico'); await sleep(700); assert.ok(await has('Samsung SSD 980 PRO')); shot('p-dash-fisico'); await val('settings', { theme: 'chiaro' }); await sleep(500); shot('p-dash-chiaro'); await ev('() => { document.querySelector(".dash-body").scrollTop = 9999 }'); await sleep(300); shot('p-dash-sotto'); await val('settings', { theme: 'scuro' }); await ev('() => { clearInterval(window.__finto) }')
-      await ev('() => { dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })) }'); await until(async () => !await ev('() => !!document.querySelector(".dash")'), 'chiusura'); await sleep(500); shot('p-barra-fisico'); { const w = x('search', '--onlyvisible', '--name', '^Plancia$').split('\n').at(-1); x('windowsize', w, '940', '700'); await sleep(900); shot('p-barra-stretta'); x('windowsize', w, '1440', '900'); await until(async () => await row() === righe, 'finestra come prima') }
-      await val('settings', { monitor: false }); await until(async () => !await bar() && await row() > righe, 'barra spenta'); await val('settings', { monitor: true }); await until(async () => /CPU/.test(await bar()) && await row() === righe, 'barra riaccesa'); ok('si chiude con Esc, si spegne e si riaccende dalle impostazioni')
-      // Il server si riavvia a scheda aperta: dopo "Ricollega" i dati devono tornare nella stessa scheda, anche se prima mancavano.
-      const bars = () => ev('() => [...document.querySelectorAll(".monbar")].filter(b => /CPU/.test(b.innerText)).length'), tutte = await bars(); assert.ok(tutte > 0); await ev('id => window.__mon({ id, none: true })', [b]); await until(async () => await bars() < tutte, 'barra nascosta senza dati')
-      await val('write', b, 'kill -9 $PPID\r'); await click('Ricollega'); await fill('Passphrase', 'frase'); await click('Sblocca'); await until(async () => await bars() === tutte, 'dati dopo il ricollegamento', 30000); ok('server riavviato: dopo "Ricollega" lo stato torna')
+      const bar = () =>
+          ev(
+            '() => [...document.querySelectorAll(".monbar")].find(b => b.innerText.trim())?.innerText.replace(/\\s+/g, " ") ?? ""',
+          ),
+        row = () => ev('i => window.__terms[i].rows', [b]),
+        lines = await row()
+      await until(
+        async () => /CPU \d+% RAM [\d.,]+ .B \/ .*Disco.*Rete ↓ .*↑ .*Carico .*Acceso da/.test(await bar()),
+        'barra',
+      )
+      await sleep(7000)
+      assert.equal(await row(), lines)
+      shot('p-barra')
+      ok('barra: CPU, memoria, disco, rete, carico e uptime, senza spostare il terminale')
+      await click('Dashboard')
+      await until(
+        () =>
+          ev(
+            '() => document.querySelectorAll(".procs tbody tr").length > 3 && document.querySelectorAll(".scard").length === 2',
+          ),
+        'dashboard',
+      )
+      assert.ok(await has('Core del processore'))
+      await sleep(6000)
+      shot('p-dash')
+      ok('dashboard: tutti i server aperti, processi, dischi e core')
+      // A fake physical server: temperatures, almost full disks and a GPU, which don't exist here.
+      await ev(
+        `(id) => { let k = 0; const G = 2 ** 30, send = () => { const s = Math.sin(k++ / 9); window.__mon({ id, host: 'pve-casa', os: 'Debian GNU/Linux 13', kernel: '7.0.14-pve', model: 'Intel Core i7-12700', virt: 'none', up: 1987654, load: [3.1, 2.4, 2.2], cpu: 46 + 30 * s, per: Array.from({ length: 20 }, (_, i) => (i * 37 + k) % 100), mem: { total: 64 * G, used: 56.5 * G }, swap: { total: 8 * G, used: 1.2 * G }, net: { name: 'vmbr0', rx: 4e6 + 3e6 * s, tx: 9e5 - 6e5 * s }, nets: [{ name: 'vmbr0', rx: 4e6, tx: 9e5 }, { name: 'enp3s0', rx: 4e6, tx: 9e5 }, { name: 'tap100i0', rx: 2e5, tx: 1e4 }], io: { r: 2e6 + 1e6 * s, w: 5e7 + 3e7 * s }, temp: 64 + 8 * s, temps: [{ name: 'coretemp', label: 'Package id 0', c: 64 + 8 * s }, { name: 'coretemp', label: 'Core 0', c: 61 }, { name: 'nvme', label: 'Composite', c: 72, model: 'Samsung SSD 980 PRO 2TB' }, { name: 'drivetemp', label: '', c: 41, model: 'WDC WD80EFZZ' }, { name: 'acpitz', label: '', c: 28 }], disks: [{ mount: '/', type: 'ext4', used: 38 * G, total: 94 * G }, { mount: '/mnt/pve/un-nome-molto-lungo-per-un-disco', type: 'zfs', used: 6.9e12, total: 7.3e12 }], gpu: [{ name: 'NVIDIA GeForce RTX 3060', use: 34, used: 5 * G, total: 12 * G, c: 57 }] }) }; for (let i = 0; i < 118; i++) send(); clearInterval(window.__finto); window.__finto = setInterval(send, 200) }`,
+        [b],
+      )
+      await until(() => has('NVIDIA GeForce RTX 3060'), 'server fisico')
+      await sleep(700)
+      assert.ok(await has('Samsung SSD 980 PRO'))
+      shot('p-dash-fisico')
+      await val('settings', { theme: 'chiaro' })
+      await sleep(500)
+      shot('p-dash-chiaro')
+      await ev('() => { document.querySelector(".dash-body").scrollTop = 9999 }')
+      await sleep(300)
+      shot('p-dash-sotto')
+      await val('settings', { theme: 'scuro' })
+      await ev('() => { clearInterval(window.__finto) }')
+      await ev('() => { dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })) }')
+      await until(async () => !(await ev('() => !!document.querySelector(".dash")')), 'chiusura')
+      await sleep(500)
+      shot('p-barra-fisico')
+      {
+        const w = x('search', '--onlyvisible', '--name', '^Plancia$').split('\n').at(-1)
+        x('windowsize', w, '940', '700')
+        await sleep(900)
+        shot('p-barra-stretta')
+        x('windowsize', w, '1440', '900')
+        await until(async () => (await row()) === lines, 'finestra come prima')
+      }
+      await val('settings', { monitor: false })
+      await until(async () => !(await bar()) && (await row()) > lines, 'barra spenta')
+      await val('settings', { monitor: true })
+      await until(async () => /CPU/.test(await bar()) && (await row()) === lines, 'barra riaccesa')
+      ok('si chiude con Esc, si spegne e si riaccende dalle impostazioni')
+      // The server restarts with the tab open: after "Ricollega" (reconnect) the data must come back in the same tab,
+      // even if it was missing before.
+      const bars = () =>
+          ev('() => [...document.querySelectorAll(".monbar")].filter(b => /CPU/.test(b.innerText)).length'),
+        all = await bars()
+      assert.ok(all > 0)
+      await ev('id => window.__mon({ id, none: true })', [b])
+      await until(async () => (await bars()) < all, 'barra nascosta senza dati')
+      await val('write', b, 'kill -9 $PPID\r')
+      await click('Ricollega')
+      await fill('Passphrase', 'frase')
+      await click('Sblocca')
+      await until(async () => (await bars()) === all, 'dati dopo il ricollegamento', 30000)
+      ok('server riavviato: dopo "Ricollega" lo stato torna')
     })
     await part('info', async () => {
-      const v = (await val('state')).version; await click('Plancia ' + v); await until(() => has('Tutti i diritti riservati'), 'informazioni'); await sleep(400); shot('p-info'); await click('Mostra le licenze'); await until(() => ev('() => document.querySelector(".lic-text")?.innerText.length > 5000'), 'licenze'); await sleep(300); shot('p-licenze'); await click('Raccogli log'); await until(() => has('Log salvato'), 'log'); const nome = fs.readdirSync(T + '/salva').find(f => /^plancia-log-.*\.txt$/.test(f)), log = fs.readFileSync(T + '/salva/' + nome, 'utf8'); assert.match(log, new RegExp('^Plancia ' + v)); assert.match(log, /sessione: ssh 127\.0\.0\.1:22942/); assert.match(log, /--- rotte adesso ---\n\S/); assert(!/frase|password-di-prova|PRIVATE KEY/.test(log)); await click('Chiudi'); ok('versione, proprietario, licenze e log senza segreti')
+      const v = (await val('state')).version
+      await click('Plancia ' + v)
+      await until(() => has('Tutti i diritti riservati'), 'informazioni')
+      await sleep(400)
+      shot('p-info')
+      await click('Mostra le licenze')
+      await until(() => ev('() => document.querySelector(".lic-text")?.innerText.length > 5000'), 'licenze')
+      await sleep(300)
+      shot('p-licenze')
+      await click('Raccogli log')
+      await until(() => has('Log salvato'), 'log')
+      const name = fs.readdirSync(T + '/salva').find(f => /^plancia-log-.*\.txt$/.test(f)),
+        log = fs.readFileSync(T + '/salva/' + name, 'utf8')
+      assert.match(log, new RegExp('^Plancia ' + v))
+      assert.match(log, /sessione: ssh 127\.0\.0\.1:22942/)
+      assert.match(log, /--- rotte adesso ---\n\S/)
+      assert(!/frase|password-di-prova|PRIVATE KEY/.test(log))
+      await click('Chiudi')
+      ok('versione, proprietario, licenze e log senza segreti')
     })
     await part('file', async () => {
-      const F = T + '/remoto'; fs.mkdirSync(F); fs.writeFileSync(F + '/uno.txt', 'però\n', { mode: 0o640 }); fs.writeFileSync(F + '/file10', ''); fs.writeFileSync(F + '/file2', ''); fs.mkdirSync(F + '/zeta'); fs.symlinkSync(F + '/zeta', F + '/link'); fs.symlinkSync('/manca', F + '/rotto'); fs.writeFileSync(F + '/bin', Buffer.from([0, 1, 255]))
-      assert.equal(await val('sftpHome', a), os.homedir()); assert.deepEqual((await val('sftpList', a, F)).map(e => e.name + (e.dir ? '/' : '')), ['link/', 'zeta/', 'bin', 'file2', 'file10', 'rotto', 'uno.txt']); ok('elenco: cartelle prima, ordine naturale, collegamenti')
-      const t = await val('sftpRead', a, F + '/uno.txt'); assert.equal(t.text, 'però\n'); const w = await val('sftpWrite', a, F + '/uno.txt', 'nuovo\n', t.mtime); assert.equal(fs.readFileSync(w.backup, 'utf8'), 'però\n'); assert.equal(fs.statSync(w.backup).mode & 0o777, 0o640); assert.equal(fs.readFileSync(F + '/uno.txt', 'utf8'), 'nuovo\n'); assert.equal(fs.statSync(F + '/uno.txt').mode & 0o777, 0o640)
-      assert.match(await err('sftpWrite', a, F + '/uno.txt', 'x', t.mtime - 5), /cambiato sul server/); assert.match(await err('sftpRead', a, F + '/bin'), /UTF-8/); assert.match(await err('sftpRead', a, F + '/no'), /non trovati/); ok('modifica con copia .bak, permessi mantenuti, conflitto riconosciuto')
-      await val('sftpMkdir', a, F + '/nuova'); await val('sftpRename', a, F + '/nuova', F + '/altra'); assert.match(await err('sftpRename', a, F + '/altra', F + '/zeta'), /Esiste già/); const rm = val('sftpRemove', a, F + '/altra', true); await click('Elimina'); assert(await rm); assert(!fs.existsSync(F + '/altra')); fs.writeFileSync(F + '/zeta/x', ''); const no = err('sftpRemove', a, F + '/zeta', true); await click('Elimina'); assert.match(await no, /non è vuota/); ok('cartelle: crea, rinomina, elimina solo se vuota')
-      const big = crypto.randomBytes(60 << 20); fs.writeFileSync(F + '/zeta/grande', big); let t0 = Date.now(); assert.equal(await ev('async (...a) => { const p = window.plancia.call(...a); window.__p = p; return 1 }', ['sftpDownload', a, F + '/zeta']), 1); await until(() => fs.existsSync(T + '/salva/zeta/grande') && !fs.existsSync(T + '/salva/zeta/grande.parziale'), 'scaricamento', 60000); assert(big.equals(fs.readFileSync(T + '/salva/zeta/grande'))); ok(`cartella con 60 MB scaricata in ${Date.now() - t0} ms`)
-      assert.equal(await val('sftpUpload', a, F, null), 1); assert.equal(fs.readFileSync(F + '/carica.txt', 'utf8'), 'dal PC'); const over = val('sftpUpload', a, F, null); await click('Sovrascrivi'); assert.equal(await over, 1); ok('caricamento, e domanda prima di sovrascrivere')
-      // Stessi passi del trascinamento: contenuto a pezzi da dentro la finestra.
-      await ev(`async (id, to) => { const c = (...a) => window.plancia.call(...a).then(r => { if (r.error) throw new Error(r.error); return r.value }); const b = new Uint8Array(5 << 20).map((_, i) => i * 7); const k = await c('sftpDropStart', id, to, b.length); for (let o = 0; o < b.length; o += 1 << 20) await window.plancia.piece(k, b.slice(o, o + (1 << 20))); await c('sftpDropEnd', id, k) }`, [a, F + '/trascinato']); assert(fs.readFileSync(F + '/trascinato').equals(Buffer.from(new Uint8Array(5 << 20).map((_, i) => i * 7)))); ok('file trascinato arrivato intero')
-      // Quello che c'era resta intero finché il nuovo non è completo, e il nuovo prende il suo posto con gli stessi permessi.
-      const parts = () => fs.readdirSync(F).filter(f => /\.(parziale|prima)$/.test(f)), five = Buffer.from(new Uint8Array(5 << 20).map((_, i) => i * 7)), piece = (k, n) => ev('async (k, n) => { await window.plancia.piece(k, new Uint8Array(n)) }', [k, n])
-      let k = await val('sftpDropStart', a, F + '/trascinato', 5 << 20); await piece(k, 1 << 20); await until(() => parts().length === 1, 'file provvisorio'); assert(fs.readFileSync(F + '/trascinato').equals(five)); await val('sftpDropCancel', a, k); await until(() => !parts().length, 'file provvisorio tolto'); assert(fs.readFileSync(F + '/trascinato').equals(five))
-      k = await val('sftpDropStart', a, F + '/trascinato', 5 << 20); await piece(k, 1000); assert.match(await err('sftpDropEnd', a, k), /più corto del previsto/); k = await val('sftpDropStart', a, F + '/mai', 10); await val('sftpDropCancel', a, k); await until(() => !parts().length, 'niente avanzi'); assert(!fs.existsSync(F + '/mai') && fs.readFileSync(F + '/trascinato').equals(five)); ok('caricamento interrotto: resta il file di prima, nessun avanzo')
-      const again = async d => { const p = val('sftpUpload', a, d, null); await click('Sovrascrivi'); assert.equal(await p, 1) }; fs.writeFileSync(F + '/carica.txt', 'vecchio'); fs.chmodSync(F + '/carica.txt', 0o751); await again(F); assert.equal(fs.readFileSync(F + '/carica.txt', 'utf8'), 'dal PC'); assert.equal(fs.statSync(F + '/carica.txt').mode & 0o777, 0o751)
-      fs.mkdirSync(F + '/d2'); fs.writeFileSync(F + '/vero', 'vecchio e più lungo'); fs.symlinkSync(F + '/vero', F + '/d2/carica.txt'); await again(F + '/d2'); assert(fs.lstatSync(F + '/d2/carica.txt').isSymbolicLink()); assert.equal(fs.readFileSync(F + '/vero', 'utf8'), 'dal PC'); fs.mkdirSync(F + '/d3'); fs.writeFileSync(F + '/d3/carica.txt', 'vecchio'); fs.chmodSync(F + '/d3', 0o555); await again(F + '/d3'); fs.chmodSync(F + '/d3', 0o755); assert.equal(fs.readFileSync(F + '/d3/carica.txt', 'utf8'), 'dal PC'); assert(!parts().length); ok('sovrascrittura: permessi, collegamenti e cartelle protette rispettati')
-      await until(() => has('Mostra i file nascosti'), 'pannello File aperto da solo'); shot('p-file'); await click('File sul server (SFTP)'); await until(async () => !await has('Mostra i file nascosti'), 'pannello chiuso'); await click('File sul server (SFTP)'); await until(() => has('Mostra i file nascosti'), 'pannello riaperto'); ok('pannello File: si apre da solo, si chiude e si riapre')
+      const F = T + '/remoto'
+      fs.mkdirSync(F)
+      fs.writeFileSync(F + '/uno.txt', 'però\n', { mode: 0o640 })
+      fs.writeFileSync(F + '/file10', '')
+      fs.writeFileSync(F + '/file2', '')
+      fs.mkdirSync(F + '/zeta')
+      fs.symlinkSync(F + '/zeta', F + '/link')
+      fs.symlinkSync('/manca', F + '/rotto')
+      fs.writeFileSync(F + '/bin', Buffer.from([0, 1, 255]))
+      assert.equal(await val('sftpHome', a), os.homedir())
+      assert.deepEqual(
+        (await val('sftpList', a, F)).map(e => e.name + (e.dir ? '/' : '')),
+        ['link/', 'zeta/', 'bin', 'file2', 'file10', 'rotto', 'uno.txt'],
+      )
+      ok('elenco: cartelle prima, ordine naturale, collegamenti')
+      const t = await val('sftpRead', a, F + '/uno.txt')
+      assert.equal(t.text, 'però\n')
+      const w = await val('sftpWrite', a, F + '/uno.txt', 'nuovo\n', t.mtime)
+      assert.equal(fs.readFileSync(w.backup, 'utf8'), 'però\n')
+      assert.equal(fs.statSync(w.backup).mode & 0o777, 0o640)
+      assert.equal(fs.readFileSync(F + '/uno.txt', 'utf8'), 'nuovo\n')
+      assert.equal(fs.statSync(F + '/uno.txt').mode & 0o777, 0o640)
+      assert.match(await err('sftpWrite', a, F + '/uno.txt', 'x', t.mtime - 5), /cambiato sul server/)
+      assert.match(await err('sftpRead', a, F + '/bin'), /UTF-8/)
+      assert.match(await err('sftpRead', a, F + '/no'), /non trovati/)
+      ok('modifica con copia .bak, permessi mantenuti, conflitto riconosciuto')
+      await val('sftpMkdir', a, F + '/nuova')
+      await val('sftpRename', a, F + '/nuova', F + '/altra')
+      assert.match(await err('sftpRename', a, F + '/altra', F + '/zeta'), /Esiste già/)
+      const rm = val('sftpRemove', a, F + '/altra', true)
+      await click('Elimina')
+      assert(await rm)
+      assert(!fs.existsSync(F + '/altra'))
+      fs.writeFileSync(F + '/zeta/x', '')
+      const no = err('sftpRemove', a, F + '/zeta', true)
+      await click('Elimina')
+      assert.match(await no, /non è vuota/)
+      ok('cartelle: crea, rinomina, elimina solo se vuota')
+      const big = crypto.randomBytes(60 << 20)
+      fs.writeFileSync(F + '/zeta/grande', big)
+      let t0 = Date.now()
+      assert.equal(
+        await ev('async (...a) => { const p = window.plancia.call(...a); window.__p = p; return 1 }', [
+          'sftpDownload',
+          a,
+          F + '/zeta',
+        ]),
+        1,
+      )
+      await until(
+        () => fs.existsSync(T + '/salva/zeta/grande') && !fs.existsSync(T + '/salva/zeta/grande.parziale'),
+        'scaricamento',
+        60000,
+      )
+      assert(big.equals(fs.readFileSync(T + '/salva/zeta/grande')))
+      ok(`cartella con 60 MB scaricata in ${Date.now() - t0} ms`)
+      assert.equal(await val('sftpUpload', a, F, null), 1)
+      assert.equal(fs.readFileSync(F + '/carica.txt', 'utf8'), 'dal PC')
+      const over = val('sftpUpload', a, F, null)
+      await click('Sovrascrivi')
+      assert.equal(await over, 1)
+      ok('caricamento, e domanda prima di sovrascrivere')
+      // The same steps as dragging: content in pieces from inside the window.
+      await ev(
+        `async (id, to) => { const c = (...a) => window.plancia.call(...a).then(r => { if (r.error) throw new Error(r.error); return r.value }); const b = new Uint8Array(5 << 20).map((_, i) => i * 7); const k = await c('sftpDropStart', id, to, b.length); for (let o = 0; o < b.length; o += 1 << 20) await window.plancia.piece(k, b.slice(o, o + (1 << 20))); await c('sftpDropEnd', id, k) }`,
+        [a, F + '/trascinato'],
+      )
+      assert(fs.readFileSync(F + '/trascinato').equals(Buffer.from(new Uint8Array(5 << 20).map((_, i) => i * 7))))
+      ok('file trascinato arrivato intero')
+      // What was there stays whole until the new one is complete, and the new one takes its place with the same
+      // permissions.
+      const parts = () => fs.readdirSync(F).filter(f => /\.(parziale|prima)$/.test(f)),
+        five = Buffer.from(new Uint8Array(5 << 20).map((_, i) => i * 7)),
+        piece = (k, n) => ev('async (k, n) => { await window.plancia.piece(k, new Uint8Array(n)) }', [k, n])
+      let k = await val('sftpDropStart', a, F + '/trascinato', 5 << 20)
+      await piece(k, 1 << 20)
+      await until(() => parts().length === 1, 'file provvisorio')
+      assert(fs.readFileSync(F + '/trascinato').equals(five))
+      await val('sftpDropCancel', a, k)
+      await until(() => !parts().length, 'file provvisorio tolto')
+      assert(fs.readFileSync(F + '/trascinato').equals(five))
+      k = await val('sftpDropStart', a, F + '/trascinato', 5 << 20)
+      await piece(k, 1000)
+      assert.match(await err('sftpDropEnd', a, k), /più corto del previsto/)
+      k = await val('sftpDropStart', a, F + '/mai', 10)
+      await val('sftpDropCancel', a, k)
+      await until(() => !parts().length, 'niente avanzi')
+      assert(!fs.existsSync(F + '/mai') && fs.readFileSync(F + '/trascinato').equals(five))
+      ok('caricamento interrotto: resta il file di prima, nessun avanzo')
+      const again = async d => {
+        const p = val('sftpUpload', a, d, null)
+        await click('Sovrascrivi')
+        assert.equal(await p, 1)
+      }
+      fs.writeFileSync(F + '/carica.txt', 'vecchio')
+      fs.chmodSync(F + '/carica.txt', 0o751)
+      await again(F)
+      assert.equal(fs.readFileSync(F + '/carica.txt', 'utf8'), 'dal PC')
+      assert.equal(fs.statSync(F + '/carica.txt').mode & 0o777, 0o751)
+      fs.mkdirSync(F + '/d2')
+      fs.writeFileSync(F + '/vero', 'vecchio e più lungo')
+      fs.symlinkSync(F + '/vero', F + '/d2/carica.txt')
+      await again(F + '/d2')
+      assert(fs.lstatSync(F + '/d2/carica.txt').isSymbolicLink())
+      assert.equal(fs.readFileSync(F + '/vero', 'utf8'), 'dal PC')
+      fs.mkdirSync(F + '/d3')
+      fs.writeFileSync(F + '/d3/carica.txt', 'vecchio')
+      fs.chmodSync(F + '/d3', 0o555)
+      await again(F + '/d3')
+      fs.chmodSync(F + '/d3', 0o755)
+      assert.equal(fs.readFileSync(F + '/d3/carica.txt', 'utf8'), 'dal PC')
+      assert(!parts().length)
+      ok('sovrascrittura: permessi, collegamenti e cartelle protette rispettati')
+      await until(() => has('Mostra i file nascosti'), 'pannello File aperto da solo')
+      shot('p-file')
+      await click('File sul server (SFTP)')
+      await until(async () => !(await has('Mostra i file nascosti')), 'pannello chiuso')
+      await click('File sul server (SFTP)')
+      await until(() => has('Mostra i file nascosti'), 'pannello riaperto')
+      ok('pannello File: si apre da solo, si chiude e si riapre')
     })
-    // Prima dei tunnel: quella prova fa cadere anche la scheda "ponte".
+    // Before the tunnels: that test drops the "ponte" tab too.
     await part('multi', async () => {
-      await open('Prova'); await fill('Passphrase', 'frase'); await click('Sblocca'); const c = await until(async () => { const l = await tabs(); return l.at(-1) !== b && l.at(-1) }, 'terza scheda'); await ready(c); await ev('() => { window.__m = []; const o = window.plancia; const s = document.createElement("i"); void s }')
-      assert.match(await err('multi', [a, c], 'rm -rf /tmp/xx', false), /rischioso/i); await val('multi', [a, c], 'printf "uno\\ndue\\n"; for i in 1 2; do sleep 1; echo riga$i; done', false); for (const t of [a, c]) await until(async () => (await text(t)).includes('riga2'), 'comando su più server'); await sleep(900); assert.equal(fs.readFileSync(T + '/dati/registro-ai.jsonl', 'utf8').split('invio a 2 server').length, 3); assert.equal((await val('audit')).broken, -1); ok('stesso comando su due server, registrato')
-      const checks = () => ev('() => [...document.querySelectorAll(".picks input")].map(i => i.checked)'); await click('Invia a più server'); await until(() => has('Server aperti'), 'finestra'); assert.equal((await checks()).filter(Boolean).length, 1); assert(await has('Stesso indirizzo di Prova')); await click('Tutti'); await until(() => has('Stai scegliendo server di gruppi diversi'), 'avviso gruppi'); await sleep(300); shot('p-multi')
-      // I risultati di un altro invio non si mescolano; le scorciatoie non buttano via la finestra aperta.
-      await ev('() => { const t = document.querySelector(".multi textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(t, "echo mio"); t.dispatchEvent(new Event("input", { bubbles: true })) }'); await click('Esegui su 3 server'); await until(() => has('Finito su 3 di 3'), 'risultati'); await val('multi', [a], 'echo altrui', false, 'altro-invio'); await sleep(1500); assert(!(await ev('() => document.querySelector(".results").innerText')).includes('altrui'))
-      for (const code of ['KeyK', 'KeyM', 'KeyD']) await ev('c => { document.querySelector(".multi textarea").dispatchEvent(new KeyboardEvent("keydown", { code: c, ctrlKey: true, shiftKey: c !== "KeyK", bubbles: true })) }', [code]); await sleep(300); assert(await has('Server aperti')); await click('Chiudi'); ok('solo la scheda attiva preselezionata, avvisi, risultati del proprio invio, scorciatoie ferme')
+      await open('Prova')
+      await fill('Passphrase', 'frase')
+      await click('Sblocca')
+      const c = await until(async () => {
+        const l = await tabs()
+        return l.at(-1) !== b && l.at(-1)
+      }, 'terza scheda')
+      await ready(c)
+      await ev('() => { window.__m = []; const o = window.plancia; const s = document.createElement("i"); void s }')
+      assert.match(await err('multi', [a, c], 'rm -rf /tmp/xx', false), /rischioso/i)
+      await val('multi', [a, c], 'printf "uno\\ndue\\n"; for i in 1 2; do sleep 1; echo riga$i; done', false)
+      for (const t of [a, c]) await until(async () => (await text(t)).includes('riga2'), 'comando su più server')
+      await sleep(900)
+      assert.equal(fs.readFileSync(T + '/dati/registro-ai.jsonl', 'utf8').split('invio a 2 server').length, 3)
+      assert.equal((await val('audit')).broken, -1)
+      ok('stesso comando su due server, registrato')
+      const checks = () => ev('() => [...document.querySelectorAll(".picks input")].map(i => i.checked)')
+      await click('Invia a più server')
+      await until(() => has('Server aperti'), 'finestra')
+      assert.equal((await checks()).filter(Boolean).length, 1)
+      assert(await has('Stesso indirizzo di Prova'))
+      await click('Tutti')
+      await until(() => has('Stai scegliendo server di gruppi diversi'), 'avviso gruppi')
+      await sleep(300)
+      shot('p-multi')
+      // The results of another send don't mix; the shortcuts don't throw away the open window.
+      await ev(
+        '() => { const t = document.querySelector(".multi textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(t, "echo mio"); t.dispatchEvent(new Event("input", { bubbles: true })) }',
+      )
+      await click('Esegui su 3 server')
+      await until(() => has('Finito su 3 di 3'), 'risultati')
+      await val('multi', [a], 'echo altrui', false, 'altro-invio')
+      await sleep(1500)
+      assert(!(await ev('() => document.querySelector(".results").innerText')).includes('altrui'))
+      for (const code of ['KeyK', 'KeyM', 'KeyD'])
+        await ev(
+          'c => { document.querySelector(".multi textarea").dispatchEvent(new KeyboardEvent("keydown", { code: c, ctrlKey: true, shiftKey: c !== "KeyK", bubbles: true })) }',
+          [code],
+        )
+      await sleep(300)
+      assert(await has('Server aperti'))
+      await click('Chiudi')
+      ok('solo la scheda attiva preselezionata, avvisi, risultati del proprio invio, scorciatoie ferme')
     })
     await part('tunnel', async () => {
-      await add({ name: 'Diretto', port: 22944, keyId: (await val('state')).sessions.find(s => s.name === 'ponte').keyId }); const web = http.createServer((q, r) => r.end('pagina interna')); await new Promise(r => web.listen(22951, '127.0.0.1', r)); const get = p => new Promise((y, n) => http.get({ host: '127.0.0.1', port: p, agent: false }, r => { let t = ''; r.on('data', d => t += d); r.on('end', () => y(t)) }).on('error', n)), s = (await val('state')).sessions, id = n => s.find(x => x.name === n).id, live = async t => (await val('state')).tunnels.find(x => x.id === t).live
-      const save = o => val('tunnelSave', { sessionId: id('Diretto'), host: '127.0.0.1', port: 22951, ...o }), L = await save({ kind: 'locale', listenPort: 22960 }); { const go = val('tunnelStart', L); await click('Mi fido, continua'); await go } assert.equal(await get(22960), 'pagina interna'); assert.equal((await live(L)).state, 'attivo'); ok('tunnel locale')
-      const R = await save({ kind: 'remoto', listenPort: 22961 }); await val('tunnelStart', R); assert.equal(await get(22961), 'pagina interna'); ok('tunnel dal server a qui')
-      const D = await save({ kind: 'dinamico', listenPort: 22962 }); await val('tunnelStart', D); assert.equal((await require('util').promisify(require('child_process').execFile)('curl', ['-s', '-m', '9', '--socks5-hostname', '127.0.0.1:22962', 'http://localhost:22951/'])).stdout, 'pagina interna'); ok('proxy SOCKS5')
-      const X = await save({ kind: 'locale', listenPort: 22951 }); assert.match(await err('tunnelStart', X), /già occupata/); assert.match(await err('sessionDelete', id('Diretto')), /Usata dal tunnel/)
-      const below = p => fs.readFileSync(`/proc/${p}/task/${p}/children`, 'utf8').split(' ').filter(Boolean).flatMap(c => [Number(c), ...below(c)]), v = below(second.pid); second.kill(); for (const p of v) try { process.kill(p, 'SIGKILL') } catch { } await until(async () => (await live(L)).state === 'apre', 'caduta'); second = again(); await until(async () => (await live(L)).state === 'attivo', 'ricollegato', 25000); assert.equal(await get(22960), 'pagina interna'); ok('tunnel ricollegato da solo dopo una caduta')
-      for (const t of [L, R, D, X]) await val('tunnelDelete', t); await assert.rejects(get(22960)); web.close(); ok('tunnel chiusi')
+      await add({
+        name: 'Diretto',
+        port: 22944,
+        keyId: (await val('state')).sessions.find(s => s.name === 'ponte').keyId,
+      })
+      const web = http.createServer((q, r) => r.end('pagina interna'))
+      await new Promise(r => web.listen(22951, '127.0.0.1', r))
+      const get = p =>
+          new Promise((y, n) =>
+            http
+              .get({ host: '127.0.0.1', port: p, agent: false }, r => {
+                let t = ''
+                r.on('data', d => (t += d))
+                r.on('end', () => y(t))
+              })
+              .on('error', n),
+          ),
+        s = (await val('state')).sessions,
+        id = n => s.find(x => x.name === n).id,
+        live = async t => (await val('state')).tunnels.find(x => x.id === t).live
+      const save = o => val('tunnelSave', { sessionId: id('Diretto'), host: '127.0.0.1', port: 22951, ...o }),
+        L = await save({ kind: 'locale', listenPort: 22960 })
+      {
+        const go = val('tunnelStart', L)
+        await click('Mi fido, continua')
+        await go
+      }
+      assert.equal(await get(22960), 'pagina interna')
+      assert.equal((await live(L)).state, 'attivo')
+      ok('tunnel locale')
+      const R = await save({ kind: 'remoto', listenPort: 22961 })
+      await val('tunnelStart', R)
+      assert.equal(await get(22961), 'pagina interna')
+      ok('tunnel dal server a qui')
+      const D = await save({ kind: 'dinamico', listenPort: 22962 })
+      await val('tunnelStart', D)
+      assert.equal(
+        (
+          await require('util').promisify(require('child_process').execFile)('curl', [
+            '-s',
+            '-m',
+            '9',
+            '--socks5-hostname',
+            '127.0.0.1:22962',
+            'http://localhost:22951/',
+          ])
+        ).stdout,
+        'pagina interna',
+      )
+      ok('proxy SOCKS5')
+      const X = await save({ kind: 'locale', listenPort: 22951 })
+      assert.match(await err('tunnelStart', X), /già occupata/)
+      assert.match(await err('sessionDelete', id('Diretto')), /Usata dal tunnel/)
+      const below = p =>
+          fs
+            .readFileSync(`/proc/${p}/task/${p}/children`, 'utf8')
+            .split(' ')
+            .filter(Boolean)
+            .flatMap(c => [Number(c), ...below(c)]),
+        v = below(second.pid)
+      second.kill()
+      for (const p of v)
+        try {
+          process.kill(p, 'SIGKILL')
+        } catch {}
+      await until(async () => (await live(L)).state === 'apre', 'caduta')
+      second = again()
+      await until(async () => (await live(L)).state === 'attivo', 'ricollegato', 25000)
+      assert.equal(await get(22960), 'pagina interna')
+      ok('tunnel ricollegato da solo dopo una caduta')
+      for (const t of [L, R, D, X]) await val('tunnelDelete', t)
+      await assert.rejects(get(22960))
+      web.close()
+      ok('tunnel chiusi')
     })
     await part('ai', async () => {
-      await val('settings', { claudeCmd: T + '/bin/finto-ai', codexCmd: T + '/bin/finto-ai' }); await ev('() => { document.querySelector("[title^=\\"Pannello AI\\"]").click() }'); await click('Avvia Claude Code'); await until(() => fs.existsSync(T + '/ai.token'), 'avvio AI'); const args = fs.readFileSync(T + '/ai.args', 'utf8'), cfg = JSON.parse(fs.readFileSync(/--mcp-config (\S+)/.exec(args)[1])), token = fs.readFileSync(T + '/ai.token', 'utf8').trim(), url = cfg.mcpServers.plancia.url; assert(!JSON.stringify(cfg).includes(token)); assert.equal(fs.readFileSync('/proc/' + P.app.pid + '/environ', 'utf8').includes(token), false)
-      for (const h of [{}, { authorization: 'Bearer ' + token, origin: 'http://male.it' }]) assert.equal((await fetch(url, { method: 'POST', headers: h, body: '{}' })).status, 401); ok('AI avviata; senza gettone o da una pagina web non si entra')
-      const { Client } = require('@modelcontextprotocol/sdk/client/index.js'), { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js'), mcp = new Client({ name: 't', version: '1' }); await mcp.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
-      const tool = async (name, a = {}) => { const r = await mcp.callTool({ name, arguments: a }); return (r.isError ? 'ERR ' : '') + r.content[0].text }; assert(mcp.getInstructions().includes('propose_command')); assert.equal((await mcp.listTools()).tools.length, 5); assert.match(await tool('list_sessions'), /Nessuna sessione/); assert.match(await tool('read_terminal', { session_id: a }), /^ERR/)
-      const on = val('ai', a, true); await click('Accendi AI'); assert.equal(await on, true); assert.match(await tool('list_sessions'), /Prova/); assert.match(await tool('read_terminal', { session_id: a, lines: 30 }), /[$#]/); ok('l\'AI vede solo la sessione accesa')
-      let p = tool('propose_command', { session_id: a, command: 'echo password=segreta; seq 3', reason: 'prova' }); await until(() => has('echo password=segreta; seq 3'), 'proposta'); shot('p-proposta'); let l = await ev('() => [...document.querySelectorAll(".props button")].map(b => b.innerText.trim())'); await click(l.find(x => /Esegui|Approva/.test(x))); const out = await p; assert.match(out, /^APPROVATO ed eseguito[\s\S]*1\n2\n3/); assert(!out.includes('segreta;') || out.includes('[nascosto]')); assert(!/^password=segreta/m.test(out)); ok('proposta approvata: uscita all\'AI, segreti nascosti')
-      assert.match(await tool('propose_command', { session_id: a, command: 'rm -rf /tmp/x', reason: 'x' }), /^ERR Comando rischioso/); p = tool('propose_command', { session_id: a, command: 'uptime', reason: 'x' }); await until(() => has('uptime'), 'proposta 2'); await click((await ev('() => [...document.querySelectorAll(".props button")].map(b => b.innerText.trim())')).find(x => /Rifiuta/.test(x))); await click('Rifiuta'); assert.match(await p, /^RIFIUTATO/); assert.equal((await val('audit')).broken, -1); assert(await val('auditExport')); assert(fs.readdirSync(T + '/salva').some(f => f.endsWith('.csv'))); ok('rifiuto, comando rischioso senza ritorno bloccato, registro integro')
-      p = tool('propose_command', { session_id: a, command: 'echo prima', reason: 'x' }); await until(() => has('echo prima'), 'proposta 3'); await click('Modifica'); await until(() => ev('() => !!document.querySelector(".props textarea")'), 'modifica'); await ev('() => { const c = [...document.querySelectorAll(".props textarea, .props input")].find(i => i.value === "echo prima"); const P = c.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(P.prototype, "value").set.call(c, "echo riser$((1))vato"); c.dispatchEvent(new Event("input", { bubbles: true })) }'); await sleep(200); await click((await ev('() => [...document.querySelectorAll(".props button")].map(b => b.innerText.trim())')).find(x => /Esegui/.test(x))); const mod = await p; assert.match(mod, /^APPROVATO con modifiche/); assert.match(mod, /riser1vato/); assert(!mod.includes('$((1))'), mod); ok('comando cambiato dall\'utente: all\'AI non torna il testo nuovo')
-      // Nel riquadro niente file del PC, altre sessioni AI o altri server MCP.
-      for (const x of ['--strict-mcp-config', '--tools ToolSearch,AskUserQuestion,TodoWrite']) assert(args.includes(x), x); for (const x of ['Read', 'Glob', 'Grep', 'SendMessage', 'ListAgents']) assert(new RegExp(`--disallowedTools \\S*\\b${x}\\b`).test(args), x)
-      const press = () => click('Esegui'), type = async (t, ms = 700) => { await val('write', a, t); await sleep(ms) }
-      for (const c of ['echo "è"; ls', 'echo a # ; ls', "echo 'x!y'", 'x'.repeat(1001)]) assert.match(await tool('propose_command', { session_id: a, command: c, reason: 'x' }), /^ERR/); ok('comandi che cambiano da una shell all\'altra: rifiutati')
-      // Un Esc rimasto nel terminale (o una sua risposta automatica) in modalità vi trasformerebbe il testo approvato in altri tasti.
-      await type('set -o vi\r'); await type('\x1b'); let q = tool('propose_command', { session_id: a, command: 'echo inte$((3+4))ro', reason: 'x' }); await until(() => has('echo inte$((3+4))ro'), 'proposta vi'); await press(); assert.match(await q, /^APPROVATO ed eseguito[\s\S]*inte7ro/); await type('set -o emacs\r'); ok('modalità vi: parte il comando letto')
-      // Un programma ridisegna la riga con un prompt falso: la scheda deve tornare a quello vero prima che parta qualcosa.
-      await type("(sleep 1; printf '\\r\\033[Kroot@falso:~# ') &\r", 2500); q = tool('propose_command', { session_id: a, command: 'echo do$((1+1))ve', reason: 'x' }); await until(() => has('root@falso'), 'posto falso'); await press(); await until(() => has('Il terminale è cambiato mentre leggevi'), 'avviso'); assert(!(await P.screen()).includes('do2ve')); await until(() => ev('() => !document.querySelector(".props").innerText.includes("root@falso")'), 'posto vero'); await sleep(900); await press(); assert.match(await q, /do2ve/); ok('prompt falso: non parte niente finché non si vede quello vero')
-      fs.writeFileSync(T + '/finta.txt', '-----BEGIN OPENSSH PRIVATE ' + 'KEY-----\n' + 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo\n'.repeat(12) + '-----END OPENSSH PRIVATE ' + 'KEY-----\n'); await type(`cat ${T}/finta.txt\r`); for (const lines of [3, 6, 80]) assert(!(await tool('read_terminal', { session_id: a, lines })).includes('QUJD'), String(lines)); ok('chiave privata nascosta anche leggendo poche righe')
-      await val('ai', a, false); assert.match(await tool('read_terminal', { session_id: a }), /^ERR/)
+      await val('settings', { claudeCmd: T + '/bin/finto-ai', codexCmd: T + '/bin/finto-ai' })
+      await ev('() => { document.querySelector("[title^=\\"Pannello AI\\"]").click() }')
+      await click('Avvia Claude Code')
+      await until(() => fs.existsSync(T + '/ai.token'), 'avvio AI')
+      const args = fs.readFileSync(T + '/ai.args', 'utf8'),
+        cfg = JSON.parse(fs.readFileSync(/--mcp-config (\S+)/.exec(args)[1])),
+        token = fs.readFileSync(T + '/ai.token', 'utf8').trim(),
+        url = cfg.mcpServers.plancia.url
+      assert(!JSON.stringify(cfg).includes(token))
+      assert.equal(fs.readFileSync('/proc/' + P.app.pid + '/environ', 'utf8').includes(token), false)
+      for (const h of [{}, { authorization: 'Bearer ' + token, origin: 'http://male.it' }])
+        assert.equal((await fetch(url, { method: 'POST', headers: h, body: '{}' })).status, 401)
+      ok('AI avviata; senza gettone o da una pagina web non si entra')
+      const { Client } = require('@modelcontextprotocol/sdk/client/index.js'),
+        { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js'),
+        mcp = new Client({ name: 't', version: '1' })
+      await mcp.connect(
+        new StreamableHTTPClientTransport(new URL(url), {
+          requestInit: { headers: { authorization: 'Bearer ' + token } },
+        }),
+      )
+      const tool = async (name, a = {}) => {
+        const r = await mcp.callTool({ name, arguments: a })
+        return (r.isError ? 'ERR ' : '') + r.content[0].text
+      }
+      assert(mcp.getInstructions().includes('propose_command'))
+      assert.equal((await mcp.listTools()).tools.length, 5)
+      assert.match(await tool('list_sessions'), /Nessuna sessione/)
+      assert.match(await tool('read_terminal', { session_id: a }), /^ERR/)
+      const on = val('ai', a, true)
+      await click('Accendi AI')
+      assert.equal(await on, true)
+      assert.match(await tool('list_sessions'), /Prova/)
+      assert.match(await tool('read_terminal', { session_id: a, lines: 30 }), /[$#]/)
+      ok("l'AI vede solo la sessione accesa")
+      let p = tool('propose_command', { session_id: a, command: 'echo password=segreta; seq 3', reason: 'prova' })
+      await until(() => has('echo password=segreta; seq 3'), 'proposta')
+      shot('p-proposta')
+      let l = await ev('() => [...document.querySelectorAll(".props button")].map(b => b.innerText.trim())')
+      await click(l.find(x => /Esegui|Approva/.test(x)))
+      const out = await p
+      assert.match(out, /^APPROVATO ed eseguito[\s\S]*1\n2\n3/)
+      assert(!out.includes('segreta;') || out.includes('[nascosto]'))
+      assert(!/^password=segreta/m.test(out))
+      ok("proposta approvata: uscita all'AI, segreti nascosti")
+      assert.match(
+        await tool('propose_command', { session_id: a, command: 'rm -rf /tmp/x', reason: 'x' }),
+        /^ERR Comando rischioso/,
+      )
+      p = tool('propose_command', { session_id: a, command: 'uptime', reason: 'x' })
+      await until(() => has('uptime'), 'proposta 2')
+      await click(
+        (await ev('() => [...document.querySelectorAll(".props button")].map(b => b.innerText.trim())')).find(x =>
+          /Rifiuta/.test(x),
+        ),
+      )
+      await click('Rifiuta')
+      assert.match(await p, /^RIFIUTATO/)
+      assert.equal((await val('audit')).broken, -1)
+      assert(await val('auditExport'))
+      assert(fs.readdirSync(T + '/salva').some(f => f.endsWith('.csv')))
+      ok('rifiuto, comando rischioso senza ritorno bloccato, registro integro')
+      p = tool('propose_command', { session_id: a, command: 'echo prima', reason: 'x' })
+      await until(() => has('echo prima'), 'proposta 3')
+      await click('Modifica')
+      await until(() => ev('() => !!document.querySelector(".props textarea")'), 'modifica')
+      await ev(
+        '() => { const c = [...document.querySelectorAll(".props textarea, .props input")].find(i => i.value === "echo prima"); const P = c.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement; Object.getOwnPropertyDescriptor(P.prototype, "value").set.call(c, "echo riser$((1))vato"); c.dispatchEvent(new Event("input", { bubbles: true })) }',
+      )
+      await sleep(200)
+      await click(
+        (await ev('() => [...document.querySelectorAll(".props button")].map(b => b.innerText.trim())')).find(x =>
+          /Esegui/.test(x),
+        ),
+      )
+      const mod = await p
+      assert.match(mod, /^APPROVATO con modifiche/)
+      assert.match(mod, /riser1vato/)
+      assert(!mod.includes('$((1))'), mod)
+      ok("comando cambiato dall'utente: all'AI non torna il testo nuovo")
+      // In the pane no files of the PC, other AI sessions or other MCP servers.
+      for (const x of ['--strict-mcp-config', '--tools ToolSearch,AskUserQuestion,TodoWrite'])
+        assert(args.includes(x), x)
+      for (const x of ['Read', 'Glob', 'Grep', 'SendMessage', 'ListAgents'])
+        assert(new RegExp(`--disallowedTools \\S*\\b${x}\\b`).test(args), x)
+      const press = () => click('Esegui'),
+        type = async (t, ms = 700) => {
+          await val('write', a, t)
+          await sleep(ms)
+        }
+      for (const c of ['echo "è"; ls', 'echo a # ; ls', "echo 'x!y'", 'x'.repeat(1001)])
+        assert.match(await tool('propose_command', { session_id: a, command: c, reason: 'x' }), /^ERR/)
+      ok("comandi che cambiano da una shell all'altra: rifiutati")
+      // An Esc left in the terminal (or one of its automatic answers) in vi mode would turn the approved text into
+      // other keys.
+      await type('set -o vi\r')
+      await type('\x1b')
+      let q = tool('propose_command', { session_id: a, command: 'echo inte$((3+4))ro', reason: 'x' })
+      await until(() => has('echo inte$((3+4))ro'), 'proposta vi')
+      await press()
+      assert.match(await q, /^APPROVATO ed eseguito[\s\S]*inte7ro/)
+      await type('set -o emacs\r')
+      ok('modalità vi: parte il comando letto')
+      // A program redraws the line with a fake prompt: the tab must go back to the real one before anything runs.
+      await type("(sleep 1; printf '\\r\\033[Kroot@falso:~# ') &\r", 2500)
+      q = tool('propose_command', { session_id: a, command: 'echo do$((1+1))ve', reason: 'x' })
+      await until(() => has('root@falso'), 'posto falso')
+      await press()
+      await until(() => has('Il terminale è cambiato mentre leggevi'), 'avviso')
+      assert(!(await P.screen()).includes('do2ve'))
+      await until(() => ev('() => !document.querySelector(".props").innerText.includes("root@falso")'), 'posto vero')
+      await sleep(900)
+      await press()
+      assert.match(await q, /do2ve/)
+      ok('prompt falso: non parte niente finché non si vede quello vero')
+      fs.writeFileSync(
+        T + '/finta.txt',
+        '-----BEGIN OPENSSH PRIVATE ' +
+          'KEY-----\n' +
+          'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo\n'.repeat(12) +
+          '-----END OPENSSH PRIVATE ' +
+          'KEY-----\n',
+      )
+      await type(`cat ${T}/finta.txt\r`)
+      for (const lines of [3, 6, 80])
+        assert(!(await tool('read_terminal', { session_id: a, lines })).includes('QUJD'), String(lines))
+      ok('chiave privata nascosta anche leggendo poche righe')
+      await val('ai', a, false)
+      assert.match(await tool('read_terminal', { session_id: a }), /^ERR/)
     })
     await part('mcp', async () => {
-      const { Client } = require('@modelcontextprotocol/sdk/client/index.js'), { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js'), D = T + '/dati', BIN = path.join(__dirname, '../src-tauri/target/debug/plancia')
-      const link = async name => { const c = new Client({ name, version: '1' }); await c.connect(new StdioClientTransport({ command: BIN, args: ['mcp'], env: { PATH: process.env.PATH, HOME: os.homedir(), PLANCIA_DATA: D, PLANCIA_LANG: 'it' }, stderr: 'inherit' })); return { c, tool: async (name, a = {}) => { const r = await c.callTool({ name, arguments: a }); return (r.isError ? 'ERR ' : '') + r.content[0].text } } }
-      const m = await link('mcp-test'); const names = ['list_sessions', 'read_terminal']
-      assert.deepEqual((await m.c.listTools()).tools.map(t => t.name), names); assert.match(m.c.getInstructions(), /permessi/); assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/); assert(!fs.existsSync(D + '/mcp.json')); await val('settings', { mcp: true }); assert.equal((await val('state')).settings.mcp, false)
-      const on = val('mcpSet', true); await click('Apri'); assert.equal(await on, true); assert.equal(fs.statSync(D + '/mcp.json').mode & 0o777, 0o600); assert.match(await m.tool('list_sessions'), /Nessuna sessione/); assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)
-      await ev('() => { document.querySelector("[title^=Impostazioni]").click() }'); await until(() => has('Permessi MCP'), 'permessi MCP'); shot('p-mcp')
-      const toggleRead = () => ev('() => [...document.querySelectorAll(".modal label")].find(l => l.innerText.trim() === "Leggere il terminale condiviso").querySelector("input").click()')
-      await toggleRead(); await until(async () => (await val('state')).settings.mcpPermissions?.terminal === false, 'revoca da impostazioni')
-      await toggleRead(); await until(async () => (await val('state')).settings.mcpPermissions?.terminal === true, 'riabilitazione da impostazioni')
-      await ev('() => document.querySelector(".modal header button").click()')
-      const share = val('ai', a, true); await click('Accendi AI'); await share; assert.match(await m.tool('list_sessions'), /Prova/); assert.match(await m.tool('read_terminal', { session_id: a, lines: 30 }), /[$#]/)
-      const { port, token } = JSON.parse(fs.readFileSync(D + '/mcp.json')), url = `http://127.0.0.1:${port}/mcp`, auth = { authorization: 'Bearer ' + token }
-      const hit = headers => fetch(url, { method: 'POST', headers, body: '{}' }).then(r => r.status)
-      assert.equal(await hit({}), 401); assert.equal(await hit({ ...auth, origin: 'http://example.test' }), 401)
-      const rpc = async (method, params = {}) => {
-        const res = await fetch(url, { method: 'POST', headers: { ...auth, 'x-plancia-client': 'Codex' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
-        assert.equal(res.status, 200); return (await res.json()).result
+      const { Client } = require('@modelcontextprotocol/sdk/client/index.js'),
+        { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js'),
+        D = T + '/dati',
+        BIN = path.join(__dirname, '../src-tauri/target/debug/plancia')
+      const link = async name => {
+        const c = new Client({ name, version: '1' })
+        await c.connect(
+          new StdioClientTransport({
+            command: BIN,
+            args: ['mcp'],
+            env: { PATH: process.env.PATH, HOME: os.homedir(), PLANCIA_DATA: D, PLANCIA_LANG: 'it' },
+            stderr: 'inherit',
+          }),
+        )
+        return {
+          c,
+          tool: async (name, a = {}) => {
+            const r = await c.callTool({ name, arguments: a })
+            return (r.isError ? 'ERR ' : '') + r.content[0].text
+          },
+        }
       }
-      assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), names)
+      const m = await link('mcp-test')
+      const names = ['list_sessions', 'read_terminal']
+      assert.deepEqual(
+        (await m.c.listTools()).tools.map(t => t.name),
+        names,
+      )
+      assert.match(m.c.getInstructions(), /permessi/)
+      assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/)
+      assert(!fs.existsSync(D + '/mcp.json'))
+      await val('settings', { mcp: true })
+      assert.equal((await val('state')).settings.mcp, false)
+      const on = val('mcpSet', true)
+      await click('Apri')
+      assert.equal(await on, true)
+      assert.equal(fs.statSync(D + '/mcp.json').mode & 0o777, 0o600)
+      assert.match(await m.tool('list_sessions'), /Nessuna sessione/)
+      assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)
+      await ev('() => { document.querySelector("[title^=Impostazioni]").click() }')
+      await until(() => has('Permessi MCP'), 'permessi MCP')
+      shot('p-mcp')
+      const toggleRead = () =>
+        ev(
+          '() => [...document.querySelectorAll(".modal label")].find(l => l.innerText.trim() === "Leggere il terminale condiviso").querySelector("input").click()',
+        )
+      await toggleRead()
+      await until(
+        async () => (await val('state')).settings.mcpPermissions?.terminal === false,
+        'revoca da impostazioni',
+      )
+      await toggleRead()
+      await until(
+        async () => (await val('state')).settings.mcpPermissions?.terminal === true,
+        'riabilitazione da impostazioni',
+      )
+      await ev('() => document.querySelector(".modal header button").click()')
+      const share = val('ai', a, true)
+      await click('Accendi AI')
+      await share
+      assert.match(await m.tool('list_sessions'), /Prova/)
+      assert.match(await m.tool('read_terminal', { session_id: a, lines: 30 }), /[$#]/)
+      const { port, token } = JSON.parse(fs.readFileSync(D + '/mcp.json')),
+        url = `http://127.0.0.1:${port}/mcp`,
+        auth = { authorization: 'Bearer ' + token }
+      const hit = headers => fetch(url, { method: 'POST', headers, body: '{}' }).then(r => r.status)
+      assert.equal(await hit({}), 401)
+      assert.equal(await hit({ ...auth, origin: 'http://example.test' }), 401)
+      const rpc = async (method, params = {}) => {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { ...auth, 'x-plancia-client': 'Codex' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        })
+        assert.equal(res.status, 200)
+        return (await res.json()).result
+      }
+      assert.deepEqual(
+        (await rpc('tools/list')).tools.map(t => t.name),
+        names,
+      )
       await val('settings', { mcpPermissions: { list: false, terminal: false, status: true } })
-      assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), names)
+      assert.deepEqual(
+        (await rpc('tools/list')).tools.map(t => t.name),
+        names,
+      )
       assert.match(await err('mcpPermission', 'write', true), /non valido/)
-      await val('mcpPermission', 'terminal', false); await val('mcpPermission', 'status', true)
-      assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), ['list_sessions', 'read_status'])
-      assert.deepEqual((await m.c.listTools()).tools.map(t => t.name), ['list_sessions', 'read_status'])
+      await val('mcpPermission', 'terminal', false)
+      await val('mcpPermission', 'status', true)
+      assert.deepEqual(
+        (await rpc('tools/list')).tools.map(t => t.name),
+        ['list_sessions', 'read_status'],
+      )
+      assert.deepEqual(
+        (await m.c.listTools()).tools.map(t => t.name),
+        ['list_sessions', 'read_status'],
+      )
       const revoked = await rpc('tools/call', { name: 'read_terminal', arguments: { session_id: a } })
-      assert.equal(revoked.isError, true); assert.match(revoked.content[0].text, /non consentita/)
+      assert.equal(revoked.isError, true)
+      assert.match(revoked.content[0].text, /non consentita/)
       const metric = await rpc('tools/call', { name: 'read_status', arguments: { session_id: a } })
       if (metric.isError) assert.match(metric.content[0].text, /Nessuna metrica/)
       else assert.equal(typeof JSON.parse(metric.content[0].text).cpu_percent, 'number')
-      await val('mcpPermission', 'list', false); assert.deepEqual((await rpc('tools/list')).tools.map(t => t.name), ['read_status'])
-      for (const [key, checked] of Object.entries({ list: true, terminal: true, status: false })) await val('mcpPermission', key, checked)
+      await val('mcpPermission', 'list', false)
+      assert.deepEqual(
+        (await rpc('tools/list')).tools.map(t => t.name),
+        ['read_status'],
+      )
+      for (const [key, checked] of Object.entries({ list: true, terminal: true, status: false }))
+        await val('mcpPermission', key, checked)
       for (const [name, args] of Object.entries({
         propose_command: { session_id: a, command: 'echo should-not-run', reason: 'permessi MCP' },
         open_session: { name: 'Prova', reason: 'permessi MCP' },
@@ -135,64 +741,85 @@ const only = process.env.SOLO?.split(','), part = async (n, f) => { if (!only ||
         write_file: {},
       })) {
         assert.match(await m.tool(name, args), /^ERR .*non consentita/)
-        const denied = await rpc('tools/call', { name, arguments: args }); assert.equal(denied.isError, true); assert.match(denied.content[0].text, /non consentita/)
+        const denied = await rpc('tools/call', { name, arguments: args })
+        assert.equal(denied.isError, true)
+        assert.match(denied.content[0].text, /non consentita/)
       }
-      assert(!await has('should-not-run')); assert(!(await text(a)).includes('should-not-run'))
-      await val('ai', a, false); assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)
+      assert(!(await has('should-not-run')))
+      assert(!(await text(a)).includes('should-not-run'))
+      await val('ai', a, false)
+      assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)
       ok('MCP esterno: sola lettura, nessun comando o nuova connessione, neppure via HTTP')
-      await val('mcpSet', false); assert(!fs.existsSync(D + '/mcp.json')); assert.equal(await hit({ authorization: 'Bearer ' + token }), 401); assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/); await val('ai', a, false); await m.c.close(); ok('MCP spento di nuovo: il vecchio gettone non vale più')
+      await val('mcpSet', false)
+      assert(!fs.existsSync(D + '/mcp.json'))
+      assert.equal(await hit({ authorization: 'Bearer ' + token }), 401)
+      assert.match(await m.tool('list_sessions'), /^ERR Plancia non risponde/)
+      await val('ai', a, false)
+      await m.c.close()
+      ok('MCP spento di nuovo: il vecchio gettone non vale più')
     })
     await part('x11', async () => {
-      fs.writeFileSync(T + '/x.py', "import os,socket,struct,subprocess\nd=os.environ['DISPLAY'];n=int(d.split(':')[1].split('.')[0])\ndef go(c):\n  s=socket.create_connection(('127.0.0.1',6000+n));m=b'MIT-MAGIC-COOKIE-1';s.sendall(struct.pack('<BxHHHHxx',0x6c,11,0,len(m),len(c))+m+b'\\0\\0'+c);r=b''\n  while len(r)<200:\n    x=s.recv(4096)\n    if not x: break\n    r+=x\n  return r[:1]==b'\\1' and b'X.Org' in r\nk=bytes.fromhex(subprocess.check_output(['xauth','list',d]).split()[2].decode())\nprint('GRAFICA',go(k),go(bytes(16)))\n")
-      const keyId = (await val('state')).sessions.find(s => s.name === 'ponte').keyId; await add({ name: 'Grafico', keyId, x11: true }); const n = (await tabs()).length; await open('Grafico'); const g = await until(async () => { const l = await tabs(); return l.length > n && l.at(-1) }, 'scheda grafica'); await ready(g); await val('write', g, `python3 ${T}/x.py\r`); await until(async () => /GRAFICA True False/.test(await text(g)), 'x11'); ok('finestre grafiche: programma autorizzato sì, gettone sbagliato no')
+      fs.writeFileSync(
+        T + '/x.py',
+        "import os,socket,struct,subprocess\nd=os.environ['DISPLAY'];n=int(d.split(':')[1].split('.')[0])\ndef go(c):\n  s=socket.create_connection(('127.0.0.1',6000+n));m=b'MIT-MAGIC-COOKIE-1';s.sendall(struct.pack('<BxHHHHxx',0x6c,11,0,len(m),len(c))+m+b'\\0\\0'+c);r=b''\n  while len(r)<200:\n    x=s.recv(4096)\n    if not x: break\n    r+=x\n  return r[:1]==b'\\1' and b'X.Org' in r\nk=bytes.fromhex(subprocess.check_output(['xauth','list',d]).split()[2].decode())\nprint('GRAFICA',go(k),go(bytes(16)))\n",
+      )
+      const keyId = (await val('state')).sessions.find(s => s.name === 'ponte').keyId
+      await add({ name: 'Grafico', keyId, x11: true })
+      const n = (await tabs()).length
+      await open('Grafico')
+      const g = await until(async () => {
+        const l = await tabs()
+        return l.length > n && l.at(-1)
+      }, 'scheda grafica')
+      await ready(g)
+      await val('write', g, `python3 ${T}/x.py\r`)
+      await until(async () => /GRAFICA True False/.test(await text(g)), 'x11')
+      ok('finestre grafiche: programma autorizzato sì, gettone sbagliato no')
     })
-    await part('vpn', async () => {
-      const W = path.join(__dirname, '../build/linux/wireproxy/wireproxy'), key = () => { const k = crypto.generateKeyPairSync('x25519'); return { priv: k.privateKey.export({ format: 'der', type: 'pkcs8' }).subarray(-32).toString('base64'), pub: k.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64') } }, me2 = key(), srv = key()
-      fs.writeFileSync(T + '/wgsrv.conf', `[Interface]\nPrivateKey = ${srv.priv}\nAddress = 10.77.0.1/32\nListenPort = 51881\n\n[Peer]\nPublicKey = ${me2.pub}\nAllowedIPs = 10.77.0.2/32\n\n[TCPServerTunnel]\nListenPort = 2222\nTarget = 127.0.0.1:22942\n`); run(W, ['-s', '-c', T + '/wgsrv.conf']); await sleep(500)
-      const wg = pub => `[Interface]\r\nPrivateKey = ${me2.priv}\r\nAddress = 10.77.0.2/24\r\nPostUp = touch ${T}/eseguito\r\n[Peer]\r\nPublicKey = ${pub}\r\nAllowedIPs = 10.77.0.0/24\r\nEndpoint = 127.0.0.1:51881\r\n`; fs.writeFileSync(T + '/Ufficio.conf', wg(srv.pub)); fs.writeFileSync(T + '/Rotta.conf', wg(key().pub))
-      const { id } = await val('testVpn', T + '/Ufficio.conf'), bad = (await val('testVpn', T + '/Rotta.conf')).id, live = async i => (await val('state')).vpns.find(v => v.id === i).live, st = await val('state'); assert(!JSON.stringify(st).includes(me2.priv)); const keyId = st.sessions.find(s => s.name === 'ponte').keyId
-      await add({ name: 'ViaVPN', host: '10.77.0.1', port: 2222, keyId, vpnId: id }); await open('ViaVPN'); await until(() => has('Prima connessione a 10.77.0.1:2222'), 'SSH dentro la VPN'); await click('Mi fido, continua'); const v = await last(); await ready(await until(async () => (await tabs()).at(-1), 'scheda')); assert.equal((await live(id)).state, 'accesa'); assert(!fs.readdirSync(T + '/dati').some(f => /^vpn-.*conf$/.test(f)) && !fs.existsSync(T + '/eseguito')); ok('SSH dentro WireGuard, accesa da sola, chiavi tolte dal disco')
-      await val('close', (await tabs()).at(-1)); await until(async () => (await live(id)).state === 'spenta', 'spegnimento', 70000); assert(!fs.readdirSync(T + '/dati').some(f => f.startsWith('vpn-'))); ok('VPN spenta da sola dopo mezzo minuto')
-      // A casa: il server noto risponde già, la VPN resta spenta. Con un estraneo allo stesso indirizzo si passa dalla VPN senza allarmi.
-      const vpn = async o => { const l = (await val('state')).vpns.find(v => v.id === id); await val('vpnSave', { id, name: l.name, ...o }) }, enter = async n => { const k = (await tabs()).length; await open(n); return until(async () => { const l = await tabs(); return l.length > k && l.at(-1) }, 'scheda ' + n) }
-      conf(22973)(); await sleep(500); const casa = await add({ name: 'Casa', port: 22973, keyId }), k1 = (await tabs()).length; await open('Casa'); await click('Mi fido, continua'); let h = await until(async () => { const l = await tabs(); return l.length > k1 && l.at(-1) }, 'scheda Casa'); await ready(h); await val('close', h); await add({ id: casa, name: 'Casa', port: 22973, keyId, vpnId: id }); h = await enter('Casa'); await ready(h); assert.equal((await live(id)).state, 'spenta'); await val('close', h); ok('server già raggiungibile: VPN non accesa')
-      await vpn({ always: true }); await open('Casa'); await until(async () => (await live(id)).state === 'accesa', 'VPN sempre'); await until(async () => (await live(id)).state === 'spenta', 'spenta di nuovo', 70000); await vpn({}); ok('"Usa sempre la VPN" rispettato')
-      const real = conf(22971)(); await sleep(500); await add({ name: 'Noto', port: 22971, keyId }); const k0 = (await tabs()).length; await open('Noto'); await click('Mi fido, continua'); h = await until(async () => { const l = await tabs(); return l.length > k0 && l.at(-1) }, 'scheda Noto'); await ready(h); await val('close', h); real.kill(); await sleep(500)
-      const alien = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, c => c.on('error', () => { }).on('authentication', x => { alien.asked = true; x.reject() })); await new Promise(r => alien.listen(22971, '127.0.0.1', r))
-      await add({ name: 'Estraneo', port: 22971, keyId, vpnId: id }); await open('Estraneo'); await until(async () => (await live(id)).state === 'accesa', 'VPN con estraneo'); assert(!alien.asked); alien.close(); await until(async () => (await live(id)).state === 'spenta', 'spenta', 70000); ok('un altro computer allo stesso indirizzo: si usa la VPN, nessuna password mandata')
-      // Due clienti con un server allo stesso indirizzo: quello di A risponde (la sua VPN è accesa), ma aprendo B non si deve finire lì.
-      conf(22974)(); await sleep(500); await add({ name: 'DC-A', folder: 'Cliente A', port: 22974, keyId }); const k2 = (await tabs()).length; await open('DC-A'); await click('Mi fido, continua'); h = await until(async () => { const l = await tabs(); return l.length > k2 && l.at(-1) }, 'scheda DC-A'); await ready(h); await val('close', h)
-      await add({ name: 'DC-B', folder: 'Cliente B', port: 22974, keyId, vpnId: id }); await open('DC-B'); await until(async () => (await live(id)).state === 'accesa', 'VPN del secondo cliente'); await until(async () => (await live(id)).state === 'spenta', 'spenta', 90000); ok('due clienti, stesso indirizzo: si usa la VPN giusta')
-      await add({ name: 'DC-C', folder: 'Cliente C', port: 22974, keyId }); await open('DC-C'); await until(() => has('sta rispondendo il server già salvato come "Cliente A / DC-A"'), 'avviso rete sbagliata'); await sleep(500); shot('v-rete-sbagliata'); await click('Annulla'); ok('stesso indirizzo senza VPN: avviso con il nome del cliente che risponde')
-      if (process.env.RDP !== '0') {
-        const sid = async n => (await val('state')).sessions.find(s => s.name === n).id, quit = async i => { await ev('i => { window.plancia.call("deskCommand", i, "chiudi") }', [i], 'desk-' + i).catch(() => { }); await until(async () => !(await val('state')).desks.length, 'finestra chiusa') }
-        const o = { kind: 'rdp', port: 3389, user: 'nessuno', password: 'x', auth: 'password' }; await add({ ...o, name: 'Fisso' }); await open('Fisso'); const f = await sid('Fisso'); await click('Mi fido, continua', 'desk-' + f); await sleep(1500); await quit(f)
-        await add({ ...o, id: f, name: 'FissoVPN', vpnId: id }); await open('FissoVPN'); const g = await sid('FissoVPN'); await sleep(4000); assert.equal((await live(id)).state, 'spenta'); await quit(g)
-        await vpn({ always: true }); await open('FissoVPN'); await until(async () => (await live(id)).state === 'accesa', 'VPN per RDP'); await quit(g); await vpn({}); await until(async () => (await live(id)).state === 'spenta', 'spenta', 70000); ok('desktop remoto: stessa regola')
-      }
-      await add({ name: 'Rotta', host: '10.77.0.1', port: 2222, keyId, vpnId: bad }); await open('Rotta'); await until(() => has('La VPN non si collega'), 'errore VPN', 40000); assert.match(await err('vpnDelete', bad), /Usata dalla sessione/); ok('VPN sbagliata: messaggio chiaro')
-      if (!OVPN) return console.log('  --  OpenVPN saltato (manca OPENVPN=programma)')
-      const sh = (...x) => execFileSync('openssl', x, { cwd: T, stdio: 'ignore' }); sh('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.crt', '-days', '9', '-subj', '/CN=ca'); fs.writeFileSync(T + '/ext', 'extendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n'); sh('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 's.key', '-out', 's.csr', '-subj', '/CN=srv'); sh('x509', '-req', '-in', 's.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 's.crt', '-days', '9', '-extfile', 'ext'); sh('req', '-newkey', 'rsa:2048', '-passout', 'pass:giu sta"1', '-keyout', 'c.key', '-out', 'c.csr', '-subj', '/CN=mario'); sh('x509', '-req', '-in', 'c.csr', '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'c.crt', '-days', '9'); execFileSync(OVPN, ['--genkey', 'tls-crypt', T + '/tc.key'])
-      kids.push(spawn(OVPN, ['--dev', 'null', '--ifconfig-noexec', '--route-noexec', '--tls-server', '--proto', 'udp', '--local', '127.0.0.1', '--port', '51894', '--ca', 'ca.crt', '--cert', 's.crt', '--key', 's.key', '--dh', 'none', '--tls-crypt', 'tc.key', '--data-ciphers', 'AES-256-GCM', '--cipher', 'AES-256-GCM', '--ping', '3', '--ping-restart', '8'], { cwd: T, stdio: 'ignore' })); await sleep(800)
-      fs.writeFileSync(T + '/Cliente.ovpn', `tls-client\ncipher AES-256-GCM\ndev tun\nproto udp\nremote 127.0.0.1 51894\nnobind\nca ca.crt\ncert c.crt\nkey c.key\ntls-crypt tc.key\nremote-cert-tls server\nup /bin/false\nplugin /tmp/x.so\nblock-outside-dns\n`); const o = await val('testVpn', T + '/Cliente.ovpn'); assert.deepEqual(o.removed, ['plugin', 'up'])
-      let s = val('vpnStart', o.id); await fill('Password', 'giu sta"1'); await click('Continua'); await s; assert.equal((await live(o.id)).state, 'accesa'); await val('vpnStop', o.id); /* anche l'altra VPN di prova, che si spegne da sola dopo 30 s */ await until(() => !fs.readdirSync(T + '/dati').some(f => f.startsWith('vpn-')), 'file VPN tolti', 40000); ok('OpenVPN vero: password della chiave, collegata, spenta, niente file rimasti')
-      // Secondo server: utente e password, poi un codice chiesto dopo (es. via SMS).
-      fs.writeFileSync(T + '/chi', '#!/bin/bash\n{ read -r u; read -r p; } < "$1"\ncase "$u:$p" in\n  due:primo) echo "CRV1:R:stato9:$(echo -n due | base64):Codice arrivato via SMS" > "$auth_failed_reason_file"; exit 1;;\n  due:CRV1::stato9::777) exit 0;;\nesac\nexit 1\n', { mode: 0o755 })
-      kids.push(spawn(OVPN, ['--dev', 'null', '--ifconfig-noexec', '--route-noexec', '--mode', 'server', '--tls-server', '--proto', 'udp', '--local', '127.0.0.1', '--port', '51897', '--ca', 'ca.crt', '--cert', 's.crt', '--key', 's.key', '--dh', 'none', '--tls-crypt', 'tc.key', '--verify-client-cert', 'none', '--username-as-common-name', '--script-security', '3', '--auth-user-pass-verify', T + '/chi', 'via-file', '--tmp-dir', T, '--keepalive', '3', '12'], { cwd: T, stdio: 'ignore' })); await sleep(800)
-      fs.writeFileSync(T + '/Codice.ovpn', 'client\ndev tun\nproto udp\nremote 127.0.0.1 51897\nnobind\nca ca.crt\ntls-crypt tc.key\nremote-cert-tls server\nauth-user-pass\n'); const c2 = await val('testVpn', T + '/Codice.ovpn'), due = async (u, p, code) => { const r = ev('id => window.plancia.call("vpnStart", id).then(r => r.error ?? "fatto")', [c2.id]); await fill('Utente', u); await fill('Password', p); await click('Collegati'); if (code) { await until(() => has('Codice arrivato via SMS'), 'seconda domanda'); await fill('Risposta', code); await click('Continua') } return r }
-      assert.equal(await due('due', 'primo', '777'), 'fatto'); await val('vpnStop', c2.id); await until(async () => (await live(c2.id)).state === 'spenta', 'spenta'); assert.match(await due('due', 'no'), /utente o password errati/); assert.match(await due('due', 'primo', '1'), /utente o password errati/); ok('OpenVPN: codice chiesto dopo la password, password errata')
-      s = err('vpnStart', o.id); await fill('Password', 'sbagliata'); await click('Continua'); assert.match(await s, /password della chiave errata/); s = err('vpnStart', o.id); await until(() => has('password della chiave'), 'domanda'); await click('Annulla'); assert.equal(await s, 'Annullato'); assert.equal((await live(o.id)).state, 'spenta'); await val('logExport'); const log = fs.readFileSync(T + '/salva/' + fs.readdirSync(T + '/salva').find(f => f.startsWith('plancia-log-')), 'utf8'); assert.match(log, /openvpn: stato CONNECTED/); assert.match(log, /openvpn: .*Initialization Sequence Completed/); assert(!log.includes('giu sta') && !log.includes('sbagliata')); ok('OpenVPN: password errata, annullamento, passaggi nel log senza password')
-      // Due OpenVPN insieme cambierebbero tutte e due le rotte del PC: si chiede prima.
-      s = val('vpnStart', o.id); await fill('Password', 'giu sta"1'); await click('Continua'); await s; s = err('vpnStart', c2.id); await until(() => has('Accendere anche la VPN Codice?'), 'domanda seconda VPN'); assert(await has('È già accesa: Cliente')); await sleep(300); shot('v-due-vpn'); await click('Annulla'); assert.equal(await s, 'Annullato'); assert.equal((await live(o.id)).state, 'accesa'); assert.equal((await live(c2.id)).state, 'spenta')
-      await val('vpnStop', o.id); assert.equal(await due('due', 'primo', '777'), 'fatto'); await val('vpnStop', c2.id); await until(() => !fs.readdirSync(T + '/dati').some(f => f.startsWith('vpn-')), 'file VPN tolti'); ok('seconda OpenVPN: solo con un sì; spenta la prima non chiede niente')
-      s = val('vpnStart', o.id); await fill('Password', 'giu sta"1'); await click('Continua'); await s // resta accesa per vedere che cosa succede uscendo
-    })
+    await part('vpn', () =>
+      require('./rust-vpn.cjs')({ val, add, open, has, click, last, ready, tabs, conf, ev, err, fill }),
+    )
     await part('aggiornamenti', async () => {
-      await val('updateCheck'); const u = (await val('state')).update; assert.deepEqual([u.state, u.version, u.notes], ['disponibile', '9.9.9', 'Novità']); broken = true; const e = err('updateInstall'); await click('Aggiorna').catch(() => { }); assert.match(await e, /non è quello firmato/); assert.equal(fs.readFileSync(T + '/Plancia.AppImage', 'utf8'), 'vecchia'); ok('aggiornamento alterato rifiutato')
-      // Senza la copia dell'archivio non si installa niente.
-      broken = false; const prima = T + '/dati/archivio.prima-dell-aggiornamento.plancia'; fs.mkdirSync(prima + '/x', { recursive: true }); const nc = err('updateInstall'); await click('Aggiorna'); assert.match(await nc, /non riesco a fare la copia/); assert.equal(fs.readFileSync(T + '/Plancia.AppImage', 'utf8'), 'vecchia'); fs.rmSync(prima, { recursive: true }); ok('niente copia, niente aggiornamento')
-      await ev('() => { window.plancia.call("updateInstall") }'); await until(() => has('Aggiornare adesso?'), 'conferma'); await ev('() => { [...document.querySelectorAll(".btn")].filter(b => b.innerText.trim() === "Aggiorna").at(-1).click() }'); await until(() => P.gone, 'uscita', 15000); assert(fs.readFileSync(T + '/Plancia.AppImage').equals(file)); assert(fs.existsSync(T + '/dati/archivio.prima-dell-aggiornamento.plancia')); assert(!fs.readdirSync(T + '/dati').some(f => f.startsWith('vpn-')) && !execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' }).includes(T + '/dati/vpn-')); ok('aggiornamento firmato installato, copia dell\'archivio fatta, nessuna VPN rimasta')
+      await val('updateCheck')
+      const u = (await val('state')).update
+      assert.deepEqual([u.state, u.version, u.notes], ['disponibile', '9.9.9', 'Novità'])
+      broken = true
+      const e = err('updateInstall')
+      await click('Aggiorna').catch(() => {})
+      assert.match(await e, /non è quello firmato/)
+      assert.equal(fs.readFileSync(T + '/Plancia.AppImage', 'utf8'), 'vecchia')
+      ok('aggiornamento alterato rifiutato')
+      // Without the copy of the vault nothing is installed.
+      broken = false
+      const before = T + '/dati/archivio.prima-dell-aggiornamento.plancia'
+      fs.mkdirSync(before + '/x', { recursive: true })
+      const nc = err('updateInstall')
+      await click('Aggiorna')
+      assert.match(await nc, /non riesco a fare la copia/)
+      assert.equal(fs.readFileSync(T + '/Plancia.AppImage', 'utf8'), 'vecchia')
+      fs.rmSync(before, { recursive: true })
+      ok('niente copia, niente aggiornamento')
+      await ev('() => { window.plancia.call("updateInstall") }')
+      await until(() => has('Aggiornare adesso?'), 'conferma')
+      await ev(
+        '() => { [...document.querySelectorAll(".btn")].filter(b => b.innerText.trim() === "Aggiorna").at(-1).click() }',
+      )
+      await until(() => P.gone, 'uscita', 15000)
+      assert(fs.readFileSync(T + '/Plancia.AppImage').equals(file))
+      assert(fs.existsSync(T + '/dati/archivio.prima-dell-aggiornamento.plancia'))
+      assert(
+        !fs.readdirSync(T + '/dati').some(f => f.startsWith('vpn-')) &&
+          !execFileSync('ps', ['-eo', 'args'], { encoding: 'utf8' }).includes(T + '/dati/vpn-'),
+      )
+      ok("aggiornamento firmato installato, copia dell'archivio fatta, nessuna VPN rimasta")
     })
-  } catch (e) { code = 1; console.error('FALLITO', e); shot('errore') }
-  for (const k of kids.reverse()) k.kill(); await sleep(300); if (!code || !process.env.SHOTS) fs.rmSync(T, { recursive: true, force: true }); process.exit(code)
+  } catch (e) {
+    code = 1
+    console.error('FALLITO', e)
+    shot('errore')
+  }
+  for (const k of kids.reverse()) k.kill()
+  await sleep(300)
+  if (!code || !process.env.SHOTS) fs.rmSync(T, { recursive: true, force: true })
+  process.exit(code)
 })()

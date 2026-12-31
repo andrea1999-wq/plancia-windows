@@ -1,82 +1,218 @@
-export interface Base { id: string; type: string; updatedAt: number; deleted?: boolean }
+/*
+ * The names in the code are English. Some *values* are Italian because they are saved in people's archives or travel
+ * between the engine, the phone and this page: changing them would make existing archives unreadable.
+ *
+ *   seriale = serial          locale / remoto / dinamico = local / remote / dynamic tunnel
+ *   gruppo = group            spento, spenta = off         apre = opening
+ *   gettone = token           attivo, accesa = on          errore = error
+ *   sigillo = seal            corso = running              fatto = done        lungo = taking long
+ *   lettura / modifica / pericoloso = reads / changes / is dangerous
+ *   cerca / aggiornata / disponibile / scarica = checking / up to date / available / downloading
+ *   scuro / chiaro = dark / light theme
+ *   aperta / chiusa = open / closed (tabs, in src/ui/lib.ts)
+ */
+export interface Base {
+  id: string
+  type: string
+  updatedAt: number
+  deleted?: boolean
+}
 export interface Session extends Base {
-  type: 'session'; kind: 'ssh' | 'sftp' | 'mosh' | 'rdp' | 'vnc' | 'xdmcp' | 'telnet' | 'rsh' | 'seriale' | 'wsl' | 'ftp' | 's3' | 'browser'; name: string; folder: string
-  host: string; port: number; user: string; domain?: string
+  type: 'session'
+  kind:
+    'ssh' | 'sftp' | 'mosh' | 'rdp' | 'vnc' | 'xdmcp' | 'telnet' | 'rsh' | 'seriale' | 'wsl' | 'ftp' | 's3' | 'browser'
+  name: string
+  folder: string
+  host: string
+  port: number
+  user: string
+  domain?: string
   auth: 'password' | 'key' | 'agent'
-  password?: string; keyId?: string; jumpId?: string; notes?: string
-  /** Permette cifrature superate: solo per apparati che non ne hanno altre. */
+  password?: string
+  keyId?: string
+  jumpId?: string
+  notes?: string
+  /** Allows outdated ciphers: only for devices that have no others. */
   legacy?: boolean
-  x11?: boolean; x11Clipboard?: boolean
-  /** SSH: il terminale vive dentro tmux e si riprende se cade la linea. */
+  x11?: boolean
+  x11Clipboard?: boolean
+  /** SSH: the terminal lives inside tmux and is resumed if the line drops. */
   tmux?: boolean
-  /** Indirizzo della scheda di rete, per accendere la macchina da spenta. */
+  /** Address of the network card, to turn on the machine when it is off. */
   mac?: string
-  /** RDP e VNC: gli appunti di questo PC restano fuori dal desktop remoto. */
+  /** RDP and VNC: this PC's clipboard stays out of the remote desktop. */
   noClip?: boolean
-  /** VPN da usare quando il server non si raggiunge direttamente. */
+  /** VPN to use when the server can't be reached directly. */
   vpnId?: string
-  /** Solo RDP: misura fissa "1920x1080". Assente = segue la finestra. */
+  /** RDP only: fixed size "1920x1080". Missing = follows the window. */
   size?: string
-  /** Seriale: velocità, formato ("8N1") e controllo di flusso. La porta (COM3) sta in host. */
-  baud?: number; line?: string; flow?: 'rts' | 'xon'
-  /** FTP: assente = TLS se il server lo sa fare, altrimenti chiede. S3: none = http. */
+  /** Serial: speed, format ("8N1") and flow control. The port (COM3) is in host. */
+  baud?: number
+  line?: string
+  flow?: 'rts' | 'xon'
+  /** FTP: missing = TLS if the server can do it, otherwise the user is asked. S3: none = http. */
   tls?: 'implicit' | 'none'
-  region?: string; bucket?: string
-  /** Pagina web. */
+  region?: string
+  bucket?: string
+  /** Web page. */
   url?: string
 }
-export interface SshKey extends Base { type: 'key'; name: string; privateKey: string; passphrase?: string }
-/** Identità accettata. L'id dice di quale sessione è (src/shared/identita.ts). */
-export interface HostKey extends Base { type: 'hostkey'; fingerprint: string }
-export interface Tunnel extends Base { type: 'tunnel'; name: string; sessionId: string; kind: 'locale' | 'remoto' | 'dinamico'; listenPort: number; host: string; port: number; auto: boolean }
-export interface Snippet extends Base { type: 'snippet'; name: string; folder: string; command: string }
-/** Sigillo del registro AI di un PC: la chiave e il punto a cui era arrivato. */
-export interface Seal extends Base { type: 'sigillo'; key: string; count: number; last: string; /** Riga da cui la firma è obbligatoria. */ from?: number; /** Righe iniziali non garantite. */ lost?: number; /** Nome del PC. */ pc?: string }
-/** Profilo VPN: config contiene le chiavi (Headscale: quella che cifra l'identità del dispositivo; password = chiave di accesso) e non esce mai verso l'interfaccia. split = internet fuori dalla VPN (solo OpenVPN). */
-export interface Vpn extends Base { type: 'vpn'; kind: 'wireguard' | 'openvpn' | 'headscale'; name: string; server: string; config: string; login?: boolean; user?: string; password?: string; split?: boolean; /** Mai senza VPN, nemmeno quando il server risponde già. */ always?: boolean }
-export interface VpnState { state: 'spenta' | 'apre' | 'accesa' | 'errore'; message?: string; uses: number }
+export interface SshKey extends Base {
+  type: 'key'
+  name: string
+  privateKey: string
+  passphrase?: string
+}
+/** An accepted identity. The id says which session it belongs to (src-tauri/src/ident.rs). */
+export interface HostKey extends Base {
+  type: 'hostkey'
+  fingerprint: string
+}
+export interface Tunnel extends Base {
+  type: 'tunnel'
+  name: string
+  sessionId: string
+  kind: 'locale' | 'remoto' | 'dinamico'
+  listenPort: number
+  host: string
+  port: number
+  auto: boolean
+}
+export interface Snippet extends Base {
+  type: 'snippet'
+  name: string
+  folder: string
+  command: string
+}
+/** Seal of a PC's AI log: the key and the point it had reached. */
+export interface Seal extends Base {
+  type: 'sigillo'
+  key: string
+  count: number
+  last: string
+  /** Line from which the signature is mandatory. */ from?: number
+  /** Initial lines that aren't guaranteed. */ lost?: number
+  /** The PC's name. */ pc?: string
+}
+/**
+ * VPN profile: config contains the keys (Headscale: the one that encrypts the device's identity; password = access key)
+ * and never goes out to the interface. split = internet outside the VPN (OpenVPN only).
+ */
+export interface Vpn extends Base {
+  type: 'vpn'
+  kind: 'wireguard' | 'openvpn' | 'headscale'
+  name: string
+  server: string
+  config: string
+  login?: boolean
+  user?: string
+  password?: string
+  split?: boolean
+  /** Never without a VPN, not even when the server already answers. */ always?: boolean
+}
+export interface VpnState {
+  state: 'spenta' | 'apre' | 'accesa' | 'errore'
+  message?: string
+  uses: number
+}
 export type PublicVpn = Omit<Vpn, 'config' | 'password'> & { hasPassword: boolean; live: VpnState }
-/** Chiave GitHub usata fino alla 0.3.0: non serve più, resta solo negli archivi che ce l'hanno. */
-export interface UpdateToken extends Base { type: 'gettone'; token: string }
-/** Gruppo di server creato dall'utente: serve per tenerlo anche quando è vuoto. L'appartenenza sta in Session.folder ("Lavoro/Italia"). */
-export interface Group extends Base { type: 'gruppo'; path: string; /** Nome del colore (src/shared/colors.ts). Assente = quello del gruppo che lo contiene. */ color?: string }
+/** GitHub key used up to 0.3.0: no longer needed, it only stays in the vaults that have it. */
+export interface UpdateToken extends Base {
+  type: 'gettone'
+  token: string
+}
+/**
+ * Group of servers created by the user: needed to keep it even when it is empty. Membership is in Session.folder
+ * ("Lavoro/Italia").
+ */
+export interface Group extends Base {
+  type: 'gruppo'
+  path: string
+  /** Name of the colour (src/shared/colors.ts). Missing = that of the group that contains it. */ color?: string
+}
 export type Item = Group | Session | SshKey | HostKey | Tunnel | Snippet | Seal | UpdateToken | Vpn
-export interface Doc { items: Item[] }
+export interface Doc {
+  items: Item[]
+}
 
-/** Quello che l'interfaccia vede: niente password né chiavi. */
+/** What the interface sees: no passwords and no keys. */
 export type PublicSession = Omit<Session, 'password'> & { hasPassword: boolean }
-export interface PublicKey { id: string; name: string }
+export interface PublicKey {
+  id: string
+  name: string
+}
 
-export interface TunnelState { state: 'spento' | 'apre' | 'attivo' | 'errore'; message?: string; connections: number }
+export interface TunnelState {
+  state: 'spento' | 'apre' | 'attivo' | 'errore'
+  message?: string
+  connections: number
+}
 export type PublicTunnel = Tunnel & { live: TunnelState }
-export interface MultiResult { run: string; tabId: string; state: 'corso' | 'fatto' | 'lungo' | 'errore'; output: string }
+export interface MultiResult {
+  run: string
+  tabId: string
+  state: 'corso' | 'fatto' | 'lungo' | 'errore'
+  output: string
+}
 
-export interface UpdateState { state: 'spento' | 'cerca' | 'aggiornata' | 'disponibile' | 'scarica' | 'errore'; version?: string; notes?: string; percent?: number; message?: string; at?: number; /** Quando è uscita l'ultima versione, scritto nella scheda firmata: 2026-12-28. */ day?: string }
+export interface UpdateState {
+  state: 'spento' | 'cerca' | 'aggiornata' | 'disponibile' | 'scarica' | 'errore'
+  version?: string
+  notes?: string
+  percent?: number
+  message?: string
+  at?: number
+  /** When the latest version came out, written in the signed card: 2026-12-28. */ day?: string
+}
 
 export type Risk = 'lettura' | 'modifica' | 'pericoloso'
 export interface Proposal {
-  id: string; tabId: string; tabName: string; client: string
-  command: string; reason: string; rollback: string; risk: Risk; at: number
-  /** Prompt del terminale dove partirebbe, o utente@server da aprire. */
+  id: string
+  tabId: string
+  tabName: string
+  client: string
+  command: string
+  reason: string
+  rollback: string
+  risk: Risk
+  at: number
+  /** Prompt of the terminal it would run in, or user@server to open. */
   place?: string
-  /** L'AI chiede di aprire questa sessione salvata, non di eseguire un comando. */
+  /** The AI is asking to open this saved session, not to run a command. */
   open?: string
 }
 export interface AuditRow {
-  at: string; client: string; host: string; action: string
-  command?: string; reason?: string; risk?: string; rollback?: string; outcome?: string
-  prev: string; hash: string; mac?: string
+  at: string
+  client: string
+  host: string
+  action: string
+  command?: string
+  reason?: string
+  risk?: string
+  rollback?: string
+  outcome?: string
+  prev: string
+  hash: string
+  mac?: string
 }
 export interface Settings {
-  lang: 'auto' | 'it' | 'en' | 'de'; syncFile: string; lockMinutes: number; theme: 'scuro' | 'chiaro'; fontSize: number
-  claudeCmd: string; codexCmd: string; aiDir: string; shell: string; backupOnEdit: boolean
-  /** Desktop remoti in una finestra propria (predefinito) o in una scheda. */
+  lang: 'auto' | 'it' | 'en' | 'de'
+  syncFile: string
+  lockMinutes: number
+  theme: 'scuro' | 'chiaro'
+  fontSize: number
+  claudeCmd: string
+  codexCmd: string
+  aiDir: string
+  shell: string
+  backupOnEdit: boolean
+  /** Remote desktops in a window of their own (default) or in a tab. */
   rdpTabs?: boolean
-  /** Barra e dashboard con lo stato dei server SSH. Assente = accesa. */
+  /** Bar and dashboard with the status of the SSH servers. Missing = on. */
   monitor?: boolean
-  /** I programmi AI fuori da Plancia possono collegarsi (`plancia mcp`). */
+  /** The AI programs outside Plancia can connect (`plancia mcp`). */
   mcp?: boolean
   mcpPermissions?: { list: boolean; terminal: boolean; status: boolean }
-  /** Posizione e schermi dell'ultima volta, per sessione: valgono solo su questo PC. */
+  /** Position and screens of the last time, per session: valid only on this PC. */
   desks?: Record<string, { bounds?: { x: number; y: number; width: number; height: number }; full?: number[] | null }>
 }

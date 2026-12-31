@@ -1,5 +1,6 @@
 name: Windows
-# Prove su un Windows vero, a mano: app, desktop remoto, X11, VPN, poi installer senza firma. La firma si mette dopo, sul PC di chi pubblica.
+# Tests on a real Windows, by hand: app, remote desktop, X11, VPN, then the installer without a signature. The signature
+# is added later, on the publisher's PC.
 on:
   workflow_dispatch:
     inputs:

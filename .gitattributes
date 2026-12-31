@@ -1,0 +1,2 @@
+# The same line endings everywhere: the scripts end up inside the program and run on Linux servers.
+* text=auto eol=lf
