@@ -3,6 +3,7 @@
 mod ai;
 mod app;
 mod audit;
+mod cert;
 mod clip;
 mod commands;
 mod desk;

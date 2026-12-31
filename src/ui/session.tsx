@@ -30,6 +30,8 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
     rdp = is('rdp'),
     ssh = is('ssh', 'sftp', 'mosh'),
     folders = groupsOf(app!),
+    key = f.auth === 'key' && ssh ? app!.keys.find(k => k.id === f.keyId) : undefined,
+    certFile = key && app!.settings.certFiles?.[key.id],
     K = kindOf(kind)
   const all = available(app!.platform),
     secret = is('s3') ? tr`Chiave segreta` : tr`Password`,
@@ -287,6 +289,35 @@ export function SessionEditor({ session: s = {} }: { session?: Partial<PublicSes
                 })
               }
             >{tr`Importa…`}</button>
+          </div>
+        </Field>
+      )}
+      {key && (
+        <Field
+          label={tr`Certificato (facoltativo)`}
+          hint={
+            key.certificate && !certFile
+              ? tr`Qui c'è solo la copia salvata. Se il certificato viene rinnovato su questo PC, scegli il file.`
+              : tr`Il file -cert.pub firmato dalla tua CA. Plancia lo rilegge a ogni connessione.`
+          }
+        >
+          <div class="inline">
+            <input
+              readOnly
+              placeholder={tr`Nessuno`}
+              title={certFile}
+              value={certFile ? certFile.split(/[\\/]/).at(-1) : key.certificate ? tr`Copia nell'archivio` : ''}
+            />
+            <button
+              class="btn"
+              onClick={() => attempt(() => call('keyCertificate', key.id, false))}
+            >{tr`Scegli…`}</button>
+            {(certFile || key.certificate) && (
+              <button
+                class="btn"
+                onClick={() => attempt(() => call('keyCertificate', key.id, true))}
+              >{tr`Togli`}</button>
+            )}
           </div>
         </Field>
       )}

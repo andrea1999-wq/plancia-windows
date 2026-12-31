@@ -1,25 +1,30 @@
 //! SSH connections: server identity, sign-in, bridge servers.
 use crate::{
     app::{App, Q},
+    cert::{self, Cas},
     ident, tr, trace,
     vpn::{self, Route},
     x11::X11,
 };
 use russh::{
-    Channel, ChannelOpenFailure, MethodKind, MethodSet, Preferred, cipher,
+    AlgorithmKind, Channel, ChannelOpenFailure, MethodKind, MethodSet, Preferred, cipher,
     client::{self, AuthResult, Handle, KeyboardInteractiveAuthResponse as Kbd},
     kex,
     keys::{
-        Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyOrCertificate,
+        Algorithm, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate,
         agent::{AgentIdentity, client::AgentClient},
         decode_secret_key,
+        ssh_key::Fingerprint,
     },
     mac,
 };
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
     time::Duration,
 };
 use tokio::time::Instant;
@@ -55,6 +60,10 @@ pub fn remember(app: &App, x: &Value, fp: &str) {
 }
 /// Checks the server's identity at the first access and locks it for the next ones (SSH and RDP).
 pub async fn trust(app: &App, win: &str, x: &Value, fp: &str, what: &str) -> bool {
+    trust_but(app, win, x, fp, what, None).await
+}
+/// The same, with something to say first if there is a question; `true` = it is alarming.
+async fn trust_but(app: &App, win: &str, x: &Value, fp: &str, what: &str, doubt: Option<(String, bool)>) -> bool {
     let id = ident::own_id(x);
     let save = || remember(app, x, fp);
     let known = ident::known(app, x);
@@ -65,7 +74,7 @@ pub async fn trust(app: &App, win: &str, x: &Value, fp: &str, what: &str) -> boo
         }
         return true;
     }
-    let label = &format!("{}:{}", s(x, "host"), x["port"]);
+    let label = &label(x);
     let mut c = what.chars();
     let up = c.next().map_or(String::new(), |x| x.to_uppercase().to_string()) + c.as_str();
     let q = match old {
@@ -104,10 +113,18 @@ pub async fn trust(app: &App, win: &str, x: &Value, fp: &str, what: &str) -> boo
         },
         None => q,
     };
+    let q = match doubt {
+        Some((t, red)) => Q { danger: q.danger || red, text: Some(t + "\n\n" + q.text.as_deref().unwrap_or("")), ..q },
+        None => q,
+    };
     if app.ask(win, q).await.is_none() {
         return false;
     }
     save();
+    // Confirmed by hand: a CA has to ask again before another key takes its place.
+    if ident::level(app, x).as_deref() == Some("ca") {
+        ident::set_level(app, x, "a mano")
+    }
     true
 }
 
@@ -121,15 +138,88 @@ pub struct Client {
     app: &'static App,
     win: String,
     x: Value,
+    cas: Cas,
+    /// What is wrong with the certificate the server sent.
+    odd: Arc<Mutex<Option<String>>>,
+    /// The server's identity got as far as here.
+    seen: Arc<AtomicBool>,
     hooks: Arc<Hooks>,
     _alive: watch::Sender<()>,
+}
+impl Client {
+    /// Once accepted through a CA, that is what counts for this server. The fingerprint isn't saved, and an earlier one
+    /// stays: versions without CAs may see another key of the same server and would raise a false alarm.
+    async fn trust_ca(&self, fp: &str) -> bool {
+        let (app, x) = (self.app, &self.x);
+        // Two customers can have certificates from the same CA: if this is a server saved elsewhere, the question is the
+        // usual one, and so is what is remembered.
+        if ident::twin(app, x, fp).is_some() {
+            if !trust_but(app, &self.win, x, fp, &tr!("la chiave SSH"), None).await {
+                return false;
+            }
+        } else if let Some(old) = ident::known(app, x).filter(|k| k != fp)
+            && !self.had_certificate()
+        {
+            let q = Q {
+                title: tr!("La CA \"{0}\" garantisce per {1}, ma la chiave è cambiata", self.cas.names, label(x)),
+                danger: true,
+                ok: tr!("Mi fido, continua"),
+                text: Some(tr!(
+                    "Se accetti, per questo server conta da ora in poi la CA. Se non ti aspettavi un certificato, annulla: potresti essere nella rete sbagliata.\n\nPrima: {0}\nAdesso: {1}",
+                    old,
+                    fp
+                )),
+                ..Q::default()
+            };
+            if app.ask(&self.win, q).await.is_none() {
+                return false;
+            }
+        }
+        ident::set_level(app, x, "ca");
+        true
+    }
+    fn had_certificate(&self) -> bool {
+        ident::level(self.app, &self.x).as_deref() == Some("ca")
+    }
+    /// The server showed a plain key: whoever is in the middle can always do that. So where a CA covers it, it is said.
+    fn doubt(&self) -> Option<(String, bool)> {
+        if self.cas.names.is_empty() {
+            return self.cas.unsure.clone().map(|t| (t, false));
+        }
+        let why = match &*self.odd.lock().unwrap() {
+            Some(e) => tr!("quello che ha mandato non vale: {0}", e),
+            None => tr!("non ne ha mandato nessuno"),
+        };
+        let mut t = tr!(
+            "ATTENZIONE: {0} dovrebbe presentarsi con un certificato della CA \"{1}\", ma {2}. Potrebbe rispondere qualcun altro al posto del server: se non sai perché, annulla.",
+            label(&self.x),
+            self.cas.names,
+            why
+        );
+        if self.had_certificate() {
+            t = t + " " + &tr!("Le altre volte ne aveva uno valido.")
+        }
+        trace::note("certificato", &t);
+        Some((t, true))
+    }
 }
 impl client::Handler for Client {
     type Error = russh::Error;
     async fn check_server_key(&mut self, k: &PublicKeyOrCertificate) -> Result<bool, russh::Error> {
-        let PublicKeyOrCertificate::PublicKey { key, .. } = k else { return Ok(false) };
-        let fp = key.fingerprint(HashAlg::Sha256).to_string();
-        Ok(trust(self.app, &self.win, &self.x, &fp, &tr!("la chiave SSH")).await)
+        self.seen.store(true, SeqCst);
+        match k {
+            PublicKeyOrCertificate::PublicKey { key, .. } => {
+                let fp = key.fingerprint(HashAlg::Sha256).to_string();
+                Ok(trust_but(self.app, &self.win, &self.x, &fp, &tr!("la chiave SSH"), self.doubt()).await)
+            }
+            PublicKeyOrCertificate::Certificate(c) => match cert::vouched(c, &self.cas.keys, s(&self.x, "host")) {
+                Ok(()) => Ok(self.trust_ca(&c.public_key().fingerprint(HashAlg::Sha256).to_string()).await),
+                Err(e) => {
+                    *self.odd.lock().unwrap() = Some(e);
+                    Ok(false)
+                }
+            },
+        }
     }
     async fn server_channel_open_x11(
         &mut self,
@@ -171,8 +261,9 @@ impl client::Handler for Client {
     }
 }
 
-/// Normally no SHA-1 and no CBC. With "legacy" the old devices' ciphers are added at the end.
-fn config(legacy: bool) -> Arc<client::Config> {
+/// Normally no SHA-1 and no CBC. With "legacy" the old devices' ciphers are added at the end. `certs` only for a server
+/// that a CA covers: certificates come first, so another key than the usual one would show up.
+fn config(legacy: bool, certs: bool) -> Arc<client::Config> {
     let mut p = Preferred::DEFAULT;
     let (mut kx, mut key, mut ci, mut mc) = (p.kex.to_vec(), p.key.to_vec(), p.cipher.to_vec(), p.mac.to_vec());
     ci.push(cipher::AES_128_GCM);
@@ -186,6 +277,9 @@ fn config(legacy: bool) -> Arc<client::Config> {
     }
     p.kex = Cow::Owned(kx);
     p.key = Cow::Owned(key);
+    if certs {
+        p.host_key_certificates = p.key.clone()
+    }
     p.cipher = Cow::Owned(ci);
     p.mac = Cow::Owned(mc);
     Arc::new(client::Config {
@@ -210,9 +304,18 @@ pub fn explain_io(e: &std::io::Error, label: &str) -> String {
         _ => e.to_string(),
     }
 }
+/// The server has no plain key to show.
+fn only_certificates(e: &russh::Error) -> bool {
+    matches!(e, russh::Error::NoCommonAlgo { kind: AlgorithmKind::Key, theirs, .. }
+        if theirs.iter().all(|t| t.contains("-cert-v01@")))
+}
 fn explain(e: russh::Error, label: &str) -> String {
     match e {
         russh::Error::IO(e) => explain_io(&e, label),
+        e if only_certificates(&e) => tr!(
+            "{0} si presenta solo con un certificato: aggiungi la sua CA nelle impostazioni, in \"CA dei server\"",
+            label
+        ),
         russh::Error::NoCommonAlgo { .. } => tr!(
             "{0} usa solo cifrature superate. Se è un apparato vecchio, attiva \"Permetti cifrature vecchie\" nella sessione",
             label
@@ -302,7 +405,8 @@ pub async fn vpn_for(app: &'static App, win: &str, id: Option<&str>, to: &Value)
 }
 /// Can the server already be reached without a VPN? It isn't enough that someone answers: in another network the same
 /// address may belong to a stranger. It counts only if the identity is the one already saved for this session, and that
-/// is checked before sending a user name or a password. Whoever has no identity goes through the VPN.
+/// is checked before sending a user name or a password. Whoever has no identity goes through the VPN. If there is only a
+/// CA, it has to have vouched for this server already.
 async fn reachable_without_vpn(app: &'static App, x: &Value) -> bool {
     let (host, port, ssh) = (
         s(x, "host"),
@@ -312,29 +416,48 @@ async fn reachable_without_vpn(app: &'static App, x: &Value) -> bool {
     if !ssh && s(x, "kind") != "rdp" {
         return false;
     }
-    let Some(known) = ident::known(app, x) else { return false };
+    let known = ident::known(app, x);
+    let by_ca = ssh && known.is_none() && ident::level(app, x).as_deref() == Some("ca");
+    let cas = if by_ca { cert::cas(app, x).keys } else { vec![] };
+    if known.is_none() && cas.is_empty() {
+        return false;
+    }
     let Ok(Ok(c)) = tokio::time::timeout(Duration::from_millis(1500), tcp(host, port)).await else { return false };
     let sock: Boxed = Box::new(c);
     let look = async {
         if ssh {
-            let seen = Arc::new(Mutex::new(None));
-            let _ = client::connect_stream(config(x["legacy"] == true), sock, Look(seen.clone())).await;
-            let f = seen.lock().unwrap().take();
-            f
+            let same = Arc::new(AtomicBool::new(false));
+            let conf = config(x["legacy"] == true, !cas.is_empty());
+            let _ =
+                client::connect_stream(conf, sock, Look { app, x: x.clone(), known, cas, same: same.clone() }).await;
+            same.load(SeqCst)
         } else {
-            crate::rdp::identity(sock, host).await
+            crate::rdp::identity(sock, host).await.is_some_and(|f| known == Some(f))
         }
     };
-    tokio::time::timeout(Duration::from_secs(4), look).await.ok().flatten().is_some_and(|f| known == f)
+    tokio::time::timeout(Duration::from_secs(4), look).await.unwrap_or(false)
 }
 /// Looks at the server's key and closes at once.
-struct Look(Arc<Mutex<Option<String>>>);
+struct Look {
+    app: &'static App,
+    x: Value,
+    known: Option<String>,
+    cas: Vec<Fingerprint>,
+    same: Arc<AtomicBool>,
+}
 impl client::Handler for Look {
     type Error = russh::Error;
     async fn check_server_key(&mut self, k: &PublicKeyOrCertificate) -> Result<bool, russh::Error> {
-        if let PublicKeyOrCertificate::PublicKey { key, .. } = k {
-            *self.0.lock().unwrap() = Some(key.fingerprint(HashAlg::Sha256).to_string())
-        }
+        let same = match k {
+            PublicKeyOrCertificate::PublicKey { key, .. } => {
+                self.known == Some(key.fingerprint(HashAlg::Sha256).to_string())
+            }
+            PublicKeyOrCertificate::Certificate(c) => {
+                let fp = c.public_key().fingerprint(HashAlg::Sha256).to_string();
+                cert::vouched(c, &self.cas, s(&self.x, "host")).is_ok() && ident::twin(self.app, &self.x, &fp).is_none()
+            }
+        };
+        self.same.store(same, SeqCst);
         Ok(false)
     }
 }
@@ -426,29 +549,35 @@ impl Link {
         let mut gone = None;
         for hop in &chain {
             let (host, port) = (s(hop, "host"), hop["port"].as_u64().unwrap_or(22) as u16);
-            // Only the destination server may open channels towards this PC (tunnels, windows): a bridge may not.
-            let sock: Boxed = match hops.last() {
-                None => first_hop(&vpn, host, port).await?,
-                Some(h) => forward(h, host, port).await?,
-            };
-            let (tx, rx) = watch::channel(());
-            gone = Some(rx);
-            hops.push(Arc::new(
-                connect(
+            let (mut cas, odd) = (cert::cas(app, hop), Arc::<Mutex<Option<String>>>::default());
+            let h = loop {
+                let sock: Boxed = match hops.last() {
+                    None => first_hop(&vpn, host, port).await?,
+                    Some(h) => forward(h, host, port).await?,
+                };
+                let (tx, rx) = watch::channel(());
+                gone = Some(rx);
+                let handler = Client {
                     app,
-                    win,
-                    hop,
-                    sock,
-                    Client {
-                        app,
-                        win: win.into(),
-                        x: hop.clone(),
-                        hooks: if hops.len() + 1 == chain.len() { hooks.clone() } else { Arc::default() },
-                        _alive: tx,
-                    },
-                )
-                .await?,
-            ));
+                    win: win.into(),
+                    x: hop.clone(),
+                    cas: cas.clone(),
+                    odd: odd.clone(),
+                    seen: Arc::default(),
+                    // Only the destination server may open channels towards this PC (tunnels, windows): a bridge may not.
+                    hooks: if hops.len() + 1 == chain.len() { hooks.clone() } else { Arc::default() },
+                    _alive: tx,
+                };
+                let r = connect(app, win, hop, sock, handler).await;
+                // A certificate that isn't valid: once more without asking for one, so that the server shows the same
+                // key as always.
+                if r.is_err() && !cas.keys.is_empty() && odd.lock().unwrap().is_some() {
+                    cas.keys.clear();
+                    continue;
+                }
+                break r?;
+            };
+            hops.push(Arc::new(h));
         }
         let h = hops.pop().unwrap();
         Ok(Arc::new(Link { h, hops, hooks, gone: gone.unwrap(), _vpn: vpn }))
@@ -499,6 +628,19 @@ fn asked(name: &str, text: &str) -> String {
     let note = tr!("Questa domanda viene dal server, non da Plancia: non scrivere mai qui la password principale.");
     if said.is_empty() { note } else { format!("{note}\n\n{said}") }
 }
+fn label(x: &Value) -> String {
+    format!("{}:{}", s(x, "host"), x["port"])
+}
+/// After too many attempts, and a certificate is one more, the server hangs up. For keys and passwords russh calls that a
+/// refusal; here it does not, and the reason of the refusal would get lost.
+fn hung_up(r: Result<Kbd, russh::Error>) -> Result<Kbd, russh::Error> {
+    match r {
+        Err(russh::Error::RecvError) => {
+            Ok(Kbd::Failure { remaining_methods: MethodSet::empty(), partial_success: false })
+        }
+        r => r,
+    }
+}
 async fn connect(
     app: &'static App,
     win: &str,
@@ -506,19 +648,25 @@ async fn connect(
     sock: Boxed,
     handler: Client,
 ) -> Result<Handle<Client>, String> {
-    let (host, legacy) = (s(c, "host"), c["legacy"] == true);
-    let label = format!("{host}:{}", c["port"]);
+    let (label, legacy) = (label(c), c["legacy"] == true);
     let cancelled = || tr!("Annullato");
     // Two servers can have the same address and the same user: whoever types the password must see which session is
     // asking for it.
-    let who = tr!(
-        "Sessione: {0}",
-        if s(c, "folder").is_empty() {
-            s(c, "name").to_string()
-        } else {
-            format!("{} / {}", s(c, "folder").replace('/', " / "), s(c, "name"))
+    let who = tr!("Sessione: {0}", ident::place(c)) + &format!("\n{label}");
+    let fail = |e| explain(e, &label);
+    let certs = !handler.cas.keys.is_empty();
+    let (odd, seen, unsure) = (handler.odd.clone(), handler.seen.clone(), handler.cas.unsure.clone());
+    let mut h = client::connect_stream(config(legacy, certs), sock, handler).await.map_err(|e| {
+        use russh::Error::{Keys, SshEncoding, SshKey, UnknownKey};
+        // A user's certificate, or one that can't be read: russh stops before asking us.
+        if certs && !seen.load(SeqCst) && matches!(e, UnknownKey | Keys(_) | SshKey(_) | SshEncoding(_)) {
+            *odd.lock().unwrap() = Some(tr!("non rispetta le regole di OpenSSH"))
         }
-    ) + &format!("\n{label}");
+        let odd = odd.lock().unwrap().as_ref().map(|w| tr!("Il certificato di {0} non è valido: {1}", label, w));
+        // "Add its CA" would be the wrong advice: there is one.
+        odd.or(unsure).filter(|_| only_certificates(&e)).unwrap_or_else(|| fail(e))
+    })?;
+    // Only now: with a certificate that isn't valid the connection starts over, and nobody should be asked twice.
     let mut user = s(c, "user").to_string();
     if user.is_empty() {
         user = app
@@ -537,9 +685,9 @@ async fn connect(
             .filter(|u| !u.is_empty())
             .ok_or_else(cancelled)?
     }
-    let fail = |e| explain(e, &label);
-    let mut h = client::connect_stream(config(legacy), sock, handler).await.map_err(fail)?;
     let mut left: Option<MethodSet> = None;
+    // Why a certificate didn't open the door.
+    let mut why: Option<String> = None;
     macro_rules! done {
         ($r:expr) => {
             match $r {
@@ -553,6 +701,16 @@ async fn connect(
         _ if legacy => None,
         _ => Some(HashAlg::Sha256),
     };
+    macro_rules! certificate {
+        ($r:expr, $name:expr, $names:expr) => {{
+            let r = $r;
+            if let AuthResult::Failure { partial_success: false, .. } = r {
+                why = Some(tr!("Il server non accetta il certificato \"{0}\", che vale per: {1}", $name, $names))
+            }
+            done!(r)
+        }};
+    }
+    let keys_allowed = |l: &Option<MethodSet>| l.as_ref().is_none_or(|l| l.contains(&MethodKind::PublicKey));
     match s(c, "auth") {
         "key" => {
             let k = app
@@ -579,7 +737,20 @@ async fn connect(
             }
             let key =
                 load_key(text, phrase.as_deref()).map_err(|e| tr!("Chiave \"{0}\" non leggibile: {1}", name, e))?;
-            done!(h.authenticate_publickey(&user, PrivateKeyWithHashAlg::new(Arc::new(key), hash)).await.map_err(fail)?)
+            let found = cert::of_key(app, &k, &key).await;
+            let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
+            match found {
+                Ok(Some(c)) => {
+                    let names = cert::names(&c);
+                    let r = h.authenticate_openssh_cert(&user, key.clone(), c).await.map_err(fail)?;
+                    certificate!(r, name, names)
+                }
+                Ok(None) => {}
+                Err(e) => why = Some(e),
+            }
+            if keys_allowed(&left) {
+                done!(h.authenticate_publickey(&user, key).await.map_err(fail)?)
+            }
         }
         "agent" => {
             #[cfg(unix)]
@@ -587,11 +758,42 @@ async fn connect(
             #[cfg(windows)]
             let agent = AgentClient::connect_named_pipe(r"\\.\pipe\openssh-ssh-agent").await;
             let mut agent = agent.map_err(|_| tr!("Agente SSH non attivo"))?;
-            for i in agent.request_identities().await.map_err(|e| e.to_string())? {
-                let AgentIdentity::PublicKey { key, .. } = i else { continue };
-                let hash_alg = if key.algorithm().is_rsa() { hash } else { None };
-                if let Ok(r) = h.authenticate_publickey_with(&user, key, hash_alg, &mut agent).await {
-                    done!(r)
+            let mut l = agent.request_identities().await.map_err(|e| e.to_string())?;
+            // The agent of Windows shows only the certificate, but signs for its plain key too.
+            if cfg!(windows) {
+                for i in l.clone() {
+                    let AgentIdentity::Certificate { certificate: c, comment } = i else { continue };
+                    let own = PublicKey::new(c.public_key().clone(), "");
+                    if !l.iter().any(
+                        |i| matches!(i, AgentIdentity::PublicKey { key, .. } if *key.key_data() == *own.key_data()),
+                    ) {
+                        l.push(AgentIdentity::PublicKey { key: own, comment })
+                    }
+                }
+            }
+            // Certificates first: agents list the plain key before them, and every refusal brings the server's limit
+            // closer.
+            l.sort_by_key(|i| matches!(i, AgentIdentity::PublicKey { .. }));
+            for i in l {
+                if !keys_allowed(&left) {
+                    break;
+                }
+                match i {
+                    AgentIdentity::PublicKey { key, .. } => {
+                        let hash_alg = if key.algorithm().is_rsa() { hash } else { None };
+                        if let Ok(r) = h.authenticate_publickey_with(&user, key, hash_alg, &mut agent).await {
+                            done!(r)
+                        }
+                    }
+                    AgentIdentity::Certificate { certificate: c, comment } if c.cert_type().is_user() => {
+                        let (name, names) = (cert::brief(&comment), cert::names(&c));
+                        if let Err(e) = cert::dates(&c, &name) {
+                            why.get_or_insert(e);
+                        } else if let Ok(r) = h.authenticate_certificate_with(&user, c, hash, &mut agent).await {
+                            certificate!(r, name, names)
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -600,6 +802,7 @@ async fn connect(
     if left.is_none() {
         done!(h.authenticate_none(&user).await.map_err(fail)?)
     }
+    let who = why.iter().cloned().chain([who]).collect::<Vec<_>>().join("\n\n");
     let saved = c["password"].as_str();
     let (mut password, mut kbd_saved) = (saved.map(String::from), false);
     for tries in 1..=4 {
@@ -611,7 +814,7 @@ async fn connect(
         }
         // After a key accepted halfway (2FA) or without "password" it moves on to the server's questions.
         if kbd && (!pw || tries > 1 && s(c, "auth") != "password") {
-            let mut r = h.authenticate_keyboard_interactive_start(&user, None).await.map_err(fail)?;
+            let mut r = hung_up(h.authenticate_keyboard_interactive_start(&user, None).await).map_err(fail)?;
             loop {
                 match r {
                     Kbd::Success => return Ok(h),
@@ -646,7 +849,7 @@ async fn connect(
                             .await
                             .ok_or_else(cancelled)?
                         };
-                        r = h.authenticate_keyboard_interactive_respond(a).await.map_err(fail)?
+                        r = hung_up(h.authenticate_keyboard_interactive_respond(a).await).map_err(fail)?
                     }
                 }
             }
@@ -672,7 +875,10 @@ async fn connect(
         done!(h.authenticate_password(&user, p).await.map_err(fail)?)
     }
     let _ = h.disconnect(russh::Disconnect::NoMoreAuthMethodsAvailable, "", "").await;
-    Err(tr!("Accesso rifiutato da {0}: controlla utente, password o chiave", label))
+    Err(match why {
+        Some(w) => tr!("Accesso rifiutato da {0}. {1}", label, w),
+        None => tr!("Accesso rifiutato da {0}: controlla utente, password o chiave", label),
+    })
 }
 
 #[cfg(test)]

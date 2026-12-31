@@ -4,11 +4,12 @@ use super::{Answer, Call, NOTHING, R, bad_host, desktops::good_size, dialogs::pi
 use crate::{
     app,
     app::{clean, invalid, test},
-    exec, moba,
+    cert, exec, moba,
     risk::hidden,
     ssh::{self, s},
     tr,
 };
+use russh::keys::{HashAlg, PublicKey};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
 
@@ -88,8 +89,29 @@ pub async fn run(call: &Call<'_>) -> Answer {
                 return Err(tr!("La chiave è usata da almeno una sessione"));
             }
             app.remove(id)?;
+            cert::set_file(app, id, None)?;
             Value::Null
         }
+        "keyCertificate" => {
+            let file = if call.flag(1) {
+                None
+            } else {
+                match pick(tr!("Scegli il certificato della chiave"), false, None).await {
+                    None => return NOTHING,
+                    f => f,
+                }
+            };
+            let mut k = app.store.get_as(id, "key").ok_or_else(invalid)?;
+            if let Some(f) = file {
+                cert::attach(app, &mut k, &f)?
+            } else {
+                k.as_object_mut().unwrap().shift_remove("certificate");
+                cert::set_file(app, id, None)?
+            }
+            app.put(vec![k])?;
+            Value::Null
+        }
+        "hostCaSave" => host_ca_save(data).await?,
         "snippetSave" => {
             let command = text(&data["command"], 8000)?.replace("\r\n", "\n").replace('\r', "\n");
             if command.is_empty() {
@@ -111,7 +133,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
             })])?;
             json!(id)
         }
-        "snippetDelete" => {
+        "snippetDelete" | "hostCaDelete" => {
             app.remove(id)?;
             Value::Null
         }
@@ -152,12 +174,15 @@ fn group_items(paths: impl IntoIterator<Item = String>) -> Vec<Value> {
 /// Moves everything in a group: used to rename it and to delete it (the servers are never deleted).
 fn regroup(from: &str, to: &str, keep: bool) -> Result<(), String> {
     let mv = |p: &str| format!("{to}{}", &p[from.len()..]).trim_start_matches('/').to_string();
+    let moved = |kind: &str| {
+        let mut l: Vec<Value> = app().store.items(kind).into_iter().filter(|x| inside(s(x, "folder"), from)).collect();
+        for x in &mut l {
+            x["folder"] = json!(mv(s(x, "folder")))
+        }
+        l
+    };
     let old: Vec<Value> = app().store.items("gruppo").into_iter().filter(|g| inside(s(g, "path"), from)).collect();
-    let mut now: Vec<Value> =
-        app().store.items("session").into_iter().filter(|x| inside(s(x, "folder"), from)).collect();
-    for x in &mut now {
-        x["folder"] = json!(mv(s(x, "folder")))
-    }
+    let mut now = moved("session");
     let mut next: BTreeSet<String> =
         old.iter().map(|g| mv(s(g, "path"))).chain(now.iter().map(|x| s(x, "folder").to_string())).collect();
     if keep {
@@ -173,6 +198,14 @@ fn regroup(from: &str, to: &str, keep: bool) -> Result<(), String> {
         }
     }
     now.extend(new);
+    // The CAs follow a group that changes name. If it is deleted or ends up in one that exists already, they stay behind
+    // and no longer count: there they would answer for more servers.
+    let there = |kind: &str, path: &str| {
+        app().store.items(kind).iter().any(|x| inside(s(x, path), to) && !inside(s(x, path), from))
+    };
+    if keep && !there("gruppo", "path") && !there("session", "folder") {
+        now.extend(moved("hostca"))
+    }
     if !now.is_empty() {
         app().put(now)?
     }
@@ -344,6 +377,43 @@ fn session_save(v: &Value) -> R {
     Ok(json!(id))
 }
 
+async fn host_ca_save(v: &Value) -> R {
+    let a = app();
+    let key = PublicKey::from_openssh(&text(&v["publicKey"], 10000)?)
+        .ok()
+        .filter(|k| !k.key_data().is_certificate())
+        .ok_or_else(|| tr!("Questa non è la chiave pubblica di una CA SSH"))?;
+    let hosts = text(&v["hosts"], 2000)?;
+    let hosts: Vec<&str> = hosts.split([',', ' ', '\t', '\n', '\r']).filter(|h| !h.is_empty()).collect();
+    if hosts.iter().all(|h| h.starts_with('!')) {
+        return Err(tr!("Scrivi per quali server vale la CA"));
+    }
+    let (hosts, folder) = (hosts.join(", "), group_path(&text(&v["folder"], 500)?));
+    let name = text(&v["name"], 500)?;
+    if [&hosts, &folder, &name].iter().any(|t| hidden(t)) {
+        return Err(invalid());
+    }
+    let group = if folder.is_empty() { tr!("Tutti i gruppi") } else { folder.replace('/', " / ") };
+    let question = tr!(
+        "Impronta:\n{0}\n\nPlancia accetterà senza chiedere i server con un certificato di questa CA, se l'indirizzo è tra questi:\n{1}\n\nGruppo: {2}",
+        key.fingerprint(HashAlg::Sha256),
+        hosts,
+        group
+    );
+    if !a.confirm(tr!("Fidarti di questa CA?"), question, tr!("Mi fido"), false).await {
+        return Ok(Value::Null);
+    }
+    let mut n = a.store.get_as(s(v, "id"), "hostca").unwrap_or_else(|| json!({ "id": new_id(), "type": "hostca" }));
+    n["updatedAt"] = json!(0);
+    n["name"] = json!(if name.is_empty() { hosts.clone() } else { name });
+    n["publicKey"] = json!(key.to_openssh().map_err(|e| e.to_string())?);
+    n["hosts"] = json!(hosts);
+    n["folder"] = if folder.is_empty() { Value::Null } else { json!(folder) };
+    let id = n["id"].clone();
+    a.put(vec![clean(n)])?;
+    Ok(id)
+}
+
 pub fn read_key(f: &Path) -> Result<Value, String> {
     if std::fs::metadata(f).map_err(|e| e.to_string())?.len() > 65536 {
         return Err(tr!("Il file non sembra una chiave SSH"));
@@ -355,11 +425,16 @@ pub fn read_key(f: &Path) -> Result<Value, String> {
     if !ssh::locked(&t) {
         ssh::load_key(&t, None).map_err(|_| tr!("Il file non è una chiave privata SSH riconosciuta"))?;
     }
-    Ok(json!({
+    let mut k = json!({
         "id": new_id(),
         "type": "key",
         "updatedAt": 0,
         "name": f.file_name().unwrap_or_default().to_string_lossy(),
         "privateKey": t,
-    }))
+    });
+    // As OpenSSH does. If it isn't there or doesn't fit, the key is good all the same.
+    let mut c = f.as_os_str().to_owned();
+    c.push("-cert.pub");
+    let _ = cert::attach(app(), &mut k, Path::new(&c));
+    Ok(k)
 }

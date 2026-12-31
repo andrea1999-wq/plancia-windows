@@ -1,7 +1,7 @@
 //! Which server an identity already accepted belongs to. Each session has its own: two customers can have a server at
 //! the same address.
 //! The same rules as android/kotlin/it/plancia/app/ServerPath.kt.
-use crate::{app::App, ssh::s};
+use crate::{app::App, cert::bare, ssh::s};
 use serde_json::Value;
 
 fn family(x: &Value) -> &str {
@@ -38,19 +38,28 @@ fn server_with_same_identity(
     x: &Value,
     fp: &str,
 ) -> Option<String> {
-    same_address(all, x).find(|y| !together(x, y) && saved(&own_id(y)).as_deref() == Some(fp)).map(|y| {
-        if s(y, "folder").is_empty() {
-            s(y, "name").into()
-        } else {
-            format!("{} / {}", s(y, "folder").replace('/', " / "), s(y, "name"))
-        }
-    })
+    same_address(all, x).find(|y| !together(x, y) && saved(&own_id(y)).as_deref() == Some(fp)).map(place)
+}
+/// Group and name of a session, for the questions.
+pub fn place(x: &Value) -> String {
+    if s(x, "folder").is_empty() {
+        s(x, "name").into()
+    } else {
+        format!("{} / {}", s(x, "folder").replace('/', " / "), s(x, "name"))
+    }
+}
+/// Another saved server at this address, but elsewhere, among those that count: nobody knows which of the two answers.
+/// Capitals and brackets make no difference here, because they don't for a CA either.
+pub fn rival(all: &[Value], x: &Value, counts: impl Fn(&Value) -> bool) -> Option<String> {
+    let address = |y: &Value| (family(y).to_string(), bare(s(y, "host")).to_lowercase(), y["port"].clone());
+    let same = |y: &&Value| y["id"] != x["id"] && address(y) == address(x);
+    all.iter().filter(same).find(|y| !together(x, y) && counts(y)).map(place)
 }
 fn saved_fingerprints(app: &App) -> impl Fn(&str) -> Option<String> + '_ {
     |id| app.store.get_as(id, "hostkey").map(|k| s(&k, "fingerprint").to_string())
 }
 /// Which protection this server has already used: "nla" = the password never arrives in the clear, "tls" or "chiaro" =
-/// the user agreed to do without. Old versions of Plancia ignore this entry.
+/// the user agreed to do without, "ca" = SSH, it had a valid certificate. Old versions of Plancia ignore this entry.
 fn level_id(x: &Value) -> String {
     format!("sicurezza:{}", own_id(x))
 }
@@ -112,6 +121,15 @@ mod tests {
         // Even without a saved VPN (for example with an external VPN program) different groups are enough.
         let (e, f) = (x("e", "ssh", "E", ""), x("f", "ssh", "F", ""));
         m.insert(own_id(&e), "di-e".into());
-        assert_eq!(get(&m, &[e.clone(), f.clone()], &f), None)
+        assert_eq!(get(&m, &[e.clone(), f.clone()], &f), None);
+        // Which server answers is unclear only among those that count.
+        assert_eq!(rival(&all, &a, |_| true).as_deref(), Some("B / DC-b"));
+        assert_eq!(rival(&all, &a, |y| s(y, "folder") == "A"), None);
+        assert_eq!(rival(&all[..1], &files, |_| true), None);
+        let (mut g, mut h) = (e, f);
+        (g["host"], h["host"]) = (json!("DC01"), json!("dc01"));
+        assert_eq!(rival(&[g.clone(), h.clone()], &h, |_| true).as_deref(), Some("E / DC-e"));
+        (g["host"], h["host"]) = (json!("fd00::1"), json!("[FD00::1]"));
+        assert_eq!(rival(&[g, h.clone()], &h, |_| true).as_deref(), Some("E / DC-e"))
     }
 }

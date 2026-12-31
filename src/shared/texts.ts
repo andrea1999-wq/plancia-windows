@@ -1193,6 +1193,117 @@ export const TEXTS: Record<string, [string, string]> = {
     '{0} verwendet nur veraltete Verschlüsselung. Ist es ein altes Gerät, aktiviere "Alte Verschlüsselung erlauben" in der Sitzung',
   ],
   'Identità di {0} non accettata': ['Identity of {0} not accepted', 'Identität von {0} nicht akzeptiert'],
+  'Certificato (facoltativo)': ['Certificate (optional)', 'Zertifikat (optional)'],
+  'Il file -cert.pub firmato dalla tua CA. Plancia lo rilegge a ogni connessione.': [
+    'The -cert.pub file signed by your CA. Plancia reads it again at every connection.',
+    'Die von deiner CA signierte Datei -cert.pub. Plancia liest sie bei jeder Verbindung neu.',
+  ],
+  "Copia nell'archivio": ['Copy in the vault', 'Kopie im Tresor'],
+  "Qui c'è solo la copia salvata. Se il certificato viene rinnovato su questo PC, scegli il file.": [
+    'Only the saved copy is available here. If the certificate is renewed on this PC, choose the file.',
+    'Hier gibt es nur die gespeicherte Kopie. Wird das Zertifikat auf diesem PC erneuert, wähle die Datei aus.',
+  ],
+  Togli: ['Remove', 'Entfernen'],
+  'Scegli il certificato della chiave': ["Choose the key's certificate", 'Zertifikat des Schlüssels auswählen'],
+  'Il file non è un certificato SSH: serve quello che finisce con -cert.pub': [
+    'The file is not an SSH certificate: you need the one ending in -cert.pub',
+    'Die Datei ist kein SSH-Zertifikat: Gebraucht wird die mit der Endung -cert.pub',
+  ],
+  'Questo è il certificato di un server, non di un utente': [
+    "This is a server's certificate, not a user's",
+    'Das ist das Zertifikat eines Servers, nicht eines Benutzers',
+  ],
+  "Il certificato è di un'altra chiave. Se il tuo programma crea ogni volta una chiave nuova, usa l'agente SSH.": [
+    'The certificate belongs to another key. If your tool creates a new key every time, use the SSH agent.',
+    'Das Zertifikat gehört zu einem anderen Schlüssel. Wenn dein Programm jedes Mal einen neuen Schlüssel erzeugt, nutze den SSH-Agenten.',
+  ],
+  'Il certificato "{0}" è scaduto il {1}': [
+    'The certificate "{0}" expired on {1}',
+    'Das Zertifikat "{0}" ist am {1} abgelaufen',
+  ],
+  'Il certificato "{0}" vale solo dal {1}: controlla l\'orologio di questo PC': [
+    'The certificate "{0}" is only valid from {1}: check this PC\'s clock',
+    'Das Zertifikat "{0}" gilt erst ab {1}: Prüfe die Uhr dieses PCs',
+  ],
+  'Il server non accetta il certificato "{0}", che vale per: {1}': [
+    'The server does not accept the certificate "{0}", which is valid for: {1}',
+    'Der Server akzeptiert das Zertifikat "{0}" nicht. Es gilt für: {1}',
+  ],
+  'Accesso rifiutato da {0}. {1}': ['Access denied by {0}. {1}', 'Zugriff von {0} verweigert. {1}'],
+  'CA dei server': ['Server CAs', 'Server-CAs'],
+  'Nessuna CA salvata: Plancia chiede conferma per ogni server': [
+    'No CA saved: Plancia asks you to confirm each server',
+    'Keine CA gespeichert: Plancia fragt bei jedem Server nach',
+  ],
+  Gestisci: ['Manage', 'Verwalten'],
+  'Aggiungi CA': ['Add CA', 'CA hinzufügen'],
+  'Chiave pubblica della CA': ['Public key of the CA', 'Öffentlicher Schlüssel der CA'],
+  'Per quali server': ['For which servers', 'Für welche Server'],
+  'Separati da virgola, per esempio *.example.com. Chi ha questa CA può garantire per tutti questi server: scrivi solo i suoi.':
+    [
+      'Separated by commas, for example *.example.com. Whoever holds this CA can vouch for all of these servers: list only its own.',
+      'Durch Komma getrennt, zum Beispiel *.example.com. Wer diese CA besitzt, kann für alle diese Server bürgen: Trage nur ihre eigenen ein.',
+    ],
+  'Tutti i gruppi': ['All groups', 'Alle Gruppen'],
+  'Scegli un gruppo se altri clienti usano gli stessi indirizzi. Li distingue solo se ogni cliente ha la sua CA.': [
+    'Choose a group if other customers use the same addresses. This tells them apart only if each customer has their own CA.',
+    'Wähle eine Gruppe, wenn andere Kunden dieselben Adressen verwenden. Auseinanderhalten lassen sie sich so nur, wenn jeder Kunde eine eigene CA hat.',
+  ],
+  'Questo gruppo non esiste più: la CA non conta': [
+    'This group no longer exists: the CA does not count',
+    'Diese Gruppe gibt es nicht mehr: Die CA zählt nicht',
+  ],
+  'Scrivi per quali server vale la CA': [
+    'Enter which servers the CA is valid for',
+    'Gib an, für welche Server die CA gilt',
+  ],
+  'Questa non è la chiave pubblica di una CA SSH': [
+    'This is not the public key of an SSH CA',
+    'Das ist kein öffentlicher Schlüssel einer SSH-CA',
+  ],
+  'Fidarti di questa CA?': ['Trust this CA?', 'Dieser CA vertrauen?'],
+  "Impronta:\n{0}\n\nPlancia accetterà senza chiedere i server con un certificato di questa CA, se l'indirizzo è tra questi:\n{1}\n\nGruppo: {2}":
+    [
+      'Fingerprint:\n{0}\n\nPlancia will accept servers with a certificate from this CA without asking, if their address is one of these:\n{1}\n\nGroup: {2}',
+      'Fingerabdruck:\n{0}\n\nPlancia akzeptiert Server mit einem Zertifikat dieser CA ohne Rückfrage, wenn ihre Adresse hier dabei ist:\n{1}\n\nGruppe: {2}',
+    ],
+  'ATTENZIONE: {0} dovrebbe presentarsi con un certificato della CA "{1}", ma {2}. Potrebbe rispondere qualcun altro al posto del server: se non sai perché, annulla.':
+    [
+      'WARNING: {0} should present a certificate from the CA "{1}", but {2}. Someone else may be answering instead of the server: if you do not know why, cancel.',
+      'ACHTUNG: {0} müsste sich mit einem Zertifikat der CA "{1}" ausweisen, aber {2}. Vielleicht antwortet jemand anderes: Wenn du den Grund nicht kennst, brich ab.',
+    ],
+  'non ne ha mandato nessuno': ['it sent none', 'es wurde keines geschickt'],
+  'quello che ha mandato non vale: {0}': ['the one it sent is not valid: {0}', 'das geschickte ist nicht gültig: {0}'],
+  'Le altre volte ne aveva uno valido.': ['It had a valid one before.', 'Bisher gab es ein gültiges.'],
+  'La CA "{0}" qui non conta: lo stesso indirizzo è salvato anche in "{1}" e Plancia non sa quale dei due risponde. Se sono gruppi diversi, limita la CA a un gruppo.':
+    [
+      'The CA "{0}" does not count here: the same address is also saved in "{1}", and Plancia cannot tell which of the two is answering. If the groups differ, limit the CA to one group.',
+      'Die CA "{0}" zählt hier nicht: Dieselbe Adresse ist auch in "{1}" gespeichert, und Plancia weiß nicht, welcher der beiden Server antwortet. Wenn es verschiedene Gruppen sind, beschränke die CA auf eine Gruppe.',
+    ],
+  'La CA "{0}" garantisce per {1}, ma la chiave è cambiata': [
+    'The CA "{0}" vouches for {1}, but the key has changed',
+    'Die CA "{0}" bürgt für {1}, aber der Schlüssel ist ein anderer',
+  ],
+  'Se accetti, per questo server conta da ora in poi la CA. Se non ti aspettavi un certificato, annulla: potresti essere nella rete sbagliata.\n\nPrima: {0}\nAdesso: {1}':
+    [
+      'If you accept, the CA counts for this server from now on. If you did not expect a certificate, cancel: you may be on the wrong network.\n\nBefore: {0}\nNow: {1}',
+      'Wenn du zustimmst, zählt für diesen Server ab jetzt die CA. Wenn du kein Zertifikat erwartet hast, brich ab: Vielleicht bist du im falschen Netz.\n\nVorher: {0}\nJetzt: {1}',
+    ],
+  "lo ha firmato un'altra CA": ['another CA signed it', 'es wurde von einer anderen CA signiert'],
+  'non è per questo indirizzo': ['it is not for this address', 'es gilt nicht für diese Adresse'],
+  'non rispetta le regole di OpenSSH': [
+    "it does not follow OpenSSH's rules",
+    'es entspricht nicht den Regeln von OpenSSH',
+  ],
+  'la firma non è valida': ['the signature is not valid', 'die Signatur ist ungültig'],
+  '{0} si presenta solo con un certificato: aggiungi la sua CA nelle impostazioni, in "CA dei server"': [
+    '{0} only presents a certificate: add its CA in the settings, under "Server CAs"',
+    '{0} weist sich nur mit einem Zertifikat aus: Füge seine CA in den Einstellungen unter "Server-CAs" hinzu',
+  ],
+  'Il certificato di {0} non è valido: {1}': [
+    'The certificate of {0} is not valid: {1}',
+    'Das Zertifikat von {0} ist ungültig: {1}',
+  ],
   'Esiste già un archivio su questo PC': [
     'A vault already exists on this PC',
     'Auf diesem PC gibt es schon einen Tresor',

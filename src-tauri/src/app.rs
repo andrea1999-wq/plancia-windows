@@ -82,6 +82,7 @@ pub fn defaults() -> Map<String, Value> {
         "monitor": true,
         "mcp": false,
         "desks": {},
+        "certFiles": {},
     })
     .as_object()
     .unwrap()
@@ -228,7 +229,11 @@ impl App {
             "autostart": autostart,
             "quiet": crate::quiet(),
             "sessions": sessions,
-            "keys": l("key").iter().map(|k| json!({ "id": k["id"], "name": k["name"] })).collect::<Vec<_>>(),
+            "keys": l("key")
+                .iter()
+                .map(|k| json!({ "id": k["id"], "name": k["name"], "certificate": k["certificate"].is_string() }))
+                .collect::<Vec<_>>(),
+            "hostCas": l("hostca"),
             "tunnels": l("tunnel")
                 .into_iter()
                 .map(|mut t| {

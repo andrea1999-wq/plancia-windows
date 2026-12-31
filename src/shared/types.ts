@@ -62,6 +62,20 @@ export interface SshKey extends Base {
   name: string
   privateKey: string
   passphrase?: string
+  /** The -cert.pub signed by a CA. This PC's file, if there is one (Settings.certFiles), comes first. */
+  certificate?: string
+}
+/**
+ * A CA whose word is enough for the servers in hosts ("*.example.com, !db.example.com"). Old versions ignore this entry
+ * and ask as usual.
+ */
+export interface HostCa extends Base {
+  type: 'hostca'
+  name: string
+  publicKey: string
+  hosts: string
+  /** Only for this group and those inside it. Missing = all. */
+  folder?: string
 }
 /** An accepted identity. The id says which session it belongs to (src-tauri/src/ident.rs). */
 export interface HostKey extends Base {
@@ -130,7 +144,7 @@ export interface Group extends Base {
   path: string
   /** Name of the colour (src/shared/colors.ts). Missing = that of the group that contains it. */ color?: string
 }
-export type Item = Group | Session | SshKey | HostKey | Tunnel | Snippet | Seal | UpdateToken | Vpn
+export type Item = Group | Session | SshKey | HostCa | HostKey | Tunnel | Snippet | Seal | UpdateToken | Vpn
 export interface Doc {
   items: Item[]
 }
@@ -140,6 +154,7 @@ export type PublicSession = Omit<Session, 'password'> & { hasPassword: boolean }
 export interface PublicKey {
   id: string
   name: string
+  certificate: boolean
 }
 
 export interface TunnelState {
@@ -215,4 +230,6 @@ export interface Settings {
   mcpPermissions?: { list: boolean; terminal: boolean; status: boolean }
   /** Position and screens of the last time, per session: valid only on this PC. */
   desks?: Record<string, { bounds?: { x: number; y: number; width: number; height: number }; full?: number[] | null }>
+  /** Certificate file of each key, by its id: valid only on this PC, read again at every connection. */
+  certFiles?: Record<string, string>
 }
