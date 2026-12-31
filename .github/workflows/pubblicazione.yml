@@ -29,6 +29,8 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates git build-essential curl file unzip binutils xz-utils python3 patchelf xdg-utils libssl-dev libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev > /dev/null
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false, submodules: true }
+      # Nel container i file sono di un altro utente: senza questo Git li rifiuta e "go build" si ferma.
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with: { node-version: 22 }
       - name: L'etichetta corrisponde alla versione
