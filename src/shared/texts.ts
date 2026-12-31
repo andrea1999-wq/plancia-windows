@@ -272,7 +272,6 @@ export const TESTI: Record<string, [string, string]> = {
   "Comando Codex": ["Codex command", "Befehl für Codex"],
   "Aspetto e file": ["Appearance and files", "Darstellung und Dateien"],
   "Lingua": ["Language", "Sprache"],
-  "Come il sistema": ["Same as the system", "Wie das System"],
   "Tema": ["Theme", "Design"],
   "Scuro": ["Dark", "Dunkel"],
   "Chiaro": ["Light", "Hell"],
