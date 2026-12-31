@@ -59,7 +59,8 @@ fn saved_fingerprints(app: &App) -> impl Fn(&str) -> Option<String> + '_ {
     |id| app.store.get_as(id, "hostkey").map(|k| s(&k, "fingerprint").to_string())
 }
 /// Which protection this server has already used: "nla" = the password never arrives in the clear, "tls" or "chiaro" =
-/// the user agreed to do without, "ca" = SSH, it had a valid certificate. Old versions of Plancia ignore this entry.
+/// the user agreed to do without, "ca" = SSH, it had a valid certificate, "a mano" = SSH, after that the user
+/// confirmed a key by hand. Old versions of Plancia ignore this entry.
 fn level_id(x: &Value) -> String {
     format!("sicurezza:{}", own_id(x))
 }

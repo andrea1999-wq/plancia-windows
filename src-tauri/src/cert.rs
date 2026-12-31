@@ -126,6 +126,14 @@ pub fn dates(c: &Certificate, name: &str) -> Result<(), String> {
     }
     Ok(())
 }
+/// Why a server may have refused a certificate that hasn't expired.
+pub fn refused(c: &Certificate, name: &str) -> String {
+    let t = tr!("Il server non accetta il certificato \"{0}\", che vale per: {1}", name, names(c));
+    if [c.public_key(), c.signature_key()].iter().any(|k| k.algorithm().as_str().contains("mldsa")) {
+        return t + ". " + &tr!("Usa ML-DSA: i server meno recenti non lo conoscono");
+    }
+    t
+}
 /// Whom a certificate is valid for, short and clean: the names come from outside.
 pub fn names(c: &Certificate) -> String {
     let good = |n: &&String| !n.is_empty() && !n.contains(char::is_whitespace) && !hidden(n);
@@ -208,7 +216,7 @@ mod tests {
     use super::*;
     use russh::keys::ssh_key::{
         certificate::{Builder, CertType},
-        private::Ed25519Keypair,
+        private::{Ed25519Keypair, MlDsa44Ed25519Keypair},
     };
 
     /// Another test changes the language for a moment: the German words count too.
@@ -334,6 +342,17 @@ mod tests {
             })
             .unwrap();
         says(&first(&[&other, &old]).unwrap_err(), "un'altra chiave|anderen Schlüssel")
+    }
+    #[test]
+    fn refused_by_an_older_server() {
+        let new: PrivateKey = MlDsa44Ed25519Keypair::from_seed(&[1; 64]).unwrap().into();
+        let of = |k: &PrivateKey, ca: &PrivateKey| {
+            let mut b = Builder::new([0; 16], k.public_key().clone(), 0, u64::MAX).unwrap();
+            b.valid_principal("mario").unwrap();
+            refused(&b.sign(ca).unwrap(), "chiave")
+        };
+        assert!(!of(&key(1), &key(9)).contains("ML-DSA"));
+        assert!(of(&new, &key(9)).contains("mario. ") && of(&key(1), &new).contains("ML-DSA"))
     }
     #[test]
     fn short_names() {

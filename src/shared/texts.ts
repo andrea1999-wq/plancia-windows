@@ -1248,6 +1248,10 @@ export const TEXTS: Record<string, [string, string]> = {
     'The server does not accept the certificate "{0}", which is valid for: {1}',
     'Der Server akzeptiert das Zertifikat "{0}" nicht. Es gilt für: {1}',
   ],
+  'Usa ML-DSA: i server meno recenti non lo conoscono': [
+    'It uses ML-DSA, which older servers do not know',
+    'Es nutzt ML-DSA, das ältere Server nicht kennen',
+  ],
   'Accesso rifiutato da {0}. {1}': ['Access denied by {0}. {1}', 'Zugriff von {0} verweigert. {1}'],
   'CA dei server': ['Server CAs', 'Server-CAs'],
   'Nessuna CA salvata: Plancia chiede conferma per ogni server': [

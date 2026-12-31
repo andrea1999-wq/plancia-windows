@@ -833,8 +833,12 @@ mod tests {
         // The first one is cancelled: so are those who were waiting, but not whoever comes later.
         let r = tokio::join!(tab(no()), tab(Ok(1)), tab(Ok(2)), tab(Ok(3)), tab(Ok(4)));
         assert_eq!((r.0, r.1, r.4, asked.load(SeqCst)), (no(), no(), no(), 1));
-        // The first one disappears halfway: the next takes over.
-        let r = tokio::join!(timeout(Duration::from_millis(10), tab(Ok(5))), tab(Ok(6)), tab(Ok(7)));
+        // The first one disappears halfway: the next takes over. It never ends by itself, so a slow PC changes nothing.
+        let halfway = once(&slot, "mario", || *kept.lock().unwrap(), async {
+            asked.fetch_add(1, SeqCst);
+            std::future::pending().await
+        });
+        let r = tokio::join!(timeout(Duration::from_millis(10), halfway), tab(Ok(6)), tab(Ok(7)));
         assert!(r.0.is_err());
         assert_eq!((r.1, r.2, asked.load(SeqCst)), (Ok(6), Ok(6), 3));
         assert_eq!((tab(no()).await, asked.load(SeqCst)), (Ok(6), 3));
