@@ -310,10 +310,10 @@ pub fn explain_io(e: &std::io::Error, label: &str) -> String {
         _ => e.to_string(),
     }
 }
-/// The server has no plain key to show.
+/// The server has no plain key to show. The certificates with ML-DSA have shorter names than the others.
 fn only_certificates(e: &russh::Error) -> bool {
     matches!(e, russh::Error::NoCommonAlgo { kind: AlgorithmKind::Key, theirs, .. }
-        if theirs.iter().all(|t| t.contains("-cert-v01@")))
+        if theirs.iter().all(|t| t.contains("-cert-v01@") || t.ends_with("-cert")))
 }
 fn explain(e: russh::Error, label: &str) -> String {
     match e {
@@ -711,10 +711,10 @@ async fn connect(
         _ => Some(HashAlg::Sha256),
     };
     macro_rules! certificate {
-        ($r:expr, $name:expr, $names:expr) => {{
+        ($r:expr, $refused:expr) => {{
             let r = $r;
             if let AuthResult::Failure { partial_success: false, .. } = r {
-                why = Some(tr!("Il server non accetta il certificato \"{0}\", che vale per: {1}", $name, $names))
+                why = Some($refused)
             }
             done!(r)
         }};
@@ -750,9 +750,9 @@ async fn connect(
             let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
             match found {
                 Ok(Some(c)) => {
-                    let names = cert::names(&c);
+                    let refused = cert::refused(&c, name);
                     let r = h.authenticate_openssh_cert(&user, key.clone(), c).await.map_err(fail)?;
-                    certificate!(r, name, names)
+                    certificate!(r, refused)
                 }
                 Ok(None) => {}
                 Err(e) => why = Some(e),
@@ -795,11 +795,12 @@ async fn connect(
                         }
                     }
                     AgentIdentity::Certificate { certificate: c, comment } if c.cert_type().is_user() => {
-                        let (name, names) = (cert::brief(&comment), cert::names(&c));
+                        let name = cert::brief(&comment);
+                        let refused = cert::refused(&c, &name);
                         if let Err(e) = cert::dates(&c, &name) {
                             why.get_or_insert(e);
                         } else if let Ok(r) = h.authenticate_certificate_with(&user, c, hash, &mut agent).await {
-                            certificate!(r, name, names)
+                            certificate!(r, refused)
                         }
                     }
                     _ => {}
@@ -976,6 +977,24 @@ mod exchanges {
         }
         for k in [kex::MLKEM768NISTP256_SHA256, kex::MLKEM1024NISTP384_SHA384] {
             assert!(!works(k, false).await && works(k, true).await, "{}", k.as_ref())
+        }
+    }
+}
+
+#[cfg(test)]
+mod certificates_only {
+    use super::*;
+    /// The names as OpenSSH 10.7 sends them.
+    #[test]
+    fn names_of_certificates() {
+        let only = |l: &[&str]| {
+            let theirs = l.iter().map(|t| t.to_string()).collect();
+            only_certificates(&russh::Error::NoCommonAlgo { kind: AlgorithmKind::Key, ours: vec![], theirs })
+        };
+        let (new, old) = ("ssh-mldsa44-ed25519-cert", "ssh-ed25519-cert-v01@openssh.com");
+        assert!(only(&[old]) && only(&[new]) && only(&["ssh-mldsa87-p384-cert"]) && only(&[old, new]));
+        for plain in ["ssh-ed25519", "ssh-mldsa44-ed25519", "ssh-rsa"] {
+            assert!(!only(&[plain]) && !only(&[new, plain]), "{plain}")
         }
     }
 }
