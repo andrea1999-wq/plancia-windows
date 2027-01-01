@@ -239,6 +239,25 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await killed(C)
   ok('un altro PC apre quello giusto e ci resta')
 
+  // Cut short while it was writing: nothing stays behind, neither here nor on the drive.
+  {
+    const local = path.join(T, 'altro-pc', '.archivio.plancia.4242.tmp'),
+      shared = path.join(path.dirname(own), '.archivio.plancia.4242.tmp'),
+      writing = path.join(path.dirname(own), '.archivio.plancia.77.tmp')
+    for (const f of [local, shared, writing]) fs.writeFileSync(f, 'x')
+    fs.utimesSync(shared, new Date(Date.now() - 2 * 3600e3), new Date(Date.now() - 2 * 3600e3))
+    C = await pc('altro-pc')
+    await until(() => C.has('Plancia è bloccata'), "di nuovo l'altro PC")
+    assert(!fs.existsSync(local))
+    await C.val('unlock', PW)
+    await until(async () => (await state(C)).sync.state === 'ok', 'di nuovo sincronizzato')
+    // The first PC may have been quicker there. Somebody may still be at work on the second one.
+    assert.deepEqual([shared, writing].map(fs.existsSync), [false, true])
+    fs.unlinkSync(writing)
+  }
+  await killed(C)
+  ok('niente resti di una scrittura interrotta')
+
   // A PC with one vault, which knows nothing of these: nothing is merged unless the user says so.
   C = await pc('terzo-pc')
   await until(() => C.has('Benvenuto'), 'terzo PC')

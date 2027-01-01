@@ -59,7 +59,7 @@ impl Places {
     }
     /// Names of the vaults and the settings they have in common.
     pub fn registry(&self) -> PathBuf {
-        self.program.join("archivi.json")
+        self.program.join(REGISTRY)
     }
     pub fn registry_lock(&self) -> PathBuf {
         self.program.join("archivi.lock")
@@ -162,6 +162,8 @@ impl Places {
 }
 /// The vault's name, in this folder and on the drives.
 pub const VAULT: &str = "archivio.plancia";
+/// The list of the vaults.
+pub const REGISTRY: &str = "archivi.json";
 
 #[cfg(test)]
 mod tests {

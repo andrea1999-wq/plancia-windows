@@ -5,8 +5,8 @@
 use crate::{
     app::{App, test},
     badge, drive,
-    places::{Places, VAULT},
-    store::write_atomic,
+    places::{Places, REGISTRY, VAULT},
+    store::{sweep, write_atomic},
     tr,
     vault::{self, Kdf},
 };
@@ -78,7 +78,14 @@ fn locked(at: &Path) -> bool {
 /// touched. Err = it is open in another Plancia, which the system doesn't always prevent: without the desktop's message
 /// bus on Linux, or with the same user signed in twice on Windows. Two on the same vault would overwrite each other.
 pub fn take(p: &Places) -> Result<Option<File>, String> {
-    lock(&p.in_use(), Duration::from_secs(5)).map_err(|_| tr!("Questo archivio è già aperto in un'altra Plancia"))
+    let hold = lock(&p.in_use(), Duration::from_secs(5))
+        .map_err(|_| tr!("Questo archivio è già aperto in un'altra Plancia"))?;
+    // Nobody else writes here now, except for the list, which is in the first vault's folder and has its own lock.
+    if hold.is_some() {
+        sweep(p.vault_dir(), |n| n != REGISTRY, Duration::ZERO);
+        sweep(&p.backups(), |_| true, Duration::ZERO)
+    }
+    Ok(hold)
 }
 /// What this Plancia knows about the others.
 #[derive(Default)]
@@ -157,7 +164,10 @@ fn turn(at: &Path) -> Result<Option<File>, String> {
 }
 /// Changes the list: what another Plancia has just written is read again first.
 fn change<T>(p: &Places, f: impl FnOnce(&mut Book) -> Result<T, String>) -> Result<T, String> {
-    let _turn = turn(&p.registry_lock())?;
+    let turn = turn(&p.registry_lock())?;
+    if turn.is_some() {
+        sweep(p.program_dir(), |n| n == REGISTRY, Duration::ZERO)
+    }
     let put =
         |b: &Book| write_atomic(&p.registry(), &serde_json::to_string_pretty(b).unwrap()).map_err(|e| e.to_string());
     let mut b = match read(p) {
@@ -1075,6 +1085,42 @@ mod tests {
         assert_eq!((with_openvpn(&p), with_openvpn(&a)), (vec!["Lavoro".into()], vec![]));
         drop(on);
         assert!(with_openvpn(&p).is_empty());
+        fs::remove_dir_all(p.program_dir()).unwrap()
+    }
+    /// Plancia or the PC stopped in the middle of a write.
+    #[test]
+    fn leftovers() {
+        let p = here();
+        with(&p, &[(A, "Lavoro")]);
+        let a = p.beside(A);
+        let put = |p: &Places| {
+            let l = [
+                p.vault_dir().join(".archivio.plancia.4242.tmp"),
+                p.vault_dir().join(".impostazioni.json.4242.tmp"),
+                p.vault_dir().join(".mcp.json.4242.tmp"),
+                p.backups().join(".archivio-2027-01-01.plancia.4242.tmp"),
+            ];
+            fs::create_dir_all(p.backups()).unwrap();
+            l.iter().for_each(|f| fs::write(f, "x").unwrap());
+            l
+        };
+        let list = p.program_dir().join(".archivi.json.4242.tmp");
+        fs::write(&list, "x").unwrap();
+        let (first, other) = (put(&p), put(&a));
+        let gone = |l: &[PathBuf]| l.iter().all(|f| !f.exists());
+        // Each only in its own folder: the other vault may be open and writing.
+        let hold = take(&a).unwrap();
+        assert!(hold.is_some() && gone(&other) && first.iter().all(|f| f.exists()));
+        let hold = take(&p).unwrap();
+        assert!(hold.is_some() && gone(&first) && list.exists());
+        assert!(a.vault_file().exists() && p.registry().exists());
+        // Taken: whoever comes second touches nothing.
+        let first = put(&p);
+        assert!(lock(&p.in_use(), Duration::ZERO).is_err() && take(&p).is_err());
+        assert!(first.iter().all(|f| f.exists()));
+        // The list's own goes with the next change of the list.
+        change(&p, |_| Ok(())).unwrap();
+        assert!(!list.exists() && first.iter().all(|f| f.exists()));
         fs::remove_dir_all(p.program_dir()).unwrap()
     }
     /// Two at once: nobody's change gets lost.
