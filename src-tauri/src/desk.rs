@@ -155,6 +155,10 @@ pub fn open(a: &'static App, id: &str) -> Result<(), String> {
     // On Windows WebView2 would ask for permission to use the clipboard at the first connection.
     #[cfg(windows)]
     let b = b.enable_clipboard_access();
+    let b = match a.places.webview() {
+        Some(d) => b.data_directory(d),
+        None => b,
+    };
     let w = b.build().map_err(|e| e.to_string())?;
     a.desks.0.lock().unwrap().insert(id.into(), Desk::default());
     // The saved position counts only if it still falls on a screen that is on.

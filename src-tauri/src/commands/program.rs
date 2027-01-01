@@ -87,7 +87,8 @@ pub async fn run(call: &Call<'_>) -> Answer {
                 }
             })?;
             app.apply_lang();
-            heavy(|| vaults::share(app)).await;
+            let keys: Vec<String> = call.value(0).as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
+            heavy(move || vaults::share(app, &keys)).await;
             app.push();
             Value::Null
         }
@@ -107,7 +108,12 @@ pub async fn run(call: &Call<'_>) -> Answer {
             let l = vaults::list(app);
             let Some(v) = l.iter().find(|v| v["id"] == id) else { return NOTHING };
             let name = v["name"].as_str().unwrap_or("");
-            if !app
+            if v["open"] == true {
+                return Err(tr!("Prima chiudi questo archivio"));
+            }
+            // The id comes from the list. If nothing was ever created there is nothing to explain.
+            if !vaults::untouched(&app.places.beside(id))
+                && !app
                 .confirm(
                     tr!("Togliere {0} dall'elenco?", name),
                     tr!("Il file sul drive e la copia su questo PC restano. Per riaverlo aggiungi un archivio con lo stesso nome, poi ricollega il drive."),
@@ -192,7 +198,36 @@ pub async fn on_drive(f: String) -> Result<PathBuf, String> {
     .ok_or_else(|| tr!("Questo drive non c'è più"))
 }
 
+/// The same for a vault that is still empty: it can also start from one that another PC has put there.
+pub async fn first_from(f: String) -> Result<PathBuf, String> {
+    let g = f.clone();
+    let more = move || {
+        let p = &app().places;
+        let l = drive::find(&home()).into_iter().flat_map(|d| vaults::also_there(p, &d.file()));
+        l.map(|(_, f)| f).find(|x| x.to_string_lossy() == g)
+    };
+    match heavy(more).await {
+        Some(f) => Ok(f),
+        None => on_drive(f).await,
+    }
+}
+
 async fn sync_to(f: String) -> Result<(), String> {
+    let g = PathBuf::from(&f);
+    // First who has it for sure: there is no point in asking then.
+    let doubt = heavy(move || vaults::doubtful(&app().places, &g) && vaults::free(&app().places, &g).is_ok()).await;
+    if doubt
+        && !app()
+            .confirm(
+                tr!("Unire con questo file?"),
+                tr!("In questo file c'è già un archivio. Se è lo stesso di questa finestra, unisci. Se è un altro, annulla: i contenuti si mescolerebbero."),
+                tr!("Unisci"),
+                true,
+            )
+            .await
+    {
+        return Ok(());
+    }
     let g = f.clone();
     heavy(move || vaults::claim(app(), &g)).await?;
     app().store.set_sync_file(&f);

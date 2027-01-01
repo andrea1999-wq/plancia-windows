@@ -19,9 +19,9 @@ export function useVault(): VaultEntry | undefined {
 export function VaultName() {
   const v = useVault()
   return v ? (
-    <span class="vault-name" title={tr`Archivio di questa finestra`}>
+    <span class="vault-name" title={tr`Archivio di questa finestra` + ': ' + v.name}>
       <Spot v={v} />
-      {v.name}
+      <span>{v.name}</span>
     </span>
   ) : null
 }
@@ -33,7 +33,8 @@ export function GateVaults() {
   const { app } = useUi(),
     others = app!.vaults.filter(v => !v.me),
     [open, setOpen] = useState(false),
-    box = useRef<HTMLDivElement>(null)
+    box = useRef<HTMLDivElement>(null),
+    button = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!open) return
     const out = (e: Event) => {
@@ -48,15 +49,27 @@ export function GateVaults() {
       class="gate-vaults"
       ref={box}
       onKeyDown={e => {
-        if (e.key === 'Escape') setOpen(false)
+        if (e.key !== 'Escape' || !open) return
+        setOpen(false)
+        button.current?.focus()
       }}
     >
+      <button
+        type="button"
+        class="ib"
+        ref={button}
+        title={tr`Altri archivi`}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Icon n="folder" s={17} />
+      </button>
+      {/* After the button, so that Tab leads into it; on the screen it is above. */}
       {open && (
-        <div class="vault-list" role="menu" aria-label={tr`Altri archivi`}>
+        <div class="vault-list" role="group" aria-label={tr`Altri archivi`}>
           {others.map(v => (
             <button
               type="button"
-              role="menuitem"
               onClick={() => {
                 setOpen(false)
                 void openVault(v)
@@ -69,16 +82,6 @@ export function GateVaults() {
           ))}
         </div>
       )}
-      <button
-        type="button"
-        class="ib"
-        title={tr`Altri archivi`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        <Icon n="folder" s={17} />
-      </button>
     </div>
   )
 }
@@ -101,9 +104,17 @@ export function VaultSettings() {
               <p>{v.me ? tr`Questa finestra` : v.open ? tr`Aperto in un'altra finestra` : tr`Chiuso`}</p>
             </div>
             <div class="inline">
-              <button class="btn" onClick={() => set({ modal: { type: 'vault', vault: v } })}>{tr`Modifica`}</button>
+              <button
+                class="btn"
+                aria-label={tr`Modifica` + ' ' + v.name}
+                onClick={() => set({ modal: { type: 'vault', vault: v } })}
+              >{tr`Modifica`}</button>
               {!v.me && (
-                <button class="btn main" onClick={() => openVault(v)}>
+                <button
+                  class="btn main"
+                  aria-label={(v.open ? tr`Mostra` : tr`Apri`) + ' ' + v.name}
+                  onClick={() => openVault(v)}
+                >
                   {v.open ? tr`Mostra` : tr`Apri`}
                 </button>
               )}
@@ -126,6 +137,8 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
     [color, setColor] = useState(v?.color ?? ''),
     [err, setErr] = useState(''),
     [busy, setBusy] = useState(false),
+    // It may be closed while this is on the screen.
+    open = useUi().app!.vaults.find(x => x.id === v?.id)?.open,
     back = () => set({ modal: { type: 'settings' } })
   const save = async () => {
     if (busy) return
@@ -149,8 +162,8 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
           {v && !v.me && v.id && (
             <button
               class="btn ghost red-t"
-              disabled={v.open}
-              title={v.open ? tr`Prima chiudi questo archivio` : undefined}
+              disabled={open}
+              title={open ? tr`Prima chiudi questo archivio` : undefined}
               onClick={() =>
                 attempt(async () => {
                   await call('vaultRemove', v.id)
@@ -181,7 +194,7 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
       <div class="field">
         <span>{tr`Colore`}</span>
         <Hues value={color} onPick={setColor} />
-        <small>{tr`Nome e colore si leggono anche con Plancia bloccata. Restano su questo PC.`}</small>
+        <small>{tr`Nome e colore si leggono anche con Plancia bloccata. Il nome può diventare quello di una cartella nel tuo drive.`}</small>
       </div>
       {!v && (
         <p class="muted">{tr`Si apre una finestra nuova: lì scegli se creare l'archivio o aprire il file di uno che hai già.`}</p>

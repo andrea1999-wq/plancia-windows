@@ -241,6 +241,7 @@
   opacity: 1;
 }
 .vault-list {
+  order: -1;
   display: grid;
   min-width: 200px;
   max-width: 320px;
@@ -285,10 +286,14 @@
   align-items: center;
   gap: 7px;
   max-width: 220px;
+  min-width: 0;
+  color: var(--dim);
+}
+.vault-name span {
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: var(--dim);
 }
 .vault-row b {
   display: flex;

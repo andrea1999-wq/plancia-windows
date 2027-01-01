@@ -148,7 +148,7 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   assert.equal(await drive(B), own)
   assert.match(await B.err('testSync', usual), /già dell'archivio "Principale"/)
   assert.match(await B.err('testSync', path.join(HOME, 'Nextcloud/Plancia/../Plancia/archivio.plancia')), /Principale/)
-  assert.match(await B.err('testSync', files[0]), /Principale/)
+  assert.match(await B.err('testSync', files[0]), /cartella di Plancia/)
   assert.match(await B.err('syncDrive', usual), /drive/)
   await B.val('syncDrive', own)
   for (const p of [A, B]) await until(async () => (await state(p)).sync.state === 'ok', 'sincronizzato')
@@ -156,6 +156,37 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await sleep(6000)
   assert.deepEqual([await names(A), await names(B)], [['srv-lavoro'], ['srv-privato']])
   ok('sul drive un file per archivio')
+
+  // The same password in both: nobody says any more whose the file is, but it isn't offered and isn't taken.
+  await A.val('syncOff')
+  assert.equal(await drive(B), own)
+  assert.match(await B.err('testSync', usual), /l'archivio "Principale", che hai già qui/)
+  assert.equal(await drive(A), usual)
+  await A.val('syncDrive', usual)
+  assert.equal((await state(A)).sync.state, 'ok')
+  ok('di chi è un file lo dice il contenuto')
+
+  // Another PC, with the same drive and the same password: at the start it sees both vaults.
+  // Without the message bus, or it would take the first Plancia for its own.
+  const C = await launch({ ...env, PLANCIA_DATA: path.join(T, 'altro-pc'), DBUS_SESSION_BUS_ADDRESS: undefined })
+  await until(() => C.has('Benvenuto'), 'altro PC')
+  await C.click('Ho già un archivio')
+  await until(() => C.has('Apri da Nextcloud: Privato'), 'i due archivi')
+  await sleep(300)
+  shot('archivi-altro-pc')
+  await C.click('Crea un archivio nuovo')
+  await C.val('create', PW)
+  await C.val('sessionSave', session('srv-altro', '10.0.0.3'))
+  const far = path.join(HOME, 'Dropbox/Plancia/archivio.plancia')
+  fs.mkdirSync(path.join(HOME, 'Dropbox'))
+  await C.val('syncDrive', far)
+  await killed(C)
+  // Nobody here knows that file: only the user can say whether it is the same vault.
+  const answered = c => B.ev('f => void window.plancia.call("syncDrive", f)', [far]).then(() => B.click(c))
+  await answered('Annulla')
+  await sleep(1500)
+  assert.deepEqual([await names(B), (await state(B)).settings.syncFile], [['srv-privato'], own])
+  ok('un file sconosciuto si unisce solo se lo dice chi usa Plancia')
 
   // In common: language and look. Of each: everything else.
   await A.val('settings', { theme: 'chiaro', lang: 'de', lockMinutes: 60 })
@@ -195,9 +226,25 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await until(async () => !!(await vault(B, 'Lavoro')), 'nome nuovo nell altra finestra')
   ok('nome e colore')
 
+  // A new name doesn't move the file on the drive.
+  await A.val('vaultEdit', id, 'Casa', 'viola')
+  assert.equal(await drive(B), own)
+  await A.val('vaultEdit', id, 'Privato', 'viola')
+
+  // A damaged list is made again at the next start, whichever vault opens.
+  fs.writeFileSync(path.join(DATA, 'archivi.json'), '{')
+  await killed(A)
+  A = await launch(env, ['--vault', '0'])
+  await until(() => A.has('è bloccat'), 'avvio con la lista rovinata')
+  await A.val('unlock', PW)
+  assert.equal(book().vaults.length, 2)
+  assert.match(await A.err('testSync', own), /già dell'archivio/)
+  await A.val('vaultEdit', '', 'Lavoro', 'blu')
+  await A.val('vaultEdit', id, 'Privato', 'viola')
+  ok('lista rovinata')
+
   // Taken off the list, it isn't deleted.
-  await approve(A, 'Togli', 'vaultRemove', id)
-  await until(() => A.has('Prima chiudi questo archivio'), 'rifiuto da aperto')
+  assert.match(await A.err('vaultRemove', id), /Prima chiudi questo archivio/)
   await killed(B)
   await until(async () => !(await vault(A, 'Privato')).open, 'chiuso')
   await approve(A, 'Togli', 'vaultRemove', id)
@@ -209,13 +256,37 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await until(async () => (await vault(A, 'Privato'))?.open, 'tornato')
   assert.equal((await vault(A, 'Privato')).id, id)
   process.kill(+pids(id)[0], 'SIGKILL')
+  await until(async () => !(await vault(A, 'Privato')).open, 'chiuso')
   ok('tolto e rimesso')
 
+  // One in which nothing was created goes without questions, folder included.
+  await A.val('vaultAdd', 'Prova', '')
+  await until(async () => (await vault(A, 'Prova'))?.open, 'archivio vuoto')
+  const empty = (await vault(A, 'Prova')).id
+  await until(() => pids(empty).length === 1, 'programma')
+  await sleep(1500)
+  process.kill(+pids(empty)[0], 'SIGKILL')
+  await until(async () => !(await vault(A, 'Prova')).open, 'chiuso')
+  await A.val('vaultRemove', empty)
+  assert(!fs.existsSync(path.join(DATA, 'archivi', empty)))
+  ok('un archivio mai creato sparisce del tutto')
+
+  // Only one is open: whoever clicks on the icon means that one, even if another was used later.
+  const again = spawn(APP, [], { env: { ...process.env, ...env, PLANCIA_DATA: DATA, DISPLAY: D, GDK_BACKEND: 'x11' } })
+  kids.push(again)
+  await until(() => again.exitCode !== null, "l'icona porta avanti la finestra aperta")
+  ok('una sola finestra aperta: è quella')
+
   // Without asking for one, the last used opens; the first one can always be asked for.
+  await killed(A)
+  A = await launch(env, ['--vault', id])
+  await until(() => A.has('Privato è bloccato'), 'il secondo')
   await killed(A)
   B = await launch(env)
   await until(() => B.has('Privato è bloccato'), "l'ultimo usato")
   await B.val('unlock', PW)
+  // It has come back without its file on the drive, but the same place is offered.
+  assert.deepEqual([(await state(B)).settings.syncFile, await drive(B)], ['', own])
   assert.deepEqual(await names(B), ['srv-privato'])
   A = await launch(env, ['--vault', '0'])
   await until(() => A.has('Lavoro è bloccato'), 'il primo')

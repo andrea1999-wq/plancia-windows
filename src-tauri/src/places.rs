@@ -32,8 +32,7 @@ impl Places {
     pub fn id(&self) -> &str {
         &self.id
     }
-    /// The program's identifier. Each vault has its own: on it depend the one window per vault and what the window
-    /// remembers.
+    /// The program's identifier. Each vault has its own: that is how the system knows one Plancia per vault.
     pub fn identifier(&self) -> String {
         if self.id.is_empty() { ID.into() } else { format!("{ID}.v{}", self.id) }
     }
@@ -66,6 +65,17 @@ impl Places {
         self.program.join("archivi.lock")
     }
 
+    /// Whoever chooses a file on a drive takes this one: looking at a drive can take long.
+    pub fn claim_lock(&self) -> PathBuf {
+        self.program.join("archivi-drive.lock")
+    }
+    /// What the window of a further vault remembers. The first one's is where the system puts it. Next to it, so that
+    /// whoever uninstalls Plancia with its data removes this too.
+    pub fn webview(&self) -> Option<PathBuf> {
+        let d = dirs::data_local_dir().filter(|_| !self.id.is_empty())?;
+        Some(d.join(ID).join("archivi").join(&self.id))
+    }
+
     // ---------- the vault ----------
     /// The folder given to the engine, which puts the vault and its daily copies in it.
     pub fn vault_dir(&self) -> &Path {
@@ -81,6 +91,14 @@ impl Places {
     }
     pub fn before_update_tmp(&self) -> PathBuf {
         self.vault.join("archivio.prima-dell-aggiornamento.tmp")
+    }
+    /// The daily copies. The name is the engine's too.
+    pub fn backups(&self) -> PathBuf {
+        self.vault.join("backup")
+    }
+    /// Locked as long as an OpenVPN of this vault is on.
+    pub fn openvpn_on(&self) -> PathBuf {
+        self.vault.join("openvpn-accesa")
     }
     /// Locked by the Plancia that has this vault open.
     pub fn in_use(&self) -> PathBuf {
@@ -171,6 +189,7 @@ mod tests {
             (p.vpn_conf("0a"), "vpn-0a.conf"),
             (p.vpn_pid(7), "vpn-7.pid"),
             (p.x11_auth("0a"), "x11-0a"),
+            (p.backups(), "backup"),
             (p.registry(), "archivi.json"),
             (p.beside("0a").vault_file(), "archivi/0a/archivio.plancia"),
             (p.beside("0a").registry(), "archivi.json"),
@@ -192,7 +211,7 @@ mod tests {
         let p = Places::new(d.clone());
         p.create().unwrap();
         crate::store::Store::new(p.vault_dir()).unwrap().create("cavallo blu tranquillo").unwrap();
-        assert!(p.vault_file().is_file());
+        assert!(p.vault_file().is_file() && p.backups().is_dir());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

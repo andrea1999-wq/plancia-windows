@@ -18,7 +18,7 @@ use crate::{
     audit, drive, store, term, tr, trace, tunnels, vaults,
 };
 use dialogs::{pick, save_as};
-use program::{home, on_drive};
+use program::{first_from, home};
 pub use program::{quit, running};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -124,7 +124,7 @@ async fn locked(call: &Call<'_>) -> Answer {
                 settings.insert("lang".into(), json!(language));
             })?;
             app.apply_lang();
-            heavy(|| vaults::share(app)).await;
+            heavy(|| vaults::share(app, &["lang".into()])).await;
             app.push();
             Value::Null
         }
@@ -160,7 +160,15 @@ async fn locked(call: &Call<'_>) -> Answer {
                     .into_iter()
                     .map(|d| {
                         let f = vaults::on_drive(&app.places, d.file());
-                        json!({ "name": d.name, "file": f.to_string_lossy(), "here": f.is_file() })
+                        // Only to open one for the first time: a vault that has content would be merged with them.
+                        let more = if app.store.status() == "nuovo" {
+                            vaults::also_there(&app.places, &d.file())
+                        } else {
+                            vec![]
+                        };
+                        let more: Vec<Value> =
+                            more.iter().map(|(n, f)| json!({ "name": n, "file": f.to_string_lossy() })).collect();
+                        json!({ "name": d.name, "file": f.to_string_lossy(), "here": f.is_file(), "more": more })
                     })
                     .collect::<Vec<_>>()
             })
@@ -176,15 +184,21 @@ async fn locked(call: &Call<'_>) -> Answer {
                 )
                 .await
             } else {
-                Some(on_drive(call.text(1).to_string()).await?)
+                Some(first_from(call.text(1).to_string()).await?)
             };
             let Some(f) = f else { return NOTHING };
-            vaults::free(&app.places, &f)?;
-            let g = f.to_string_lossy().into_owned();
             let password = call.text(0).to_string();
-            heavy(move || app.store.adopt(&f, &password)).await?;
-            vaults::claim(app, &g)?;
-            app.store.set_sync_file(&g);
+            heavy(move || {
+                let sync = vaults::free(&app.places, &f)?;
+                app.store.adopt(&f, &password)?;
+                if sync {
+                    let g = f.to_string_lossy();
+                    vaults::claim(app, &g)?;
+                    app.store.set_sync_file(&g)
+                }
+                Ok::<_, String>(())
+            })
+            .await?;
             opened().await?
         }
         _ => return Ok(None),

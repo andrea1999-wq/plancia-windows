@@ -87,6 +87,8 @@ pub struct Updater {
     state: Mutex<Value>,
     found: Mutex<Option<Found>>,
     busy: AtomicBool,
+    /** From the download on: until it is over no other vault is opened, the program is about to be replaced. */
+    installing: AtomicBool,
     last: AtomicI64,
 }
 impl Default for Updater {
@@ -95,6 +97,7 @@ impl Default for Updater {
             state: Mutex::new(json!({ "state": "spento" })),
             found: Mutex::new(None),
             busy: false.into(),
+            installing: false.into(),
             last: 0.into(),
         }
     }
@@ -201,6 +204,9 @@ async fn card(kind: Kind, me: &str) -> Result<(Option<Found>, String), String> {
     Ok((newer(&m.version, me).then_some(m), day))
 }
 impl Updater {
+    pub fn installing(&self) -> bool {
+        self.installing.load(SeqCst)
+    }
     pub fn state(&self) -> Value {
         self.state.lock().unwrap().clone()
     }
@@ -283,6 +289,7 @@ impl Updater {
         if self.busy.swap(true, SeqCst) {
             return Err(tr!("Nessun aggiornamento da installare"));
         }
+        self.installing.store(true, SeqCst);
         let note = a.places.expected_update();
         let r = async {
             let file = self.download(a, &f).await?;
@@ -299,11 +306,12 @@ impl Updater {
                 a.vpns.stop_all();
                 a.vpns.wait_all_closed().await
             }
-            apply(kind, file, &f.sha).await
+            apply(kind, file, &f.sha, a.places.id()).await
         }
         .await;
         self.busy.store(false, SeqCst);
         if let Err(e) = &r {
+            self.installing.store(false, SeqCst);
             let _ = std::fs::remove_file(&note);
             let mut v = ready(&f);
             v["message"] = json!(e);
@@ -352,7 +360,7 @@ fn ready(f: &Found) -> Value {
 const DEB: &str = "set -e; umask 077; d=$(mktemp -d /var/tmp/plancia.XXXXXXXX); trap 'rm -rf \"$d\"' EXIT; cat -- \"$1\" > \"$d/plancia.deb\"; echo \"$2  $d/plancia.deb\" | sha256sum -c --status; umask 022; dpkg -i \"$d/plancia.deb\"";
 /// Windows: silent installer, which then reopens Plancia. Linux: the file is replaced, or the package is installed with
 /// the administrator's password.
-async fn apply(kind: Kind, file: PathBuf, sha: &str) -> Result<(), String> {
+async fn apply(kind: Kind, file: PathBuf, sha: &str, vault: &str) -> Result<(), String> {
     match kind {
         Kind::Exe => {
             std::process::Command::new(file).args(["/S", "/R", "/UPDATE"]).spawn().map_err(|e| e.to_string())?;
@@ -365,7 +373,7 @@ async fn apply(kind: Kind, file: PathBuf, sha: &str) -> Result<(), String> {
                 let _ = e;
                 return Err(tr!("Non posso sostituire {0}: controlla i permessi della cartella", at.display()));
             }
-            again(&at)
+            again(&at, vault)
         }
         Kind::Deb => {
             let c = tokio::process::Command::new("pkexec")
@@ -383,17 +391,18 @@ async fn apply(kind: Kind, file: PathBuf, sha: &str) -> Result<(), String> {
             if c != 0 {
                 return Err(tr!("Installazione non riuscita (codice {0})", c));
             }
-            again(Path::new("/usr/bin/plancia"))
+            again(Path::new("/usr/bin/plancia"), vault)
         }
     }
     Ok(())
 }
-/// Reopens Plancia after this copy has closed: turning off a VPN may take a few seconds.
-fn again(p: &Path) {
+/// Reopens Plancia on the same vault after this copy has closed: turning off a VPN may take a few seconds.
+fn again(p: &Path, vault: &str) {
     let _ = std::process::Command::new("/bin/sh")
-        .args(["-c", "n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 150 ]; do sleep 0.1; n=$((n+1)); done; sleep 1; exec \"$0\""])
+        .args(["-c", "n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 150 ]; do sleep 0.1; n=$((n+1)); done; sleep 1; exec \"$0\" \"$2\" \"$3\""])
         .arg(p)
         .arg(std::process::id().to_string())
+        .args([vaults::ARG, vaults::outside(vault)])
         .spawn();
 }
 /// After the restart: the outcome, and the downloaded file is removed.

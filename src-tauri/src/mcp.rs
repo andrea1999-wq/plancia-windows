@@ -33,7 +33,7 @@ impl Permissions {
         json!({ "list": self.list, "terminal": self.terminal, "status": self.status })
     }
 }
-fn read_settings(places: &Places) -> Value {
+pub fn read_settings(places: &Places) -> Value {
     std::fs::read_to_string(places.settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 /// Turns on or off according to the settings.
@@ -61,7 +61,7 @@ pub fn label(given: &str) -> String {
 
 /// What the user has to paste into the other programs. Each vault after the first is a server of its own.
 pub fn setup(app: &App) -> Value {
-    setup_for(&vaults::program(app).to_string_lossy(), app.places.id())
+    setup_for(&vaults::program().to_string_lossy(), app.places.id())
 }
 fn setup_for(me: &str, vault: &str) -> Value {
     let (name, args) = if vault.is_empty() {
@@ -110,6 +110,7 @@ fn refusal(id: &Value, reason: &str) -> Value {
 pub fn bridge() {
     let id = std::env::args().nth(2);
     let first = Places::of_user().unwrap_or_else(|| Places::new(PathBuf::new()));
+    i18n::set(&app::language(&read_settings(&first)));
     let Some(places) = vaults::named(&first, id.as_deref()) else {
         eprintln!("plancia mcp: {}", tr!("Questo archivio non è più nell'elenco"));
         std::process::exit(1)

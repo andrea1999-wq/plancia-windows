@@ -10,6 +10,8 @@ interface Drive {
   name: string
   file: string
   here: boolean
+  /** Other vaults in the same place, by the name of their folder. Only for a vault that is still empty. */
+  more: { name: string; file: string }[]
 }
 export function useDrives() {
   const [l, setL] = useState<Drive[]>([])
@@ -28,7 +30,10 @@ export function Gate() {
     [b, setB] = useState(''),
     [err, setErr] = useState(''),
     [busy, setBusy] = useState(false)
-  const drives = useDrives().filter(d => d.here),
+  const drives = useDrives().flatMap(d => [
+      ...(d.here ? [{ label: tr`Apri da ${d.name}`, file: d.file }] : []),
+      ...d.more.map(m => ({ label: tr`Apri da ${d.name}: ${m.name}`, file: m.file })),
+    ]),
     creating = fresh && mode === 'crea',
     first = useRef<HTMLInputElement>(null)
   // As soon as the window is in front the password can already be typed.
@@ -145,7 +150,7 @@ export function Gate() {
               onClick={e => void go(e, d.file)}
             >
               <Icon n="cloud" />
-              {tr`Apri da ${d.name}`}
+              {d.label}
             </button>
           ))}
         {creating && a.length > 0 && a.length < 10 && <small>{tr`Almeno 10 caratteri`}</small>}

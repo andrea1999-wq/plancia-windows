@@ -141,14 +141,18 @@ fn no_dumps() {
 }
 /// The main window. Closing it asks first, if something is still open.
 fn open_window(t: &tauri::App) -> tauri::Result<()> {
-    let w = WebviewWindowBuilder::new(t, "main", WebviewUrl::App("index.html".into()))
+    let b = WebviewWindowBuilder::new(t, "main", WebviewUrl::App("index.html".into()))
         .title(vaults::title(app()))
         .inner_size(1440., 900.)
         .min_inner_size(820., 520.)
         .disable_drag_drop_handler()
         .on_navigation(at_home)
-        .focused(!quiet())
-        .build()?;
+        .focused(!quiet());
+    let w = match app().places.webview() {
+        Some(d) => b.data_directory(d),
+        None => b,
+    }
+    .build()?;
     if quiet() {
         let _ = w.minimize();
     }
@@ -167,7 +171,7 @@ fn open_window(t: &tauri::App) -> tauri::Result<()> {
                 .h
                 .dialog()
                 .message(tr!("Ancora aperti: {0}. Chiudere Plancia?", what))
-                .title("Plancia")
+                .title(vaults::title(app()))
                 .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancelCustom(
                     tr!("Chiudi Plancia"),
                     tr!("Annulla"),
@@ -299,6 +303,8 @@ fn main() {
             if let Some(w) = h.get_webview_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
+                // The window is there, so the program is ready.
+                tauri::async_runtime::spawn(heavy(|| vaults::last(app())));
             }
         }))
         .plugin(tauri_plugin_autostart::Builder::new().arg(QUIET).build())
@@ -309,8 +315,17 @@ fn main() {
             let places = places.ok_or(tauri::Error::UnknownPath)?;
             places.create()?;
             trace::start(&places);
+            i18n::set(&app::language(&mcp::read_settings(&places)));
             bring(&places);
-            let _ = APP.set(App::new(t.handle().clone(), places)?);
+            let hold = match vaults::take(&places) {
+                Ok(f) => f,
+                Err(m) => {
+                    let h = t.handle().clone();
+                    t.dialog().message(m).title("Plancia").show(move |_| h.exit(1));
+                    return Ok(());
+                }
+            };
+            let _ = APP.set(App::new(t.handle().clone(), places, hold)?);
             vaults::begin(app());
             open_window(t)?;
             tauri::async_runtime::spawn(async {
