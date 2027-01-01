@@ -2524,9 +2524,10 @@ export const TEXTS: Record<string, [string, string]> = {
     ],
   'Chiudi e apri': ['Close and open', 'Schließen und öffnen'],
   'Aperto adesso': ['Open now', 'Jetzt offen'],
-  'Per cambiare archivio blocca Plancia e tocca la cartella in basso.': [
-    'To change vault, lock Plancia and touch the folder at the bottom.',
-    'Um den Tresor zu wechseln, sperre Plancia und tippe unten auf den Ordner.',
+  "Nome dell'archivio che hai già": ['Name of the vault you already have', 'Name deines bisherigen Tresors'],
+  "Impronta, CA dei server e sincronizzazione valgono per l'archivio aperto, il resto per tutti.": [
+    'Fingerprint, server CAs and sync belong to the open vault, everything else here applies to all of them.',
+    'Fingerabdruck, Server-CAs und Synchronisierung gehören zum offenen Tresor, alles andere hier gilt für alle.',
   ],
   'Il file sul drive e la copia su questo telefono restano. Per riaverlo aggiungi un archivio con lo stesso nome, poi ricollega il drive.':
     [
