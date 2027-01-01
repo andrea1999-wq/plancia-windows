@@ -128,8 +128,34 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await until(() => titles().includes('Principale – Plancia'), 'titolo del primo')
   await sleep(500)
   shot('archivi-due')
-  ok('il secondo si apre nella sua finestra')
+  // The way back is on top, next to the name; nothing is left open behind.
+  assert(!(await A.has('Impostazioni →')) && !(await A.ev('() => !!document.querySelector(".modal")')))
+  assert.deepEqual(
+    (await state(A)).vaults.map(v => v.color),
+    ['blu', 'acqua'],
+  )
+  const ahead = () => x('getwindowname', x('getactivewindow'))
+  x('windowactivate', '--sync', x('search', '--name', '^Principale – Plancia$').split('\n')[0])
+  await until(() => ahead() === 'Principale – Plancia', 'davanti il primo')
+  await A.click('Archivio di questa finestra: Principale')
+  await until(() => A.has('Gestisci gli archivi'), 'elenco')
+  await sleep(300)
+  shot('archivi-passa')
+  await A.ev(
+    '() => [...document.querySelectorAll(".vault-list button")].find(b => b.innerText.includes("Privato")).click()',
+  )
+  await until(() => ahead() === 'Privato – Plancia', 'davanti il secondo')
+  ok('il secondo si apre nella sua finestra, e si passa da uno all altro')
 
+  // The same from the quick search.
+  x('windowactivate', '--sync', x('search', '--name', '^Principale – Plancia$').split('\n')[0])
+  await until(() => ahead() === 'Principale – Plancia', 'davanti il primo')
+  await A.ev('() => document.querySelector(".omni").click()')
+  await until(() => A.has('Passa a Privato'), 'nella ricerca')
+  await A.ev(
+    '() => [...document.querySelectorAll(".pal-list button")].find(b => b.innerText.includes("Passa a Privato")).click()',
+  )
+  await until(() => ahead() === 'Privato – Plancia', 'davanti il secondo')
   // Asked for again, it is the same window.
   const was = pids(id)
   assert.equal(was.length, 1)
@@ -158,7 +184,7 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await until(() => B.has('Privato è bloccato'), 'blocco')
   assert.equal((await state(A)).status, 'aperto')
   await B.click('Altri archivi')
-  await until(() => B.has('già aperto'), 'elenco')
+  await until(() => B.ev('() => document.querySelector(".vault-list")?.innerText.includes("già aperto")'), 'elenco')
   await sleep(300)
   shot('archivi-bloccato')
   for (const c of ['vaultAdd', 'vaultEdit', 'vaultRemove']) assert.match(await B.err(c, '', 'x', ''), /bloccata/)
@@ -273,6 +299,30 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await B.val('syncDrive', own)
   assert.equal((await state(B)).sync.state, 'ok')
   ok('un file scambiato dal drive ferma la sincronizzazione')
+
+  // Each vault has its own password: the other's file isn't connected, and the next click finds a place of its own.
+  const other = await pc('quarto-pc')
+  await until(() => other.has('Benvenuto'), 'quarto PC')
+  await other.val('create', PW + ' diversa')
+  await other.val('sessionSave', session('srv-quarto', '10.0.0.9'))
+  assert.equal(await drive(other), usual)
+  assert.match(await other.err('syncDrive', usual), /un'altra password principale: non l'ho collegato/)
+  assert.deepEqual([(await state(other)).settings.syncFile, (await state(other)).sync.state], ['', 'off'])
+  const apart = path.join(HOME, 'Nextcloud/Plancia/Principale/archivio.plancia')
+  assert.equal(await drive(other), apart)
+  await other.val('syncDrive', apart)
+  assert.equal((await state(other)).sync.state, 'ok')
+  // Opening one with a wrong password leaves nothing behind.
+  await killed(other)
+  const fifth = await pc('quinto-pc')
+  await until(() => fifth.has('Benvenuto'), 'quinto PC')
+  assert.match(await fifth.err('adopt', 'una password sbagliata', usual), /password/i)
+  assert.deepEqual([(await state(fifth)).status, 'syncNext' in (await state(fifth)).settings], ['nuovo', false])
+  assert.equal(await fifth.err('adopt', PW, usual), '')
+  assert.deepEqual(await names(fifth), ['srv-lavoro'])
+  await killed(fifth)
+  fs.rmSync(path.dirname(apart), { recursive: true })
+  ok('un altra password: niente vicoli ciechi')
 
   // If that is what the user wants, they are merged: the folder isn't offered again, but it can be chosen.
   assert.match(await C.err('syncDrive', usual), /drive/)
@@ -394,6 +444,7 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   const again = spawn(APP, [], { env: { ...process.env, ...env, PLANCIA_DATA: DATA, DISPLAY: D, GDK_BACKEND: 'x11' } })
   kids.push(again)
   await until(() => again.exitCode !== null, "l'icona porta avanti la finestra aperta")
+  await until(() => book().last === '', "e quella è l'ultima usata")
   ok('una sola finestra aperta: è quella')
 
   // Without asking for one, the last used opens; the first one can always be asked for.
@@ -401,11 +452,15 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   A = await launch(env, ['--vault', id])
   await until(() => A.has('Privato è bloccato'), 'il secondo')
   await killed(A)
+  // An earlier version, which doesn't know the list, has changed what is in common: that is the newest.
+  const old = path.join(DATA, 'archivi', id, 'impostazioni.json')
+  fs.writeFileSync(old, JSON.stringify({ ...JSON.parse(fs.readFileSync(old, 'utf8')), fontSize: 18 }))
   B = await launch(env)
   await until(() => B.has('Privato è bloccato'), "l'ultimo usato")
   await B.val('unlock', PW)
   // It has come back without its file on the drive, but the same place is offered.
   assert.deepEqual([(await state(B)).settings.syncFile, await drive(B)], ['', own])
+  assert.deepEqual([(await state(B)).settings.fontSize, book().shared.fontSize], [18, 18])
   assert.deepEqual(await names(B), ['srv-privato'])
   A = await launch(env, ['--vault', '0'])
   await until(() => A.has('Lavoro è bloccato'), 'il primo')

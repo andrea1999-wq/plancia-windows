@@ -1,0 +1,77 @@
+//! The vault's colour on the window's icon: in the taskbar and when switching windows two Plancias look the same otherwise.
+use tauri::{WebviewWindow, image::Image};
+
+/// The same as in `src/shared/colors.ts`.
+const COLORS: [(&str, [u8; 3]); 8] = [
+    ("rosso", [0xe5, 0x48, 0x4d]),
+    ("arancio", [0xee, 0x7a, 0x2f]),
+    ("giallo", [0xcf, 0x9a, 0x12]),
+    ("verde", [0x3f, 0xa4, 0x5b]),
+    ("acqua", [0x17, 0xa2, 0xa6]),
+    ("blu", [0x3e, 0x7b, 0xfa]),
+    ("viola", [0x8e, 0x5c, 0xf0]),
+    ("rosa", [0xdc, 0x4f, 0x9b]),
+];
+/// A disc of this colour with a white edge, drawn over the picture. `at` and `radius` are in parts of the side.
+fn disc(rgba: &mut [u8], side: u32, at: f32, radius: f32, color: [u8; 3]) {
+    let (side, white) = (side as f32, [255; 3]);
+    for (n, p) in rgba.chunks_exact_mut(4).enumerate() {
+        let (x, y) = ((n as f32 % side).floor() + 0.5, (n as f32 / side).floor() + 0.5);
+        let far = ((x / side - at).powi(2) + (y / side - at).powi(2)).sqrt();
+        // How much of this point is inside, so that the edge isn't jagged.
+        let inside = |r: f32| ((r - far) * side + 0.5).clamp(0., 1.);
+        for (r, c) in [(radius, white), (radius * 0.78, color)] {
+            let a = inside(r);
+            for (k, c) in c.iter().enumerate() {
+                p[k] = (p[k] as f32 * (1. - a) + *c as f32 * a) as u8
+            }
+            p[3] = (p[3] as f32).max(255. * a) as u8
+        }
+    }
+}
+/// `color` is the name in the list of the vaults; without one the icon is the usual one.
+pub fn show(w: &WebviewWindow, color: Option<&str>) {
+    use tauri::Manager;
+    let Some(icon) = w.app_handle().default_window_icon().cloned() else { return };
+    let color = color.and_then(|c| COLORS.iter().find(|x| x.0 == c)).map(|x| x.1);
+    #[cfg(windows)]
+    {
+        // The taskbar takes its picture from the program, and has a place of its own for this.
+        let mark = color.map(|c| {
+            let mut p = vec![0; 32 * 32 * 4];
+            disc(&mut p, 32, 0.5, 0.48, c);
+            Image::new_owned(p, 32, 32)
+        });
+        let _ = w.set_overlay_icon(mark);
+    }
+    let icon = match color {
+        Some(c) if icon.width() == icon.height() => {
+            let mut p = icon.rgba().to_vec();
+            disc(&mut p, icon.width(), 0.73, 0.26, c);
+            Image::new_owned(p, icon.width(), icon.height())
+        }
+        _ => icon,
+    };
+    let _ = w.set_icon(icon);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn same_colours_as_the_interface() {
+        let ts = include_str!("../../src/shared/colors.ts");
+        let l: Vec<String> = ts.lines().filter(|l| l.contains(": '#")).map(|l| l.trim().into()).collect();
+        let mine = COLORS.map(|(n, [r, g, b])| format!("{n}: '#{r:02x}{g:02x}{b:02x}',"));
+        assert_eq!(l, mine)
+    }
+    #[test]
+    fn only_in_its_corner() {
+        let mut p = [10, 20, 30, 0].repeat(64 * 64);
+        disc(&mut p, 64, 0.73, 0.26, [1, 2, 3]);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&p[(y * 64 + x) * 4..][..4]).unwrap();
+        assert_eq!((at(5, 5), at(46, 46)), ([10, 20, 30, 0], [1, 2, 3, 255]));
+        // The edge is white.
+        assert_eq!(at(46, 32), [255, 255, 255, 255])
+    }
+}

@@ -4,7 +4,7 @@
 //! few settings they have in common. It appears with the second vault.
 use crate::{
     app::{App, test},
-    drive,
+    badge, drive,
     places::{Places, VAULT},
     store::write_atomic,
     tr,
@@ -296,8 +296,11 @@ pub fn refresh(app: &App) -> bool {
     if new.is_empty() && before == now {
         return false;
     }
-    if let Some(w) = app.h.get_webview_window("main") {
-        let _ = w.set_title(&title(app));
+    for (name, w) in app.h.webview_windows() {
+        if name == "main" {
+            let _ = w.set_title(&title(app));
+        }
+        mark(app, &w)
     }
     true
 }
@@ -312,6 +315,12 @@ pub fn title(app: &App) -> String {
         Some(v) if l.len() > 1 => format!("{} – Plancia", v["name"].as_str().unwrap_or("")),
         _ => "Plancia".into(),
     }
+}
+/// The colour on the window's icon, for the taskbar.
+pub fn mark(app: &App, w: &tauri::WebviewWindow) {
+    let l = list(app);
+    let me = l.iter().find(|v| v["me"] == true).filter(|_| l.len() > 1);
+    badge::show(w, me.and_then(|v| v["color"].as_str()))
 }
 /// The other vaults in use now, by name.
 pub fn also_open(app: &App) -> Vec<String> {
@@ -330,13 +339,16 @@ pub fn all(p: &Places) -> Vec<Places> {
 /// other programs don't understand.
 pub fn program() -> PathBuf {
     let me = std::env::current_exe().unwrap_or_default();
-    // An AppImage leaves these names to whatever it starts, a terminal for example: they count only if this is the one.
-    if let (Some(f), Some(d)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR"))
-        && me.starts_with(real(Path::new(&d)))
-    {
-        return f.into();
-    }
-    // Linux adds this when a package was updated while Plancia is open.
+    let var = |k| std::env::var_os(k).map(PathBuf::from);
+    appimage(&me, var("APPIMAGE"), var("APPDIR")).unwrap_or_else(|| replaced(me))
+}
+/// An AppImage leaves these names to whatever it starts, a terminal for example: they count only if this is the one.
+fn appimage(me: &Path, file: Option<PathBuf>, dir: Option<PathBuf>) -> Option<PathBuf> {
+    let dir = dir.filter(|d| !d.as_os_str().is_empty())?;
+    file.filter(|_| me.starts_with(real(&dir)))
+}
+/// Linux adds this when a package was updated while Plancia is open.
+fn replaced(me: PathBuf) -> PathBuf {
     match me.to_string_lossy().strip_suffix(" (deleted)") {
         Some(new) if Path::new(new).is_file() => new.into(),
         _ => me,
@@ -598,6 +610,11 @@ pub fn settle(app: &App) -> Result<(), String> {
             o.insert(WAS.into(), f);
         }
     })
+}
+/// Is this where the vault already is, or was? Then another password in it means that it was changed on another PC.
+pub fn known(app: &App, file: &str) -> bool {
+    let set = app.settings();
+    ["syncFile", WAS].iter().any(|k| set[*k] == file)
 }
 /// It isn't: the earlier place stays. Returns it.
 pub fn back(app: &App) -> Result<String, String> {
@@ -977,6 +994,25 @@ mod tests {
         for d in [p.program_dir(), usual.parent().unwrap().parent().unwrap()] {
             fs::remove_dir_all(d).unwrap()
         }
+    }
+    #[test]
+    fn which_program() {
+        let d = std::env::temp_dir().join(format!("plancia-programma-{}", uuid::Uuid::new_v4()));
+        let (dir, file) = (d.join("mount"), d.join("Plancia.AppImage"));
+        fs::create_dir_all(&dir).unwrap();
+        let (here, there) = (real(&dir).join("usr/bin/plancia"), Path::new("/usr/bin/plancia"));
+        let ask = |me: &Path, dir: &Path| appimage(me, Some(file.clone()), Some(dir.into()));
+        assert_eq!(ask(&here, &dir), Some(file.clone()));
+        // Started from another AppImage, and with the name left empty.
+        assert!(ask(there, &dir).is_none() && ask(&here, Path::new("")).is_none());
+        assert!(
+            appimage(&here, Some(file.clone()), None).is_none() && appimage(&here, None, Some(dir.clone())).is_none()
+        );
+        let gone = d.join("plancia (deleted)");
+        assert_eq!(replaced(gone.clone()), gone);
+        fs::write(d.join("plancia"), "").unwrap();
+        assert_eq!((replaced(gone), replaced(d.join("x"))), (d.join("plancia"), d.join("x")));
+        fs::remove_dir_all(d).unwrap()
     }
     #[test]
     fn taken_off() {

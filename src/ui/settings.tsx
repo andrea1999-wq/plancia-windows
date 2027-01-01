@@ -135,7 +135,7 @@ function Mcp() {
     </>
   )
 }
-export function Settings() {
+export function Settings({ vaults }: { vaults?: boolean }) {
   const { app } = useUi(),
     s = app!.settings,
     save = (p: any) => attempt(() => call('settings', p)),
@@ -164,7 +164,7 @@ export function Settings() {
           {app!.autostart ? tr`Spegni` : tr`Accendi`}
         </button>
       </div>
-      <VaultSettings />
+      <VaultSettings first={vaults} />
       <h3>{tr`Sincronizzazione`}</h3>
       <div class="set">
         <div>

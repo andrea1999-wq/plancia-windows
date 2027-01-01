@@ -146,7 +146,7 @@ pub fn open(a: &'static App, id: &str) -> Result<(), String> {
         return Ok(());
     }
     let b = WebviewWindowBuilder::new(&a.h, &label, WebviewUrl::App(format!("index.html#desktop={id}").into()))
-        .title(format!("{} – Plancia", s(&x, "name")))
+        .title(format!("{} – {}", s(&x, "name"), crate::vaults::title(a)))
         .inner_size(1300., 820.)
         .min_inner_size(640., 420.)
         .decorations(false)
@@ -160,6 +160,7 @@ pub fn open(a: &'static App, id: &str) -> Result<(), String> {
         None => b,
     };
     let w = b.build().map_err(|e| e.to_string())?;
+    crate::vaults::mark(a, &w);
     a.desks.0.lock().unwrap().insert(id.into(), Desk::default());
     // The saved position counts only if it still falls on a screen that is on.
     if let Ok(b) = serde_json::from_value::<Rect>(a.settings()["desks"][id]["bounds"].clone())

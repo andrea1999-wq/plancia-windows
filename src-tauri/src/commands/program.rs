@@ -231,6 +231,22 @@ async fn sync_to(f: String) -> Result<(), String> {
         app().push();
         return Ok(());
     }
+    // Somebody else's vault, most likely: each has a password of its own. Staying here would lead nowhere.
+    let g = f.clone();
+    if app().store.sync_state()["state"] == "password" && !heavy(move || vaults::known(app(), &g)).await {
+        let place = PathBuf::from(&f).parent().unwrap_or(Path::new("")).display().to_string();
+        let before = heavy(move || {
+            vaults::decline(app(), &f)?;
+            vaults::back(app())
+        })
+        .await?;
+        connect(before).await;
+        app().push();
+        return Err(tr!(
+            "In {0} c'è un archivio con un'altra password principale: non l'ho collegato. Plancia ora propone un posto solo per questo archivio",
+            place
+        ));
+    }
     vaults::settle(app())?;
     app().push();
     Ok(())

@@ -1,9 +1,10 @@
 /** The vaults of this PC: which one this window is, the others, their names and colours. */
+import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { type ColorName, COLORS } from '../shared/colors'
 import { tr } from '../shared/i18n'
 import type { VaultEntry } from '../shared/types'
-import { Field, Modal } from './dialogs'
+import { close, Field, Modal } from './dialogs'
 import { Icon } from './icons'
 import { attempt, call, set, tinted, useUi } from './lib'
 import { Hues } from './session'
@@ -13,23 +14,19 @@ const Spot = ({ v }: { v: VaultEntry }) => <i class="vault-spot" style={tinted(h
 
 /** With one vault its name says nothing: it appears with the second. */
 export function useVault(): VaultEntry | undefined {
-  const l = useUi().app!.vaults
+  const l = useUi().app?.vaults ?? []
   return l.length > 1 ? l.find(v => v.me) : undefined
 }
-export function VaultName() {
+/** The colour of this window, along the top edge: two windows can be told apart at a glance. */
+export function useVaultHue() {
   const v = useVault()
-  return v ? (
-    <span class="vault-name" title={tr`Archivio di questa finestra` + ': ' + v.name}>
-      <Spot v={v} />
-      <span>{v.name}</span>
-    </span>
-  ) : null
+  return v && tinted(hue(v))
 }
 
 const openVault = (v: VaultEntry) => attempt(() => call('vaultOpen', v.id))
 
-/** On the lock screen: a small folder in the corner, with the other vaults. */
-export function GateVaults() {
+/** A button that opens the list of the vaults. `children` is what is written on it. */
+function VaultMenu({ kind, title, children }: { kind: 'corner' | 'name'; title: string; children: ComponentChildren }) {
   const { app } = useUi(),
     others = app!.vaults.filter(v => !v.me),
     [open, setOpen] = useState(false),
@@ -37,64 +34,113 @@ export function GateVaults() {
     button = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!open) return
-    const out = (e: Event) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false)
+    const inside = (n: EventTarget | null) => !!box.current?.contains(n as Node)
+    const press = (e: Event) => {
+      if (!inside(e.target)) setOpen(false)
     }
-    // Also when the keyboard goes on to the rest of the page.
-    const l = ['mousedown', 'focusin']
-    l.forEach(e => window.addEventListener(e, out))
-    return () => l.forEach(e => window.removeEventListener(e, out))
+    // On the whole window: after the last entry the keyboard is no longer in here.
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Tab')
+        setTimeout(() => {
+          if (!inside(document.activeElement)) setOpen(false)
+        })
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+      button.current?.focus()
+    }
+    window.addEventListener('mousedown', press)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('mousedown', press)
+      window.removeEventListener('keydown', key, true)
+    }
   }, [open])
   if (!others.length) return null
+  const pick = (f: () => void) => () => {
+    setOpen(false)
+    f()
+  }
   return (
-    <div
-      class="gate-vaults"
-      ref={box}
-      onKeyDown={e => {
-        if (e.key !== 'Escape' || !open) return
-        setOpen(false)
-        button.current?.focus()
-      }}
-    >
+    <div class={'vault-menu ' + kind} ref={box}>
       <button
         type="button"
-        class="ib"
+        class={kind === 'name' ? 'vault-name' : 'ib'}
         ref={button}
-        title={tr`Altri archivi`}
+        title={title}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        <Icon n="folder" s={17} />
+        {children}
       </button>
-      {/* After the button, so that Tab leads into it; on the screen it is above. */}
+      {/* After the button, so that Tab leads into it. */}
       {open && (
         <div class="vault-list" role="group" aria-label={tr`Altri archivi`}>
           {others.map(v => (
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false)
-                void openVault(v)
-              }}
-            >
+            <button type="button" onClick={pick(() => void openVault(v))}>
               <Spot v={v} />
               <span>{v.name}</span>
               {v.open && <small>{tr`già aperto`}</small>}
             </button>
           ))}
+          {/* On the lock screen the settings are closed. */}
+          {app!.status === 'aperto' && (
+            <button type="button" class="more" onClick={pick(() => set({ modal: { type: 'settings', vaults: true } }))}>
+              <Icon n="gear" s={14} />
+              <span>{tr`Gestisci gli archivi`}</span>
+            </button>
+          )}
         </div>
       )}
     </div>
   )
 }
+/** In the bar on top: which vault this is, and the way to the others. */
+export function VaultName() {
+  const v = useVault(),
+    open = useUi().app!.status === 'aperto'
+  return v ? (
+    <VaultMenu kind="name" title={tr`Archivio di questa finestra` + ': ' + v.name}>
+      <Spot v={v} />
+      <span>{v.name}</span>
+      {/* On the lock screen the way to the others is the folder in the corner. */}
+      {open && <Icon n="chevron" s={12} />}
+    </VaultMenu>
+  ) : null
+}
+/** On the lock screen: a small folder in the corner. */
+export const GateVaults = () => (
+  <VaultMenu kind="corner" title={tr`Altri archivi`}>
+    <Icon n="folder" s={17} />
+  </VaultMenu>
+)
+/** For the quick search. */
+export const vaultActions = (l: VaultEntry[]) =>
+  l
+    .filter(v => !v.me)
+    .map(v => ({
+      hue: hue(v),
+      icon: 'folder',
+      label: tr`Passa a ${v.name}`,
+      sub: v.open ? tr`Archivio aperto in un'altra finestra` : tr`Apre l'archivio in una finestra sua`,
+      run: () => {
+        close()
+        void openVault(v)
+      },
+    }))
 
 /** In the settings. */
-export function VaultSettings() {
+export function VaultSettings({ first }: { first?: boolean }) {
   const { app } = useUi(),
-    l = app!.vaults
+    l = app!.vaults,
+    title = useRef<HTMLHeadingElement>(null)
+  // Whoever comes from the list of the vaults doesn't have to look for them here.
+  useEffect(() => {
+    if (first) title.current?.scrollIntoView({ block: 'start' })
+  }, [])
   return (
     <>
-      <h3>{tr`Archivi`}</h3>
+      <h3 ref={title}>{tr`Archivi`}</h3>
       {l.length > 1 &&
         l.map(v => (
           <div class="set vault-row">
@@ -123,6 +169,9 @@ export function VaultSettings() {
             </div>
           </div>
         ))}
+      {l.length > 1 && (
+        <p class="muted">{tr`Lingua, tema e carattere valgono per tutti gli archivi. Tutto il resto qui vale solo per quello di questa finestra.`}</p>
+      )}
       <div class="set">
         <div>
           <b>{tr`Un altro archivio`}</b>
@@ -134,20 +183,33 @@ export function VaultSettings() {
   )
 }
 
+/** In the order in which they are proposed: next to each other they are easy to tell apart. */
+const PROPOSED: ColorName[] = ['blu', 'verde', 'arancio', 'viola', 'acqua', 'rosa', 'giallo', 'rosso']
 export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
-  const [name, setName] = useState(v?.name ?? ''),
-    [color, setColor] = useState(v?.color ?? ''),
+  const l = useUi().app!.vaults,
+    // With the second vault the first needs a name too. Until then it was just "Plancia".
+    first = !v && l.length === 1 ? l[0] : undefined,
+    free = PROPOSED.filter(c => !l.some(x => x.color === c) && !(first && !first.color && c === PROPOSED[0])),
+    [name, setName] = useState(v?.name ?? ''),
+    [mine, setMine] = useState(first?.name ?? ''),
+    [color, setColor] = useState<string>(v ? v.color : (free[0] ?? '')),
     [err, setErr] = useState(''),
     [busy, setBusy] = useState(false),
     // It may be closed while this is on the screen.
-    open = useUi().app!.vaults.find(x => x.id === v?.id)?.open,
-    back = () => set({ modal: { type: 'settings' } })
+    open = l.find(x => x.id === v?.id)?.open,
+    back = () => set({ modal: { type: 'settings', vaults: true } })
   const save = async () => {
     if (busy) return
     setBusy(true)
     try {
-      await (v ? call('vaultEdit', v.id, name, color) : call('vaultAdd', name, color))
-      back()
+      if (v) {
+        await call('vaultEdit', v.id, name, color)
+        return back()
+      }
+      if (first) await call('vaultEdit', first.id, mine, first.color || PROPOSED[0])
+      await call('vaultAdd', name, color)
+      // What comes next is in the new window.
+      close()
     } catch (e: any) {
       setErr(e.message)
       setBusy(false)
@@ -175,13 +237,13 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
             >{tr`Togli dall'elenco`}</button>
           )}
           <span class="grow" />
-          <button class="btn main" disabled={busy || !name.trim()} onClick={save}>
+          <button class="btn main" disabled={busy || !name.trim() || (!!first && !mine.trim())} onClick={save}>
             {v ? tr`Salva` : tr`Aggiungi e apri`}
           </button>
         </>
       }
     >
-      <Field label={tr`Nome`}>
+      <Field label={first ? tr`Nome del nuovo archivio` : tr`Nome`}>
         <input
           autoFocus
           maxLength={40}
@@ -198,6 +260,11 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
         <Hues value={color} onPick={setColor} />
         <small>{tr`Nome e colore si leggono anche con Plancia bloccata. Il nome può diventare quello di una cartella nel tuo drive.`}</small>
       </div>
+      {first && (
+        <Field label={tr`Nome dell'archivio di questa finestra`}>
+          <input maxLength={40} value={mine} onInput={e => setMine(e.currentTarget.value)} />
+        </Field>
+      )}
       {!v && (
         <p class="muted">{tr`Si apre una finestra nuova: lì scegli se creare l'archivio o aprire il file di uno che hai già.`}</p>
       )}

@@ -7,6 +7,7 @@ import { Icon } from './icons'
 import { kindOf, target } from './kinds'
 import { addTab, lockNow, openSession, set, split, tinted, useUi, wake } from './lib'
 import { activeSsh } from './tools'
+import { vaultActions } from './vaults'
 
 export function Palette() {
   const { app } = useUi(),
@@ -21,6 +22,7 @@ export function Palette() {
         sub: `${s.folder ? s.folder + ' · ' : ''}${target(s)}`,
         run: () => openSession(s),
       })),
+      ...vaultActions(app!.vaults),
       { icon: 'plus', label: tr`Nuova sessione`, sub: tr`Ctrl+N`, run: () => set({ modal: { type: 'session' } }) },
       { icon: 'folderPlus', label: tr`Nuovo gruppo`, sub: '', run: () => set({ modal: { type: 'group', path: '' } }) },
       {

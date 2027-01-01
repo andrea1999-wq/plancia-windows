@@ -108,6 +108,14 @@ fn read(f: &Path) -> Vec<Value> {
         })
         .collect()
 }
+/// Is the log this seal speaks of in this folder, as far as the seal goes? The name alone proves nothing: whoever has
+/// deleted the log could put that there.
+fn keeps(p: &Places, seal: &Value) -> bool {
+    let id = s(seal, "id").strip_prefix("sigillo:");
+    let (n, last) = (seal["count"].as_u64().unwrap_or(0) as usize, s(seal, "last"));
+    std::fs::read_to_string(p.pc_id()).is_ok_and(|t| Some(t.trim()) == id)
+        && (n == 0 || read(&p.audit()).get(n - 1).is_some_and(|r| s(r, "hash") == last))
+}
 impl Audit {
     pub fn new(places: &Places) -> Self {
         let file = places.audit();
@@ -267,11 +275,9 @@ pub fn seal(app: &App, force: bool) {
                 (i.count, i.last.clone())
             };
             // The same vault may have been here under another name: then its log is in that folder, and isn't missing.
-            let elsewhere = |x: &Value| {
-                let id = s(x, "id").strip_prefix("sigillo:");
-                let here = |p: &Places| std::fs::read_to_string(p.pc_id()).is_ok_and(|t| Some(t.trim()) == id);
-                vaults::all(&app.places).iter().any(|p| p.id() != app.places.id() && here(p))
-            };
+            let others: Vec<Places> =
+                vaults::all(&app.places).into_iter().filter(|p| p.id() != app.places.id()).collect();
+            let elsewhere = |x: &Value| others.iter().any(|p| keeps(p, x));
             let seals = app.store.items("sigillo");
             let gone = count > 0 || !host.is_empty() && seals.iter().any(|x| s(x, "pc") == host && !elsewhere(x));
             app.audit.i.lock().unwrap().key = None;
@@ -321,6 +327,22 @@ pub fn seal(app: &App, force: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A vault that was here under another name has its log in that folder. A moved name alone is no log.
+    #[test]
+    fn log_in_another_folder() {
+        let d = std::env::temp_dir().join(format!("plancia-sigillo-{}", uuid::Uuid::new_v4()));
+        let p = Places::new(d.clone());
+        p.create().unwrap();
+        std::fs::write(p.pc_id(), "pc-1").unwrap();
+        let seal = |n: u64, last: &str| json!({ "id": "sigillo:pc-1", "count": n, "last": last });
+        assert!(keeps(&p, &seal(0, "")) && !keeps(&p, &seal(1, "h1")));
+        std::fs::write(p.audit(), "{\"hash\":\"h1\"}\n{\"hash\":\"h2\"}\n").unwrap();
+        assert!(keeps(&p, &seal(1, "h1")) && keeps(&p, &seal(2, "h2")));
+        assert!(!keeps(&p, &seal(2, "h1")) && !keeps(&p, &seal(3, "h2")));
+        std::fs::write(p.pc_id(), "pc-2").unwrap();
+        assert!(!keeps(&p, &seal(1, "h1")));
+        std::fs::remove_dir_all(d).unwrap()
+    }
     /// As long as the disk doesn't accept lines they are visible all the same, the chain stays right and then they all
     /// arrive.
     #[test]

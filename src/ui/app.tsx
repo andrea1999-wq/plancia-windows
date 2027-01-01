@@ -42,7 +42,7 @@ import {
   useUi,
   wake,
 } from './lib'
-import { VaultEditor, VaultName } from './vaults'
+import { useVaultHue, VaultEditor, VaultName } from './vaults'
 import { Dashboard, MonBar, useWatched, whole } from './mon'
 import { Palette } from './palette'
 import { ProposalCard } from './proposal'
@@ -501,6 +501,7 @@ function App() {
       if (ui.full) fullTab(null)
     }
   }, [app?.status])
+  const vaultHue = useVaultHue()
   if (!app) return null
   const isOpen = app.status === 'aperto',
     everOpen = isOpen || u.tabs.length > 0,
@@ -509,7 +510,7 @@ function App() {
   return (
     <>
       <div class={'shell plat-' + app.platform} inert={!isOpen}>
-        <header class="bar">
+        <header class="bar" style={vaultHue}>
           <button class="ib" title={tr`Mostra o nascondi i server`} onClick={() => set({ sidebar: !u.sidebar })}>
             <Icon n="sidebar" />
           </button>
@@ -627,7 +628,7 @@ function App() {
         )}
         {isOpen && u.modal?.type === 'session' && <SessionEditor session={u.modal.session} />}
         {isOpen && u.modal?.type === 'group' && <GroupEditor path={u.modal.path} parent={u.modal.parent} />}
-        {isOpen && u.modal?.type === 'settings' && <Settings />}
+        {isOpen && u.modal?.type === 'settings' && <Settings vaults={u.modal.vaults} />}
         {isOpen && u.modal?.type === 'info' && <InfoView />}
         {isOpen && u.modal?.type === 'audit' && <AuditView />}
         {isOpen && u.modal?.type === 'tunnels' && <Tunnels />}

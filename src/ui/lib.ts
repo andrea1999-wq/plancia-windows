@@ -133,7 +133,8 @@ export const ui = {
     | null
     | { type: 'session'; session?: Partial<PublicSession> }
     | { type: 'group'; path: string; parent?: string }
-    | { type: 'settings' }
+    /** `vaults`: to begin with that part. */
+    | { type: 'settings'; vaults?: boolean }
     | { type: 'info' }
     | { type: 'audit' }
     | { type: 'palette' }

@@ -223,27 +223,29 @@
   justify-content: center;
   gap: 9px;
 }
-.gate-vaults {
+.vault-menu {
+  position: relative;
+  display: grid;
+}
+.vault-menu.corner {
   position: absolute;
   right: 14px;
   bottom: 12px;
-  display: grid;
   justify-items: end;
   gap: 8px;
 }
-.gate-vaults > .ib {
+.vault-menu.corner > .ib {
   color: var(--dim);
   opacity: 0.6;
 }
-.gate-vaults > .ib:hover,
-.gate-vaults > .ib:focus-visible,
-.gate-vaults > .ib[aria-expanded='true'] {
+.vault-menu.corner > .ib:hover,
+.vault-menu.corner > .ib:focus-visible,
+.vault-menu.corner > .ib[aria-expanded='true'] {
   opacity: 1;
 }
 .vault-list {
-  order: -1;
   display: grid;
-  min-width: 200px;
+  min-width: 220px;
   max-width: 320px;
   max-height: 50vh;
   overflow: auto;
@@ -251,6 +253,16 @@
   background: var(--raise);
   border: 1px solid var(--line);
   border-radius: 11px;
+}
+.vault-menu.corner .vault-list {
+  order: -1;
+}
+.vault-menu.name .vault-list {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 0;
+  z-index: 60;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 35%);
 }
 .vault-list button {
   display: flex;
@@ -273,6 +285,13 @@
   color: var(--dim);
   flex: none;
 }
+.vault-list .more {
+  margin-top: 5px;
+  color: var(--dim);
+}
+.bar[style*='--g'] {
+  box-shadow: inset 0 3px 0 var(--g);
+}
 .vault-spot {
   display: inline-block;
   width: 9px;
@@ -285,9 +304,20 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  max-width: 220px;
+  height: 30px;
+  max-width: 240px;
   min-width: 0;
+  padding: 0 9px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.vault-name:hover,
+.vault-name[aria-expanded='true'] {
+  background: var(--hover);
+}
+.vault-name svg {
   color: var(--dim);
+  rotate: 90deg;
 }
 .vault-name span {
   min-width: 0;

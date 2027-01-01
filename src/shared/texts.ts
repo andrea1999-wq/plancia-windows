@@ -2448,7 +2448,8 @@ export const TEXTS: Record<string, [string, string]> = {
   'Archivio {0}': ['Vault {0}', 'Tresor {0}'],
   Archivi: ['Vaults', 'Tresore'],
   'Altri archivi': ['Other vaults', 'Andere Tresore'],
-  'già aperto': ['already open', 'schon offen'],
+  'già aperto': ['open', 'offen'],
+  'Nome del nuovo archivio': ['Name of the new vault', 'Name des neuen Tresors'],
   'Archivio di questa finestra': ['The vault of this window', 'Tresor dieses Fensters'],
   'Questa finestra': ['This window', 'Dieses Fenster'],
   "Aperto in un'altra finestra": ['Open in another window', 'In einem anderen Fenster offen'],
@@ -2584,4 +2585,22 @@ export const TEXTS: Record<string, [string, string]> = {
     'If you cancel, Plancia offers a place just for this vault.',
     'Wenn du abbrichst, schlägt Plancia einen eigenen Ort für diesen Tresor vor.',
   ],
+  'Gestisci gli archivi': ['Manage vaults', 'Tresore verwalten'],
+  'Passa a {0}': ['Switch to {0}', 'Zu {0} wechseln'],
+  "Archivio aperto in un'altra finestra": ['Vault open in another window', 'Tresor in einem anderen Fenster offen'],
+  "Apre l'archivio in una finestra sua": [
+    'Opens the vault in a window of its own',
+    'Öffnet den Tresor in einem eigenen Fenster',
+  ],
+  'Lingua, tema e carattere valgono per tutti gli archivi. Tutto il resto qui vale solo per quello di questa finestra.':
+    [
+      'Language, theme and font size apply to all vaults. Everything else here applies only to the one of this window.',
+      'Sprache, Design und Schriftgröße gelten für alle Tresore. Alles andere hier gilt nur für den Tresor dieses Fensters.',
+    ],
+  "Nome dell'archivio di questa finestra": ['Name of the vault in this window', 'Name des Tresors in diesem Fenster'],
+  "In {0} c'è un archivio con un'altra password principale: non l'ho collegato. Plancia ora propone un posto solo per questo archivio":
+    [
+      'In {0} there is a vault with another main password: I did not connect it. Plancia now offers a place just for this vault',
+      'In {0} liegt ein Tresor mit einem anderen Hauptpasswort: Ich habe ihn nicht verbunden. Plancia schlägt jetzt einen eigenen Ort für diesen Tresor vor',
+    ],
 }

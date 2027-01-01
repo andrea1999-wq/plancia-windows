@@ -3,6 +3,7 @@
 mod ai;
 mod app;
 mod audit;
+mod badge;
 mod cert;
 mod clip;
 mod commands;
@@ -171,6 +172,7 @@ fn open_window(t: &tauri::App) -> tauri::Result<()> {
         None => b,
     }
     .build()?;
+    vaults::mark(app(), &w);
     if quiet() {
         let _ = w.minimize();
     }
