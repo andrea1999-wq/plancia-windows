@@ -423,7 +423,7 @@ async fn host_ca_save(v: &Value) -> R {
 /// older versions try it and are refused.
 fn step_ca_save(v: &Value) -> R {
     let (provisioner, name) = (text(&v["provisioner"], 200)?, text(&v["name"], 200)?);
-    if provisioner.is_empty() || hidden(&provisioner) || hidden(&name) {
+    if provisioner.is_empty() || [&provisioner, &name].iter().any(|t| hidden(t) || t.contains(char::is_control)) {
         return Err(invalid());
     }
     let mut n = match app().store.get_as(s(v, "id"), "key").filter(|k| k["stepCa"].is_object()) {

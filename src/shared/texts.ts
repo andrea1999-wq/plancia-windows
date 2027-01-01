@@ -1419,6 +1419,23 @@ export const TEXTS: Record<string, [string, string]> = {
     'Dieser PC kennt das Zertifikat von {0} nicht: Gib den Fingerabdruck der Root-CA ein',
   ],
   'Su {0} non risponde una CA step-ca': ['What answers at {0} is not a step-ca', 'Unter {0} antwortet keine step-ca'],
+  // On the phone.
+  'Serve per il certificato SSH. Resta sul telefono e Plancia la dimentica quando si blocca.': [
+    'It is needed for the SSH certificate. It stays on the phone, and Plancia forgets it when it locks.',
+    'Es wird für das SSH-Zertifikat gebraucht. Es bleibt auf dem Telefon, und Plancia vergisst es beim Sperren.',
+  ],
+  'La porta {0}, richiesta dal provisioner, è occupata sul telefono': [
+    'Port {0}, required by the provisioner, is in use on the phone',
+    'Der vom Provisioner verlangte Port {0} ist auf dem Telefon belegt',
+  ],
+  "Il telefono non conosce il certificato di {0}: scrivi l'impronta della CA radice": [
+    'The phone does not know the certificate of {0}: enter the root CA fingerprint',
+    'Das Telefon kennt das Zertifikat von {0} nicht: Gib den Fingerabdruck der Root-CA ein',
+  ],
+  "L'ora del telefono e quella della CA non vanno d'accordo: correggi l'ora": [
+    "The phone's clock and the CA's clock do not agree: correct the time",
+    'Die Uhren des Telefons und der CA stimmen nicht überein: Stelle die Zeit richtig',
+  ],
   "L'orologio di questo PC e quello della CA non vanno d'accordo: correggi l'ora": [
     "This PC's clock and the CA's clock do not agree: correct the time",
     'Die Uhren dieses PCs und der CA stimmen nicht überein: Stelle die Zeit richtig',

@@ -224,7 +224,9 @@ fn usable(p: &Value) -> bool {
         "OIDC" => p["clientID"].is_string() && p["configurationEndpoint"].is_string(),
         _ => false,
     };
-    kind && p["claims"]["enableSSHCA"] != false && !name.is_empty() && name.len() <= 200 && !hidden(name)
+    // In our questions a line break could pass off as text of ours.
+    let good = !name.is_empty() && name.len() <= 200 && !hidden(name) && !name.contains(char::is_control);
+    kind && good && p["claims"]["enableSSHCA"] != false
 }
 /// The provisioners to choose from: name and kind.
 pub async fn provisioners(app: &'static App, v: &Value) -> E<Value> {
@@ -280,10 +282,13 @@ fn silent(url: &str, e: &reqwest::Error) -> String {
 /// Finds the CA: directly, otherwise inside the VPN. In another network a stranger may answer at that address: a way
 /// counts only if the CA that answers is the right one.
 async fn reach(app: &'static App, win: &str, url: &str, fp: &str, vpn: Option<&str>) -> E<Ca> {
-    let direct = find(url, fp, None).await;
-    let (Err(e), Some(v)) = (&direct, vpn) else { return direct };
-    trace::note("step-ca", &format!("{}: {e} Provo dalla VPN", site(url)));
-    let way = Way::vpn(app, win, v).await?;
+    let always = |v: &str| app.store.get_as(v, "vpn").is_some_and(|x| x["always"] == true);
+    if !vpn.is_some_and(always) {
+        let direct = find(url, fp, None).await;
+        let (Err(e), Some(_)) = (&direct, vpn) else { return direct };
+        trace::note("step-ca", &format!("{}: {e} Provo dalla VPN", site(url)))
+    }
+    let way = Way::vpn(app, win, vpn.unwrap_or_default()).await?;
     find(url, fp, Some(tunnels::proxy(Arc::new(way)).await?)).await
 }
 async fn find(url: &str, fp: &str, proxy: Option<Proxy>) -> E<Ca> {
