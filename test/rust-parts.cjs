@@ -874,6 +874,11 @@ const STEPCA = process.env.STEPCA
       await server(22975, only2)
       assert.match(await says('Firmata'), /^!La CA "CA" garantisce per/)
       assert.equal(await says('Firmata'), '')
+      // The key whose place the CA took no longer opens the door by itself: someone may have stolen it.
+      await server(22975)
+      assert.match(await says('Firmata'), /^!Prima connessione[^]*Le altre volte/)
+      await server(22975, only2)
+      assert.match(await says('Firmata'), /^!La CA "CA" garantisce per/)
       // The plain key of this one was confirmed by hand after the certificate: that counts too.
       await server(22978, only2)
       assert.match(await says('Garantito'), /^!La CA "CA" garantisce per/)
