@@ -223,3 +223,75 @@
   justify-content: center;
   gap: 9px;
 }
+.gate-vaults {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+}
+.gate-vaults > .ib {
+  color: var(--dim);
+  opacity: 0.6;
+}
+.gate-vaults > .ib:hover,
+.gate-vaults > .ib:focus-visible,
+.gate-vaults > .ib[aria-expanded='true'] {
+  opacity: 1;
+}
+.vault-list {
+  display: grid;
+  min-width: 200px;
+  max-width: 320px;
+  max-height: 50vh;
+  overflow: auto;
+  padding: 5px;
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.vault-list button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: 7px;
+  text-align: left;
+}
+.vault-list button:hover,
+.vault-list button:focus-visible {
+  background: var(--hover);
+}
+.vault-list span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.vault-list small {
+  color: var(--dim);
+  flex: none;
+}
+.vault-spot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--g, var(--dim));
+}
+.vault-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 220px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dim);
+}
+.vault-row b {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

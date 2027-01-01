@@ -42,6 +42,7 @@ import {
   useUi,
   wake,
 } from './lib'
+import { VaultEditor, VaultName } from './vaults'
 import { Dashboard, MonBar, useWatched, whole } from './mon'
 import { Palette } from './palette'
 import { ProposalCard } from './proposal'
@@ -514,6 +515,7 @@ function App() {
           </button>
           <Logo s={22} />
           <b class="brand">Plancia</b>
+          <VaultName />
           {isOpen && (
             <button
               class={'chip gaugeb' + (u.dash !== null ? ' on' : '')}
@@ -631,6 +633,7 @@ function App() {
         {isOpen && u.modal?.type === 'tunnels' && <Tunnels />}
         {isOpen && u.modal?.type === 'vpn' && <VpnView />}
         {isOpen && u.modal?.type === 'hostca' && <HostCaView />}
+        {isOpen && u.modal?.type === 'vault' && <VaultEditor vault={u.modal.vault} />}
         {isOpen && u.modal?.type === 'snippets' && <Snippets tabId={u.modal.tabId} />}
         {isOpen && u.modal?.type === 'multi' && <Multi command={u.modal.command} />}
         {isOpen && u.modal?.type === 'palette' && <Palette />}

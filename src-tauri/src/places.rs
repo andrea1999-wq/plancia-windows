@@ -1,6 +1,6 @@
 //! Where Plancia keeps its files on this PC. Every name is written here and nowhere else.
-//! `program` holds what belongs to the installed program, `vault` what belongs to the vault that is open. Today they are
-//! the same folder.
+//! `program` is the folder of this user's Plancia, `vault` that of the vault that is open: for the first vault they are
+//! the same, the others are inside `archivi`.
 use std::path::{Path, PathBuf};
 
 /// Plancia's identifier, the same as in `tauri.conf.json`: the system's folder is named after it.
@@ -10,10 +10,11 @@ const ID: &str = "it.plancia.app";
 pub struct Places {
     program: PathBuf,
     vault: PathBuf,
+    id: String,
 }
 impl Places {
     pub fn new(dir: PathBuf) -> Self {
-        Self { program: dir.clone(), vault: dir }
+        Self { program: dir.clone(), vault: dir, id: String::new() }
     }
     /// This user's folder. None = the system doesn't say where settings go.
     pub fn of_user() -> Option<Self> {
@@ -21,6 +22,20 @@ impl Places {
             .map(PathBuf::from)
             .or_else(|| dirs::config_dir().map(|d| d.join(ID)))
             .map(Self::new)
+    }
+    /// The same user's folder with another vault. Empty = the first one. The id must be one of `vaults`.
+    pub fn beside(&self, id: &str) -> Self {
+        let vault = if id.is_empty() { self.program.clone() } else { self.others().join(id) };
+        Self { program: self.program.clone(), vault, id: id.into() }
+    }
+    /// Which vault this is. Empty = the first one.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    /// The program's identifier. Each vault has its own: on it depend the one window per vault and what the window
+    /// remembers.
+    pub fn identifier(&self) -> String {
+        if self.id.is_empty() { ID.into() } else { format!("{ID}.v{}", self.id) }
     }
     pub fn create(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.program)?;
@@ -31,13 +46,16 @@ impl Places {
     pub fn program_dir(&self) -> &Path {
         &self.program
     }
-    /// Where a new version is downloaded.
-    pub fn updates(&self) -> PathBuf {
-        self.program.join("aggiornamenti")
+    /// The vaults after the first.
+    pub fn others(&self) -> PathBuf {
+        self.program.join("archivi")
     }
-    /// The version expected after the restart.
-    pub fn expected_update(&self) -> PathBuf {
-        self.program.join("aggiornamento-atteso")
+    /// Names of the vaults and the settings they have in common.
+    pub fn registry(&self) -> PathBuf {
+        self.program.join("archivi.json")
+    }
+    pub fn registry_lock(&self) -> PathBuf {
+        self.program.join("archivi.lock")
     }
 
     // ---------- the vault ----------
@@ -55,6 +73,18 @@ impl Places {
     }
     pub fn before_update_tmp(&self) -> PathBuf {
         self.vault.join("archivio.prima-dell-aggiornamento.tmp")
+    }
+    /// Locked by the Plancia that has this vault open.
+    pub fn in_use(&self) -> PathBuf {
+        self.vault.join("in-uso")
+    }
+    /// Where the Plancia of this vault downloads a new version.
+    pub fn updates(&self) -> PathBuf {
+        self.vault.join("aggiornamenti")
+    }
+    /// The version expected after the restart.
+    pub fn expected_update(&self) -> PathBuf {
+        self.vault.join("aggiornamento-atteso")
     }
     pub fn settings(&self) -> PathBuf {
         self.vault.join("impostazioni.json")
@@ -133,6 +163,10 @@ mod tests {
             (p.vpn_conf("0a"), "vpn-0a.conf"),
             (p.vpn_pid(7), "vpn-7.pid"),
             (p.x11_auth("0a"), "x11-0a"),
+            (p.registry(), "archivi.json"),
+            (p.beside("0a").vault_file(), "archivi/0a/archivio.plancia"),
+            (p.beside("0a").registry(), "archivi.json"),
+            (p.beside("0a").beside("").settings(), "impostazioni.json"),
         ] {
             assert_eq!(is, Path::new("d").join(was))
         }
@@ -140,7 +174,9 @@ mod tests {
     #[test]
     fn same_identifier() {
         let c: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(c["identifier"], ID)
+        let p = Places::new("d".into());
+        assert_eq!(c["identifier"], p.identifier());
+        assert_ne!(p.beside("0a").identifier(), p.identifier())
     }
     #[test]
     fn same_vault_as_the_engine() {

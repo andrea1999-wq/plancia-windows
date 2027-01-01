@@ -3,7 +3,7 @@ use crate::{
     app::{App, test},
     places::Places,
     ssh::s,
-    tr, vault,
+    tr, vault, vaults,
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use reqwest::{Client, Response, redirect::Policy};
@@ -279,13 +279,20 @@ impl Updater {
             tr!("Questa copia non si aggiorna da sola: scarica la versione nuova dalla pagina di Plancia")
         })?;
         let f = self.found.lock().unwrap().clone().ok_or_else(|| tr!("Nessun aggiornamento da installare"))?;
+        alone(a)?;
         if self.busy.swap(true, SeqCst) {
             return Err(tr!("Nessun aggiornamento da installare"));
         }
         let note = a.places.expected_update();
         let r = async {
             let file = self.download(a, &f).await?;
-            keep(&a.places)?;
+            // One may have been opened during the download.
+            alone(a)?;
+            for p in vaults::all(&a.places) {
+                keep(&p)?
+            }
+            // The new version opens this vault again.
+            vaults::last(a);
             std::fs::write(&note, &f.version).map_err(|e| e.to_string())?;
             // The Windows installer closes Plancia by itself: the VPNs must be turned off first.
             if kind == Kind::Exe {
@@ -303,6 +310,14 @@ impl Updater {
             self.set(a, v)
         }
         r
+    }
+}
+/// The program is replaced for every vault, and the Windows installer closes them all: the others are closed by the user,
+/// who knows what is running in them.
+fn alone(a: &App) -> Result<(), String> {
+    match &vaults::also_open(a)[..] {
+        [] => Ok(()),
+        l => Err(tr!("Prima chiudi gli altri archivi aperti: {0}", l.join(", "))),
     }
 }
 /// A copy of the vault to go back to, read again and compared. Without the copy nothing is installed.

@@ -10,7 +10,7 @@ use crate::{
     risk::hidden,
     ssh::s,
     store::write_atomic,
-    vault,
+    tr, vault, vaults,
 };
 use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
@@ -59,19 +59,22 @@ pub fn label(given: &str) -> String {
     if n.trim().is_empty() || hidden(&n) { NAME.into() } else { format!("{NAME} · {}", n.trim()) }
 }
 
-/// What the user has to paste into the other programs.
-pub fn setup() -> Value {
-    let me = std::env::var_os("APPIMAGE")
-        .map(PathBuf::from)
-        .or_else(|| std::env::current_exe().ok())
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
+/// What the user has to paste into the other programs. Each vault after the first is a server of its own.
+pub fn setup(app: &App) -> Value {
+    setup_for(&vaults::program(app).to_string_lossy(), app.places.id())
+}
+fn setup_for(me: &str, vault: &str) -> Value {
+    let (name, args) = if vault.is_empty() {
+        ("plancia".to_string(), vec!["mcp"])
+    } else {
+        (format!("plancia-{}", &vault[..4]), vec!["mcp", vault])
+    };
+    let tail = args.join(" ");
     json!({
-        "claude": format!("claude mcp add --scope user plancia \"{me}\" mcp"),
-        "codex": format!("[mcp_servers.plancia]\ncommand = {}\nargs = [\"mcp\"]\ntool_timeout_sec = 120\n", json!(me)),
+        "claude": format!("claude mcp add --scope user {name} \"{me}\" {tail}"),
+        "codex": format!("[mcp_servers.{name}]\ncommand = {}\nargs = {}\ntool_timeout_sec = 120\n", json!(me), json!(args)),
         "json": serde_json::to_string_pretty(&json!({
-            "mcpServers": { "plancia": { "command": me, "args": ["mcp"] } },
+            "mcpServers": { name: { "command": me, "args": args } },
         })).unwrap(),
     })
 }
@@ -102,10 +105,15 @@ fn refusal(id: &Value, reason: &str) -> Value {
         "result": { "isError": true, "content": [{ "type": "text", "text": reason }] },
     })
 }
-/// `plancia mcp`: no window, one JSON message per line. It answers even with Plancia closed, so the external program
+/// `plancia mcp [vault]`: no window, one JSON message per line. It answers even with Plancia closed, so the external program
 /// doesn't discard it at the start.
 pub fn bridge() {
-    let places = Places::of_user().unwrap_or_else(|| Places::new(PathBuf::new()));
+    let id = std::env::args().nth(2);
+    let first = Places::of_user().unwrap_or_else(|| Places::new(PathBuf::new()));
+    let Some(places) = vaults::named(&first, id.as_deref()) else {
+        eprintln!("plancia mcp: {}", tr!("Questo archivio non è più nell'elenco"));
+        std::process::exit(1)
+    };
     i18n::set(&app::language(&read_settings(&places)));
     // If the system lacks something it says why and leaves, without giving an internal error to whoever started us.
     let stop = |e: String| -> ! {
@@ -162,6 +170,16 @@ pub fn bridge() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The first vault's lines stay as they were: whoever pasted them doesn't have to do it again.
+    #[test]
+    fn lines_to_paste() {
+        let (a, b) = (setup_for("/p", ""), setup_for("/p", "0123456789ab"));
+        assert_eq!(a["claude"], "claude mcp add --scope user plancia \"/p\" mcp");
+        assert_eq!(a["codex"], "[mcp_servers.plancia]\ncommand = \"/p\"\nargs = [\"mcp\"]\ntool_timeout_sec = 120\n");
+        assert_eq!(b["claude"], "claude mcp add --scope user plancia-0123 \"/p\" mcp 0123456789ab");
+        assert!(s(&b, "codex").contains("args = [\"mcp\",\"0123456789ab\"]"));
+        assert!(s(&b, "json").contains("plancia-0123"))
+    }
     #[test]
     fn names() {
         assert_eq!(label("claude-code"), "MCP · claude-code");

@@ -4,7 +4,7 @@ use super::{Answer, Call, NOTHING, dialogs::pick};
 use crate::{
     app,
     app::{defaults, heavy, test},
-    drive, mcp, tr,
+    drive, mcp, tr, vaults,
 };
 use serde_json::{Value, json};
 use std::{
@@ -87,6 +87,39 @@ pub async fn run(call: &Call<'_>) -> Answer {
                 }
             })?;
             app.apply_lang();
+            heavy(|| vaults::share(app)).await;
+            app.push();
+            Value::Null
+        }
+        "vaultAdd" => {
+            let (name, color) = (id.to_string(), call.text(1).to_string());
+            heavy(move || vaults::open(app, &vaults::add(app, &name, &color)?)).await?;
+            app.push();
+            Value::Null
+        }
+        "vaultEdit" => {
+            let (id, name, color) = (id.to_string(), call.text(1).to_string(), call.text(2).to_string());
+            heavy(move || vaults::edit(app, &id, &name, &color)).await?;
+            app.push();
+            Value::Null
+        }
+        "vaultRemove" => {
+            let l = vaults::list(app);
+            let Some(v) = l.iter().find(|v| v["id"] == id) else { return NOTHING };
+            let name = v["name"].as_str().unwrap_or("");
+            if !app
+                .confirm(
+                    tr!("Togliere {0} dall'elenco?", name),
+                    tr!("Il file sul drive e la copia su questo PC restano. Per riaverlo aggiungi un archivio con lo stesso nome, poi ricollega il drive."),
+                    tr!("Togli"),
+                    false,
+                )
+                .await
+            {
+                return NOTHING;
+            }
+            let id = id.to_string();
+            heavy(move || vaults::remove(app, &id)).await?;
             app.push();
             Value::Null
         }
@@ -149,15 +182,19 @@ pub async fn run(call: &Call<'_>) -> Answer {
 
 /// The interface can only point to a file inside one of the drives found, never to an arbitrary path.
 pub async fn on_drive(f: String) -> Result<PathBuf, String> {
-    heavy(move || drive::find(&home()).into_iter().map(|d| d.file()).find(|x| x.to_string_lossy() == f))
-        .await
-        .ok_or_else(|| tr!("Questo drive non c'è più"))
+    heavy(move || {
+        drive::find(&home())
+            .into_iter()
+            .map(|d| vaults::on_drive(&app().places, d.file()))
+            .find(|x| x.to_string_lossy() == f)
+    })
+    .await
+    .ok_or_else(|| tr!("Questo drive non c'è più"))
 }
 
 async fn sync_to(f: String) -> Result<(), String> {
-    app().set(|o| {
-        o.insert("syncFile".into(), json!(f));
-    })?;
+    let g = f.clone();
+    heavy(move || vaults::claim(app(), &g)).await?;
     app().store.set_sync_file(&f);
     heavy(|| app().store.sync()).await;
     app().push();

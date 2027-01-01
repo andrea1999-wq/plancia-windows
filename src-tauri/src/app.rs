@@ -16,6 +16,7 @@ use crate::{
     tunnels::Tunnels,
     update::Updater,
     vault,
+    vaults::{self, Vaults},
     vpn::{self, Vpns},
     x11,
 };
@@ -43,6 +44,7 @@ type Pending = HashMap<String, (oneshot::Sender<Option<Vec<String>>>, String)>;
 pub struct App {
     pub h: AppHandle,
     pub places: Places,
+    pub vaults: Vaults,
     pub store: Store,
     settings: RwLock<Map<String, Value>>,
     asks: Mutex<Pending>,
@@ -119,6 +121,7 @@ impl App {
         let a = Self {
             h,
             places,
+            vaults: Default::default(),
             store,
             hello,
             settings: RwLock::new(set),
@@ -232,6 +235,7 @@ impl App {
             "platform": if cfg!(windows) { "win32" } else { "linux" },
             "lang": i18n::get(),
             "version": env!("CARGO_PKG_VERSION"),
+            "vaults": vaults::list(self),
             "hello": self.hello.state(),
             "autostart": autostart,
             "quiet": crate::quiet(),

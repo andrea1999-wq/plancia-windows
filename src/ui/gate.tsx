@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { LANGS, tr } from '../shared/i18n'
 import { Icon, Logo } from './icons'
 import { attempt, call, lock, useUi } from './lib'
+import { GateVaults, useVault } from './vaults'
 
 /** The drives installed on this PC, with the place of Plancia's vault and whether it is already there. */
 interface Drive {
@@ -21,6 +22,7 @@ export function useDrives() {
 export function Gate() {
   const { app } = useUi(),
     fresh = app!.status === 'nuovo',
+    vault = useVault(),
     [mode, setMode] = useState<'crea' | 'apri'>('crea'),
     [a, setA] = useState(''),
     [b, setB] = useState(''),
@@ -86,7 +88,15 @@ export function Gate() {
     <div class="gate">
       <form onSubmit={go}>
         <Logo s={56} />
-        <h1>{fresh ? tr`Benvenuto in Plancia` : tr`Plancia è bloccata`}</h1>
+        <h1>
+          {vault
+            ? fresh
+              ? tr`Nuovo archivio: ${vault.name}`
+              : tr`${vault.name} è bloccato`
+            : fresh
+              ? tr`Benvenuto in Plancia`
+              : tr`Plancia è bloccata`}
+        </h1>
         <p>
           {creating
             ? tr`Scegli la password principale. Protegge server, password e chiavi. Se la perdi non posso recuperarli.`
@@ -172,6 +182,8 @@ export function Gate() {
           </label>
         )}
       </form>
+      {/* The desktops' windows belong to this vault: from there no other is opened. */}
+      {!location.hash && <GateVaults />}
     </div>
   )
 }

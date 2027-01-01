@@ -4,6 +4,7 @@ import { getLang, LANGS, tr } from '../shared/i18n'
 import { Field, Modal } from './dialogs'
 import { useDrives } from './gate'
 import { attempt, call, getState, set, toast, useUi } from './lib'
+import { VaultSettings } from './vaults'
 
 function Updates() {
   const { app } = useUi(),
@@ -163,6 +164,7 @@ export function Settings() {
           {app!.autostart ? tr`Spegni` : tr`Accendi`}
         </button>
       </div>
+      <VaultSettings />
       <h3>{tr`Sincronizzazione`}</h3>
       <div class="set">
         <div>

@@ -2444,4 +2444,63 @@ export const TEXTS: Record<string, [string, string]> = {
     'The Headscale server must use https: with http, anyone in between can impersonate it',
     'Der Headscale-Server muss https verwenden: Mit http kann sich jemand dazwischen für ihn ausgeben',
   ],
+  Principale: ['Main', 'Haupttresor'],
+  'Archivio {0}': ['Vault {0}', 'Tresor {0}'],
+  Archivi: ['Vaults', 'Tresore'],
+  'Altri archivi': ['Other vaults', 'Andere Tresore'],
+  'già aperto': ['already open', 'schon offen'],
+  'Archivio di questa finestra': ['The vault of this window', 'Tresor dieses Fensters'],
+  'Questa finestra': ['This window', 'Dieses Fenster'],
+  "Aperto in un'altra finestra": ['Open in another window', 'In einem anderen Fenster offen'],
+  'Un altro archivio': ['Another vault', 'Weiterer Tresor'],
+  'Per esempio Lavoro e Privato. Ognuno ha la sua password, la sua finestra e il suo file sul drive: restano separati e possono stare aperti insieme.':
+    [
+      'For example Work and Private. Each has its own password, its own window and its own file on the drive: they stay separate and can be open together.',
+      'Zum Beispiel Arbeit und Privat. Jeder hat sein eigenes Passwort, sein eigenes Fenster und seine eigene Datei im Cloudspeicher: Sie bleiben getrennt und können gleichzeitig offen sein.',
+    ],
+  'Modifica archivio': ['Edit vault', 'Tresor bearbeiten'],
+  'Nuovo archivio': ['New vault', 'Neuer Tresor'],
+  'Nuovo archivio: {0}': ['New vault: {0}', 'Neuer Tresor: {0}'],
+  '{0} è bloccato': ['{0} is locked', '{0} ist gesperrt'],
+  'Aggiungi e apri': ['Add and open', 'Hinzufügen und öffnen'],
+  "Togli dall'elenco": ['Remove from the list', 'Aus der Liste nehmen'],
+  'es. Lavoro, Privato': ['e.g. Work, Private', 'z. B. Arbeit, Privat'],
+  'Nome e colore si leggono anche con Plancia bloccata. Restano su questo PC.': [
+    'Name and colour can be read even with Plancia locked. They stay on this PC.',
+    'Name und Farbe sind auch bei gesperrtem Plancia zu sehen. Sie bleiben auf diesem PC.',
+  ],
+  "Si apre una finestra nuova: lì scegli se creare l'archivio o aprire il file di uno che hai già.": [
+    'A new window opens: there you choose whether to create the vault or open the file of one you already have.',
+    'Ein neues Fenster geht auf: Dort legst du den Tresor an oder öffnest die Datei eines vorhandenen.',
+  ],
+  "Questo archivio non è più nell'elenco": [
+    'This vault is no longer on the list',
+    'Dieser Tresor steht nicht mehr in der Liste',
+  ],
+  "Scrivi un nome per l'archivio, fino a 40 caratteri": [
+    'Type a name for the vault, up to 40 characters',
+    'Gib einen Namen für den Tresor ein, höchstens 40 Zeichen',
+  ],
+  "C'è già un archivio che si chiama così": [
+    'There is already a vault with this name',
+    'Es gibt schon einen Tresor mit diesem Namen',
+  ],
+  'Prima chiudi questo archivio': ['Close this vault first', 'Schließe zuerst diesen Tresor'],
+  'Prima chiudi gli altri archivi aperti: {0}': [
+    'Close the other open vaults first: {0}',
+    'Schließe zuerst die anderen offenen Tresore: {0}',
+  ],
+  'Questo file è già dell\'archivio "{0}": due archivi nello stesso file si mescolerebbero': [
+    'This file already belongs to the vault "{0}": two vaults in the same file would mix',
+    'Diese Datei gehört schon zum Tresor „{0}“: Zwei Tresore in derselben Datei würden sich vermischen',
+  ],
+  "Togliere {0} dall'elenco?": ['Remove {0} from the list?', '{0} aus der Liste nehmen?'],
+  'Il file sul drive e la copia su questo PC restano. Per riaverlo aggiungi un archivio con lo stesso nome, poi ricollega il drive.':
+    [
+      'The file on the drive and the copy on this PC stay. To get it back, add a vault with the same name, then connect the drive again.',
+      'Die Datei im Cloudspeicher und die Kopie auf diesem PC bleiben. Um ihn zurückzuholen, füge einen Tresor mit demselben Namen hinzu und verbinde den Cloudspeicher neu.',
+    ],
+  Chiuso: ['Closed', 'Geschlossen'],
+  Mostra: ['Show', 'Anzeigen'],
+  Aggiungi: ['Add', 'Hinzufügen'],
 }

@@ -32,6 +32,7 @@ mod term;
 mod trace;
 mod tunnels;
 mod update;
+mod vaults;
 mod vpn;
 mod x11;
 use app::{App, heavy, invalid, test};
@@ -96,7 +97,7 @@ async fn call(window: WebviewWindow, method: String, args: Vec<Value>) -> Value 
 /// hand.
 fn bring(places: &Places) {
     let to = places.vault_file();
-    if to.exists() || test("PLANCIA_DATA").is_some() {
+    if !places.id().is_empty() || to.exists() || test("PLANCIA_DATA").is_some() {
         return;
     }
     let Some(base) = places.program_dir().parent() else { return };
@@ -111,7 +112,7 @@ fn bring(places: &Places) {
 /// Started together with the PC: it stays minimised and doesn't ask for Windows Hello until it is opened.
 const QUIET: &str = "--avvio";
 pub fn quiet() -> bool {
-    std::env::args().nth(1).as_deref() == Some(QUIET)
+    std::env::args().any(|a| a == QUIET)
 }
 /// The window shows only Plancia's interface: a link dragged over it or an external page never open in here, where
 /// commands could be given.
@@ -141,7 +142,7 @@ fn no_dumps() {
 /// The main window. Closing it asks first, if something is still open.
 fn open_window(t: &tauri::App) -> tauri::Result<()> {
     let w = WebviewWindowBuilder::new(t, "main", WebviewUrl::App("index.html".into()))
-        .title("Plancia")
+        .title(vaults::title(app()))
         .inner_size(1440., 900.)
         .min_inner_size(820., 520.)
         .disable_drag_drop_handler()
@@ -229,6 +230,15 @@ fn background_work() {
             }
         }
     });
+    // Names, colours and common settings changed in another vault's window, and which ones are open.
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(vaults::pause()).await;
+            if heavy(|| vaults::refresh(app())).await {
+                app().push()
+            }
+        }
+    });
     tauri::async_runtime::spawn(async move {
         let mut stuck = false;
         loop {
@@ -279,6 +289,11 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         return mcp::bridge();
     }
+    let places = Places::of_user().map(|p| vaults::chosen(&p, std::env::args().skip(1)));
+    let mut context = tauri::generate_context!();
+    if let Some(p) = &places {
+        context.config_mut().identifier = p.identifier()
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|h, _, _| {
             if let Some(w) = h.get_webview_window("main") {
@@ -291,11 +306,12 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![call, piece, screen])
         .setup(|t| {
-            let places = Places::of_user().ok_or(tauri::Error::UnknownPath)?;
+            let places = places.ok_or(tauri::Error::UnknownPath)?;
             places.create()?;
             trace::start(&places);
             bring(&places);
             let _ = APP.set(App::new(t.handle().clone(), places)?);
+            vaults::begin(app());
             open_window(t)?;
             tauri::async_runtime::spawn(async {
                 if heavy(|| app().hello.look()).await {
@@ -312,7 +328,7 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Plancia non si avvia")
         // Once the last window is closed Tauri would leave at once: first `quit` finishes turning off the VPNs.
         .run(|_, e| {

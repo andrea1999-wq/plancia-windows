@@ -15,7 +15,7 @@ mod terminals;
 use crate::{
     app,
     app::{heavy, invalid, test},
-    audit, drive, store, term, tr, trace, tunnels,
+    audit, drive, store, term, tr, trace, tunnels, vaults,
 };
 use dialogs::{pick, save_as};
 use program::{home, on_drive};
@@ -124,7 +124,13 @@ async fn locked(call: &Call<'_>) -> Answer {
                 settings.insert("lang".into(), json!(language));
             })?;
             app.apply_lang();
+            heavy(|| vaults::share(app)).await;
             app.push();
+            Value::Null
+        }
+        "vaultOpen" => {
+            let id = call.text(0).to_string();
+            heavy(move || vaults::open(app, &id)).await?;
             Value::Null
         }
         // How much text of a terminal has been drawn since the last time.
@@ -153,7 +159,7 @@ async fn locked(call: &Call<'_>) -> Answer {
                 drive::find(&home())
                     .into_iter()
                     .map(|d| {
-                        let f = d.file();
+                        let f = vaults::on_drive(&app.places, d.file());
                         json!({ "name": d.name, "file": f.to_string_lossy(), "here": f.is_file() })
                     })
                     .collect::<Vec<_>>()
@@ -173,12 +179,11 @@ async fn locked(call: &Call<'_>) -> Answer {
                 Some(on_drive(call.text(1).to_string()).await?)
             };
             let Some(f) = f else { return NOTHING };
+            vaults::free(&app.places, &f)?;
             let g = f.to_string_lossy().into_owned();
             let password = call.text(0).to_string();
             heavy(move || app.store.adopt(&f, &password)).await?;
-            app.set(|o| {
-                o.insert("syncFile".into(), json!(g));
-            })?;
+            vaults::claim(app, &g)?;
             app.store.set_sync_file(&g);
             opened().await?
         }

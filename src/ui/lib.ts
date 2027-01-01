@@ -12,6 +12,7 @@ import type {
   Settings,
   Snippet,
   UpdateState,
+  VaultEntry,
 } from '../shared/types'
 import { kindOf, target } from './kinds'
 import { folderColor } from '../shared/colors'
@@ -26,6 +27,7 @@ export interface AppState {
   /** Unlocking with Windows Hello: "no" = it isn't there. */ hello?: 'no' | 'spento' | 'acceso' | 'scaduto'
   /** Starts together with the PC. */ autostart: boolean
   /** This time it started together with the PC, minimised. */ quiet: boolean
+  /** The vaults of this PC, this one included. */ vaults: VaultEntry[]
   groups: string[]
   /** Colour of the groups that have one. */ colors: Record<string, string>
   version: string
@@ -135,6 +137,7 @@ export const ui = {
     | { type: 'tunnels' }
     | { type: 'vpn' }
     | { type: 'hostca' }
+    | { type: 'vault'; vault?: VaultEntry }
     | { type: 'snippets'; tabId?: string }
     | { type: 'multi'; command?: string }
     | { type: 'file'; tabId: string; path: string; text: string; mtime: number },

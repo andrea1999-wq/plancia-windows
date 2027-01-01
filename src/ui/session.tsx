@@ -558,6 +558,24 @@ const hueName = (c: string) =>
       rosa: tr`Rosa`,
     }) as Record<string, string>
   )[c]
+/** The colours to choose from. `above`: the one it has without choosing. */
+export function Hues({ value, above, onPick }: { value: string; above?: string; onPick: (c: string) => void }) {
+  return (
+    <div class="hues" role="radiogroup" aria-label={tr`Colore`}>
+      {['', ...Object.keys(COLORS)].map(c => (
+        <button
+          type="button"
+          role="radio"
+          aria-checked={value === c}
+          title={c ? hueName(c) : above ? tr`Come il gruppo che lo contiene` : tr`Nessuno`}
+          class={c ? '' : 'none'}
+          style={tinted(c ? COLORS[c as ColorName] : above)}
+          onClick={() => onPick(c)}
+        />
+      ))}
+    </div>
+  )
+}
 export function GroupEditor({ path, parent = '' }: { path: string; parent?: string }) {
   const { app } = useUi(),
     up = (p: string) => p.split('/').slice(0, -1).join('/'),
@@ -614,19 +632,7 @@ export function GroupEditor({ path, parent = '' }: { path: string; parent?: stri
       </Field>
       <div class="field">
         <span>{tr`Colore`}</span>
-        <div class="hues" role="radiogroup" aria-label={tr`Colore`}>
-          {['', ...Object.keys(COLORS)].map(c => (
-            <button
-              type="button"
-              role="radio"
-              aria-checked={color === c}
-              title={c ? hueName(c) : above ? tr`Come il gruppo che lo contiene` : tr`Nessuno`}
-              class={c ? '' : 'none'}
-              style={tinted(c ? COLORS[c as ColorName] : above)}
-              onClick={() => setColor(c)}
-            />
-          ))}
-        </div>
+        <Hues value={color} above={above} onPick={setColor} />
         <small>{tr`Si vede nell'elenco, sulle schede e nelle finestre dei suoi server`}</small>
       </div>
       {err && <p class="err">{err}</p>}
