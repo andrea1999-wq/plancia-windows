@@ -147,8 +147,8 @@ pub struct Client {
     _alive: watch::Sender<()>,
 }
 impl Client {
-    /// Once accepted through a CA, that is what counts for this server. The fingerprint isn't saved, and an earlier one
-    /// stays: versions without CAs may see another key of the same server and would raise a false alarm.
+    /// Once accepted through a CA, that is what counts for this server. The fingerprint isn't saved: versions without CAs
+    /// may see another key of the same server and would raise a false alarm.
     async fn trust_ca(&self, fp: &str) -> bool {
         let (app, x) = (self.app, &self.x);
         // Two customers can have certificates from the same CA: if this is a server saved elsewhere, the question is the
@@ -174,6 +174,8 @@ impl Client {
             if app.ask(&self.win, q).await.is_none() {
                 return false;
             }
+            // Perhaps the key was changed because someone had stolen it.
+            ident::forget(app, x, &old);
         }
         ident::set_level(app, x, "ca");
         true

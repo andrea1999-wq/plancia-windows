@@ -76,6 +76,17 @@ pub fn set_level(app: &App, x: &Value, l: &str) {
 pub fn known(app: &App, x: &Value) -> Option<String> {
     find(&app.store.items("session"), saved_fingerprints(app), x)
 }
+/// The user let a CA take the place of this fingerprint: from now on that key raises the alarm again, here and in the
+/// sessions that share it.
+pub fn forget(app: &App, x: &Value, fp: &str) {
+    let (all, saved) = (app.store.items("session"), saved_fingerprints(app));
+    let shared = same_address(&all, x).filter(|y| together(x, y)).map(own_id);
+    for id in shared.chain([own_id(x), old_id(x)]) {
+        if saved(&id).as_deref() == Some(fp) {
+            let _ = app.remove(&id);
+        }
+    }
+}
 pub fn twin(app: &App, x: &Value, fp: &str) -> Option<String> {
     server_with_same_identity(&app.store.items("session"), saved_fingerprints(app), x, fp)
 }

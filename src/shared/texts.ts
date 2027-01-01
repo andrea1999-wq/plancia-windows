@@ -1327,6 +1327,22 @@ export const TEXTS: Record<string, [string, string]> = {
     'The certificate of {0} is not valid: {1}',
     'Das Zertifikat von {0} ist ungültig: {1}',
   ],
+  // On the phone.
+  'Il certificato "{0}" vale solo dal {1}: controlla data e ora': [
+    'The certificate "{0}" is only valid from {1}: check the date and time',
+    'Das Zertifikat "{0}" gilt erst ab {1}: Prüfe Datum und Uhrzeit',
+  ],
+  "Il certificato è di un'altra chiave": [
+    'The certificate belongs to another key',
+    'Das Zertifikat gehört zu einem anderen Schlüssel',
+  ],
+  "Il file -cert.pub firmato dalla tua CA. Plancia ne tiene una copia nell'archivio: quando scade, scegli quello nuovo.":
+    [
+      'The -cert.pub file signed by your CA. Plancia keeps a copy in the vault: when it expires, choose the new one.',
+      'Die von deiner CA signierte Datei -cert.pub. Plancia behält eine Kopie im Tresor: Wenn sie abläuft, wähle die neue aus.',
+    ],
+  'Vale fino al {0}, per: {1}': ['Valid until {0}, for: {1}', 'Gültig bis {0}, für: {1}'],
+  'Vale per: {0}': ['Valid for: {0}', 'Gültig für: {0}'],
   'Esiste già un archivio su questo PC': [
     'A vault already exists on this PC',
     'Auf diesem PC gibt es schon einen Tresor',
