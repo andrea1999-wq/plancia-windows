@@ -1015,6 +1015,26 @@ const STEPCA = process.env.STEPCA
       ok('server spento: nessuna domanda sul certificato')
       assert.match((await says('step solo-questo', [good]))[0], asks)
       ok('bloccata, Plancia dimentica la chiave del provisioner')
+      // Saved in the vault: no more questions, not even after a lock, and the interface doesn't see it.
+      const keep = async password => {
+        await val('stepCaSave', { ...ca, id: keyId, provisioner: 'fisso', name: '', password })
+        await val('lock')
+        await val('unlock', 'password-di-prova')
+      }
+      await keep(good)
+      assert.deepEqual(await says('step solo-questo'), [''])
+      await keep()
+      assert.deepEqual(await says('step solo-questo'), [''])
+      const state = await val('state')
+      assert.equal(state.keys.find(k => k.id === keyId).hasPassword, true)
+      assert(!JSON.stringify(state).includes(good))
+      await keep('vecchia')
+      assert.match((await says('step solo-questo', [good]))[0], /La password salvata non va più bene/)
+      await keep('')
+      l = await says('step solo-questo', [good])
+      assert.match(l[0], asks)
+      assert.doesNotMatch(l[0], /salvata/)
+      ok('password del provisioner salvata: nessuna domanda; se non vale più lo dice')
     })
     await part('x11', async () => {
       fs.writeFileSync(

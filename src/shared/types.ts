@@ -66,6 +66,8 @@ export interface SshKey extends Base {
   certificate?: string
   /** No certificate of its own: Plancia asks this step-ca for short-lived ones. The key was made for this only. */
   stepCa?: StepCa
+  /** Of the step-ca provisioner. Missing = it is asked once until Plancia locks. */
+  password?: string
 }
 export interface StepCa {
   url: string
@@ -164,6 +166,8 @@ export interface PublicKey {
   name: string
   certificate: boolean
   stepCa?: StepCa | null
+  /** Of the step-ca provisioner. */
+  hasPassword: boolean
 }
 
 export interface TunnelState {

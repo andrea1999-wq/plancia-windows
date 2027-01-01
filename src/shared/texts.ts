@@ -1390,6 +1390,18 @@ export const TEXTS: Record<string, [string, string]> = {
     'The certificate is not enough: the server wants more. Do not type the password of the provisioner here.',
     'Das Zertifikat reicht nicht: Der Server verlangt noch etwas. Gib hier nicht das Passwort des Provisioners ein.',
   ],
+  'Password del provisioner (facoltativa)': [
+    'Password of the provisioner (optional)',
+    'Passwort des Provisioners (optional)',
+  ],
+  "Se la scrivi, resta nell'archivio. Vuota = te la chiede una volta, finché Plancia non si blocca.": [
+    'If you enter it, it stays in the vault. Empty = asks once, until Plancia locks.',
+    'Wenn du es eingibst, bleibt es im Tresor. Leer = wird einmal abgefragt, bis Plancia sperrt.',
+  ],
+  'La password salvata non va più bene: cambiala nella sessione, in "Altre opzioni".': [
+    'The saved password no longer works: change it in the session, under "More options".',
+    'Das gespeicherte Passwort stimmt nicht mehr: Ändere es in der Sitzung unter "Weitere Optionen".',
+  ],
   'Password sbagliata: riprova.': ['Wrong password: try again.', 'Falsches Passwort: Versuche es noch einmal.'],
   'La password del provisioner {0} è sbagliata': [
     'The password of the provisioner {0} is wrong',

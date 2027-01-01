@@ -19,24 +19,35 @@ export function StepCaEditor({
   vpnId?: string
   done: (id?: string | null) => void
 }) {
-  const [f, setF] = useState({ name: ca?.name ?? '', url: '', fingerprint: '', provisioner: '', ...ca?.stepCa }),
+  const [f, setF] = useState({
+      name: ca?.name ?? '',
+      url: '',
+      fingerprint: '',
+      provisioner: '',
+      // Missing = the saved one stays.
+      password: undefined as string | undefined,
+      ...ca?.stepCa,
+    }),
     [list, setList] = useState<Provisioner[] | null>(null),
     [busy, setBusy] = useState(false),
     [err, setErr] = useState(''),
-    txt = (k: 'name' | 'url' | 'fingerprint') => ({
-      value: f[k],
+    saved = ca?.hasPassword && f.password === undefined,
+    byPassword = list?.find(p => p.name === f.provisioner)?.type === 'JWK',
+    txt = (k: 'name' | 'url' | 'fingerprint' | 'password') => ({
+      value: f[k] ?? '',
       onInput: (e: any) => {
         setF({ ...f, [k]: e.currentTarget.value })
         // Another address may have other provisioners.
-        if (k !== 'name') setList(null)
+        if (k === 'url' || k === 'fingerprint') setList(null)
       },
     })
   const next = async () => {
     setBusy(true)
     setErr('')
     try {
-      if (list) return done(await call<string>('stepCaSave', { ...f, id: ca?.id }))
-      const l = await call<Provisioner[]>('stepCaList', { ...f, vpnId })
+      if (list)
+        return done(await call<string>('stepCaSave', { ...f, password: byPassword ? f.password : '', id: ca?.id }))
+      const l = await call<Provisioner[]>('stepCaList', { url: f.url, fingerprint: f.fingerprint, vpnId })
       setList(l)
       if (!l.some(p => p.name === f.provisioner)) setF({ ...f, provisioner: l[0].name })
     } catch (e: any) {
@@ -94,6 +105,21 @@ export function StepCaEditor({
               ))}
             </select>
           </Field>
+          {byPassword && (
+            <Field
+              label={tr`Password del provisioner (facoltativa)`}
+              hint={
+                saved
+                  ? tr`Già salvata. Scrivi per cambiarla.`
+                  : tr`Se la scrivi, resta nell'archivio. Vuota = te la chiede una volta, finché Plancia non si blocca.`
+              }
+            >
+              <div class="inline">
+                <input type="password" placeholder={saved ? '••••••••' : ''} {...txt('password')} />
+                {saved && <button class="btn" onClick={() => setF({ ...f, password: '' })}>{tr`Dimentica`}</button>}
+              </div>
+            </Field>
+          )}
           <Field label={tr`Nome`}>
             <input placeholder={f.provisioner} {...txt('name')} />
           </Field>

@@ -349,14 +349,32 @@ fn root(pem: &str, fp: &str) -> Option<reqwest::Certificate> {
 fn unusable(provisioner: &str) -> String {
     tr!("Plancia non sa usare la chiave del provisioner {0}", provisioner)
 }
-/// The provisioner's key. The password is asked once until Plancia locks, and checked here: it never leaves this PC.
+/// The provisioner's key. The password comes from the vault, if the user saved it there, or is asked once until Plancia
+/// locks. It is checked here: the CA never gets it.
 async fn opened(app: &'static App, win: &str, k: &Value, p: &Value, who: &str) -> E<Zeroizing<String>> {
     let (name, jwe) = (s(p, "name"), s(p, "encryptedKey"));
     let known = |g: &mut Got| g.jwk.as_ref().filter(|j| j.0 == jwe).map(|j| j.1.clone());
     if let Some(j) = app.stepca.with(k, known) {
         return Ok(j);
     }
+    let open = async |password: Zeroizing<String>| {
+        let e = jwe.to_string();
+        let key = heavy(move || open_key(&e, &password)).await.map_err(|e| {
+            trace::note("step-ca", e);
+            unusable(name)
+        })?;
+        if let Some(j) = &key {
+            app.stepca.keep(app, k, |g| g.jwk = Some((jwe.into(), j.clone())))
+        }
+        Ok::<_, String>(key)
+    };
     let mut wrong = String::new();
+    if let Some(saved) = k["password"].as_str() {
+        if let Some(j) = open(Zeroizing::new(saved.into())).await? {
+            return Ok(j);
+        }
+        wrong = tr!("La password salvata non va più bene: cambiala nella sessione, in \"Altre opzioni\".") + "\n\n"
+    }
     for _ in 0..3 {
         let note = tr!("Serve per il certificato SSH. Resta su questo PC e Plancia la dimentica quando si blocca.");
         let q = Q {
@@ -367,13 +385,7 @@ async fn opened(app: &'static App, win: &str, k: &Value, p: &Value, who: &str) -
             ..Q::default()
         };
         let password = app.ask(win, q).await.and_then(|a| a.into_iter().next()).ok_or_else(|| tr!("Annullato"))?;
-        let (e, password) = (jwe.to_string(), Zeroizing::new(password));
-        let key = heavy(move || open_key(&e, &password)).await.map_err(|e| {
-            trace::note("step-ca", e);
-            unusable(name)
-        })?;
-        if let Some(j) = key {
-            app.stepca.keep(app, k, |g| g.jwk = Some((jwe.into(), j.clone())));
+        if let Some(j) = open(Zeroizing::new(password)).await? {
             return Ok(j);
         }
         wrong = tr!("Password sbagliata: riprova.") + "\n\n"

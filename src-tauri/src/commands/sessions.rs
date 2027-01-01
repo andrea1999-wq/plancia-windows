@@ -333,12 +333,7 @@ fn session_save(v: &Value) -> R {
     let name = text(&v["name"], 500)?;
     let opt = |t: String| if t.is_empty() { Value::Null } else { json!(t) };
     let flag = |on: bool| if on { json!(true) } else { Value::Null };
-    let password = match &v["password"] {
-        Value::Null => old.as_ref().map_or(Value::Null, |o| o["password"].clone()),
-        Value::String(p) if p.is_empty() => Value::Null,
-        Value::String(p) if p.chars().count() <= 500 => json!(p),
-        _ => return Err(invalid()),
-    };
+    let password = new_password(v, old.as_ref())?;
     let mac = match text(&v["mac"], 40)? {
         t if t.is_empty() => Value::Null,
         t => json!(exec::mac_text(
@@ -419,6 +414,16 @@ async fn host_ca_save(v: &Value) -> R {
     Ok(id)
 }
 
+/// What to save as the password: missing = the one there is, empty = none.
+fn new_password(v: &Value, old: Option<&Value>) -> R {
+    Ok(match &v["password"] {
+        Value::Null => old.map_or(Value::Null, |o| o["password"].clone()),
+        Value::String(p) if p.is_empty() => Value::Null,
+        Value::String(p) if p.chars().count() <= 500 => json!(p),
+        _ => return Err(invalid()),
+    })
+}
+
 /// A key that takes its certificates from a step-ca. The key itself is made here and is worth nothing without them:
 /// older versions try it and are refused.
 fn step_ca_save(v: &Value) -> R {
@@ -436,13 +441,14 @@ fn step_ca_save(v: &Value) -> R {
     };
     n["updatedAt"] = json!(0);
     n["name"] = json!(if name.is_empty() { &provisioner } else { &name });
+    n["password"] = new_password(v, Some(&n))?;
     n["stepCa"] = json!({
         "url": stepca::clean_url(&text(&v["url"], 500)?)?,
         "fingerprint": stepca::clean_fingerprint(&text(&v["fingerprint"], 500)?)?,
         "provisioner": provisioner,
     });
     let id = n["id"].clone();
-    app().put(vec![n])?;
+    app().put(vec![clean(n)])?;
     Ok(id)
 }
 

@@ -240,8 +240,8 @@ impl App {
             "keys": l("key")
                 .iter()
                 .map(|k| {
-                    let c = k["certificate"].is_string();
-                    json!({ "id": k["id"], "name": k["name"], "certificate": c, "stepCa": k["stepCa"] })
+                    let (c, p) = (k["certificate"].is_string(), k["password"].is_string());
+                    json!({ "id": k["id"], "name": k["name"], "certificate": c, "stepCa": k["stepCa"], "hasPassword": p })
                 })
                 .collect::<Vec<_>>(),
             "hostCas": l("hostca"),
