@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 use tauri::Manager;
@@ -50,11 +50,41 @@ struct Book {
     #[serde(flatten)]
     more: Map<String, Value>,
 }
+/// This vault is ours as long as the program runs: the others notice, and whoever cleans up at the start knows that
+/// nobody else is at work in the folder. To be taken before anything in it is touched.
+pub struct Hold {
+    file: PathBuf,
+    lock: Mutex<Option<File>>,
+}
+impl Hold {
+    pub fn take(p: &Places) -> Arc<Self> {
+        let me = Self { file: p.in_use(), lock: Mutex::default() };
+        // Another Plancia may be looking right now, or be about to end: it takes a moment.
+        for _ in 0..20 {
+            if me.mine() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50))
+        }
+        Arc::new(me)
+    }
+    /// False = the same vault is open in another Plancia, which happens only without the desktop's message bus. Whoever
+    /// was there may have ended since: it is tried again.
+    pub fn mine(&self) -> bool {
+        let mut lock = self.lock.lock().unwrap();
+        if lock.is_none() {
+            let Ok(f) = File::options().create(true).truncate(false).write(true).open(&self.file) else { return false };
+            // Some network disks know no locks: there nobody can be recognised.
+            if !matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock)) {
+                *lock = Some(f)
+            }
+        }
+        lock.is_some()
+    }
+}
 /// What this Plancia knows about the others.
 #[derive(Default)]
 pub struct Vaults {
-    /** Kept open and locked as long as this vault is in use: that is how the others notice. */
-    held: Mutex<Option<File>>,
     seen: Mutex<(Option<SystemTime>, Vec<Value>)>,
 }
 
@@ -164,18 +194,8 @@ fn in_use(p: &Places) -> bool {
     let Ok(f) = File::options().write(true).open(p.in_use()) else { return false };
     matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock))
 }
-/// To be called at the start: this vault is in use, and it is the last one.
+/// To be called at the start: this vault is the last one used.
 pub fn begin(app: &App) {
-    if let Ok(f) = File::options().create(true).truncate(false).write(true).open(app.places.in_use()) {
-        // Another Plancia may be looking right now: it takes a moment.
-        for _ in 0..20 {
-            if f.try_lock().is_ok() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20))
-        }
-        *app.vaults.held.lock().unwrap() = Some(f)
-    }
     last(app);
     refresh(app);
 }
@@ -533,12 +553,16 @@ mod tests {
     fn open_elsewhere() {
         let p = here();
         assert!(!in_use(&p));
-        let f = File::options().create(true).truncate(false).write(true).open(p.in_use()).unwrap();
-        assert!(!in_use(&p));
-        f.try_lock().unwrap();
-        assert!(in_use(&p));
-        drop(f);
-        assert!(!in_use(&p));
+        let a = Hold::take(&p);
+        assert!(in_use(&p) && a.mine());
+        // The second one waits a second, then knows that it isn't alone, until the first ends.
+        let b = Hold::take(&p);
+        assert!(!b.mine() && a.mine());
+        drop(a);
+        assert!(!in_use(&p) && b.mine() && in_use(&p));
+        drop(b);
+        // The file stays, and says nothing by itself.
+        assert!(p.in_use().exists() && !in_use(&p));
         fs::remove_dir_all(p.program_dir()).unwrap()
     }
     /// Two at once: nobody's change gets lost.

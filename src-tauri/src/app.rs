@@ -16,7 +16,7 @@ use crate::{
     tunnels::Tunnels,
     update::Updater,
     vault,
-    vaults::{self, Vaults},
+    vaults::{self, Hold, Vaults},
     vpn::{self, Vpns},
     x11,
 };
@@ -44,6 +44,8 @@ type Pending = HashMap<String, (oneshot::Sender<Option<Vec<String>>>, String)>;
 pub struct App {
     pub h: AppHandle,
     pub places: Places,
+    /** Before everything else that lives in the folder of the vault, and until the end of the program. */
+    pub hold: Arc<Hold>,
     pub vaults: Vaults,
     pub store: Store,
     settings: RwLock<Map<String, Value>>,
@@ -107,7 +109,10 @@ impl Drop for Asked<'_> {
 }
 impl App {
     pub fn new(h: AppHandle, places: Places) -> Result<Self, String> {
-        vpn::clean(places.vault_dir());
+        let hold = Hold::take(&places);
+        if hold.mine() {
+            vpn::clean(places.vault_dir())
+        }
         let audit = Audit::new(&places);
         let store = Store::new(places.vault_dir()).map_err(|e| e.to_string())?;
         let mut set = defaults();
@@ -121,6 +126,7 @@ impl App {
         let a = Self {
             h,
             places,
+            hold,
             vaults: Default::default(),
             store,
             hello,

@@ -38,8 +38,16 @@ impl Places {
         if self.id.is_empty() { ID.into() } else { format!("{ID}.v{}", self.id) }
     }
     pub fn create(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.program)?;
-        std::fs::create_dir_all(&self.vault)
+        for d in [&self.program, &self.vault] {
+            std::fs::create_dir_all(d)?;
+            // The names of servers and files are nobody else's business. On Windows the folder is the user's already.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        Ok(())
     }
 
     // ---------- the program ----------
@@ -185,6 +193,15 @@ mod tests {
         p.create().unwrap();
         crate::store::Store::new(p.vault_dir()).unwrap().create("cavallo blu tranquillo").unwrap();
         assert!(p.vault_file().is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let q = p.beside("0a");
+            q.create().unwrap();
+            for d in [q.program_dir(), q.vault_dir()] {
+                assert_eq!(std::fs::metadata(d).unwrap().permissions().mode() & 0o777, 0o700)
+            }
+        }
         std::fs::remove_dir_all(d).unwrap()
     }
 }
