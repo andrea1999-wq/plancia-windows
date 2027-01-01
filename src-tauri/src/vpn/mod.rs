@@ -4,7 +4,6 @@ mod headscale;
 mod openvpn;
 mod wireguard;
 
-pub use headscale::mesh_dir;
 pub use openvpn::program;
 
 use crate::{
@@ -333,12 +332,12 @@ impl Drop for Temp {
     }
 }
 fn write_temp(app: &App, text: &str) -> Result<Temp, String> {
-    let t = Temp(app.dir.join(format!("vpn-{}.conf", vault::hex::<6>()?)));
+    let t = Temp(app.places.vpn_conf(&vault::hex::<6>()?));
     crate::store::write_private(&t.0, text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(t)
 }
 fn note(app: &App, pid: u32) -> Temp {
-    let t = Temp(app.dir.join(format!("vpn-{pid}.pid")));
+    let t = Temp(app.places.vpn_pid(pid));
     let _ = std::fs::write(&t.0, "");
     t
 }

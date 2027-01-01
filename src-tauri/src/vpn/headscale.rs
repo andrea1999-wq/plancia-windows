@@ -41,13 +41,6 @@ fn mesh_program() -> PathBuf {
     use tauri::Manager;
     crate::app().h.path().resource_dir().unwrap_or_default().join(n)
 }
-/// Folder with this device's identity, encrypted. Each PC has its own: it isn't synced.
-pub fn mesh_dir(app: &App, id: &str) -> PathBuf {
-    app.dir.join(format!(
-        "headscale-{}",
-        id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect::<String>()
-    ))
-}
 fn device() -> String {
     std::env::var("COMPUTERNAME")
         .ok()
@@ -68,7 +61,7 @@ pub async fn headscale(app: &'static App, id: &str, v: &Value, slot: &Arc<Slot>,
     let (pid, alive) = (kid.id().map(|i| note(app, i)), Alive::new(app, false));
     let mut life = kid.stdin.take().unwrap();
     let mut out = tokio::io::BufReader::new(kid.stdout.take().unwrap()).lines();
-    life.write_all(format!("token={token}\ndir={}\n{conf}\n", mesh_dir(app, id).display()).as_bytes())
+    life.write_all(format!("token={token}\ndir={}\n{conf}\n", app.places.headscale(id).display()).as_bytes())
         .await
         .map_err(|_| tr!("non parte"))?;
     let mut end = Instant::now() + Duration::from_secs(45);

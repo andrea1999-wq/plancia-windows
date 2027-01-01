@@ -91,7 +91,7 @@ async fn browser(app: &'static App, x: &Value) -> Result<(), String> {
     }
     let (exe, firefox) =
         browsers().ok_or_else(|| tr!("Per passare da un ponte o da una VPN serve Chrome, Edge, Chromium o Firefox"))?;
-    let dir = app.dir.join("browser").join(&id);
+    let dir = app.places.browser(&id);
     let no = |e: std::io::Error| tr!("Il browser non si apre: {0}", e);
     let old = RUNNING.lock().unwrap().get_or_insert_default().get(&id).copied();
     if let Some(p) = old {

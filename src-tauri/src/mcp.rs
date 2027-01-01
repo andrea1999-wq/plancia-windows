@@ -6,19 +6,16 @@ use crate::{
     ai,
     app::{self, App},
     i18n,
+    places::Places,
     risk::hidden,
     ssh::s,
     store::write_atomic,
     vault,
 };
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-const FILE: &str = "mcp.json";
 pub const NAME: &str = "MCP";
 #[derive(Clone, Copy)]
 pub struct Permissions {
@@ -36,16 +33,13 @@ impl Permissions {
         json!({ "list": self.list, "terminal": self.terminal, "status": self.status })
     }
 }
-fn read_settings(dir: &Path) -> Value {
-    std::fs::read_to_string(dir.join("impostazioni.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+fn read_settings(places: &Places) -> Value {
+    std::fs::read_to_string(places.settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 /// Turns on or off according to the settings.
 pub async fn apply(app: &'static App) -> Result<(), String> {
     ai::forget(app, NAME);
-    let f = app.dir.join(FILE);
+    let f = app.places.mcp();
     let _ = std::fs::remove_file(&f);
     if app.settings()["mcp"] != true {
         return Ok(());
@@ -57,7 +51,7 @@ pub async fn apply(app: &'static App) -> Result<(), String> {
     Ok(())
 }
 pub fn stop(app: &App) {
-    let _ = std::fs::remove_file(app.dir.join(FILE));
+    let _ = std::fs::remove_file(app.places.mcp());
 }
 /// The program declares its own name: it only serves to recognise it in the proposals and in the log.
 pub fn label(given: &str) -> String {
@@ -82,9 +76,9 @@ pub fn setup() -> Value {
     })
 }
 
-async fn forward(dir: &Path, http: &reqwest::Client, name: &str, m: &Value) -> Option<Value> {
+async fn forward(places: &Places, http: &reqwest::Client, name: &str, m: &Value) -> Option<Value> {
     // Read again every time: if Plancia is reopened, port and token change.
-    let c: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(FILE)).ok()?).ok()?;
+    let c: Value = serde_json::from_str(&std::fs::read_to_string(places.mcp()).ok()?).ok()?;
     let r = http
         .post(format!("http://127.0.0.1:{}/mcp", c["port"].as_u64()?))
         .bearer_auth(s(&c, "token"))
@@ -111,11 +105,8 @@ fn refusal(id: &Value, reason: &str) -> Value {
 /// `plancia mcp`: no window, one JSON message per line. It answers even with Plancia closed, so the external program
 /// doesn't discard it at the start.
 pub fn bridge() {
-    let dir = app::test("PLANCIA_DATA")
-        .map(PathBuf::from)
-        .or_else(|| dirs::config_dir().map(|d| d.join("it.plancia.app")))
-        .unwrap_or_default();
-    i18n::set(&app::language(&read_settings(&dir)));
+    let places = Places::of_user().unwrap_or_else(|| Places::new(PathBuf::new()));
+    i18n::set(&app::language(&read_settings(&places)));
     // If the system lacks something it says why and leaves, without giving an internal error to whoever started us.
     let stop = |e: String| -> ! {
         eprintln!("plancia mcp: {e}");
@@ -148,7 +139,7 @@ pub fn bridge() {
                     .trim_start_matches(" · ")
                     .into()
             }
-            let access = ai::Access::External(Permissions::from_settings(&read_settings(&dir)));
+            let access = ai::Access::External(Permissions::from_settings(&read_settings(&places)));
             if let Some(r) = ai::common(&m, access) {
                 println!("{r}");
                 continue;
@@ -157,9 +148,9 @@ pub fn bridge() {
                 println!("{}", refusal(&m["id"], &reason));
                 continue;
             }
-            let (dir, http, name) = (dir.clone(), http.clone(), name.clone());
+            let (places, http, name) = (places.clone(), http.clone(), name.clone());
             tokio::spawn(async move {
-                let r = forward(&dir, &http, &name, &m).await;
+                let r = forward(&places, &http, &name, &m).await;
                 println!("{}", r.unwrap_or_else(|| refusal(&m["id"], NO_ANSWER)))
             });
         }

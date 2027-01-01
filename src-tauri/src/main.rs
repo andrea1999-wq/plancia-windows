@@ -23,6 +23,7 @@ mod mon;
 mod oldtls;
 #[cfg(any(windows, target_os = "linux"))]
 mod peer;
+mod places;
 mod rdp;
 mod s3;
 mod ssh;
@@ -35,11 +36,11 @@ mod vpn;
 mod x11;
 use app::{App, heavy, invalid, test};
 use commands::{Call, quit, running};
+use places::Places;
 use plancia_motore::{drive, i18n, risk, store, tr, vault, vpnconf};
 use serde_json::{Value, json};
 use ssh::s;
 use std::{
-    path::Path,
     sync::{
         OnceLock,
         atomic::{AtomicBool, Ordering::SeqCst},
@@ -93,15 +94,16 @@ async fn call(window: WebviewWindow, method: String, args: Vec<Value>) -> Value 
 
 /// First opening: it starts from a copy of the Electron version's vault, which stays untouched. Syncing is turned on by
 /// hand.
-fn bring(dir: &Path) {
-    if dir.join("archivio.plancia").exists() || test("PLANCIA_DATA").is_some() {
+fn bring(places: &Places) {
+    let to = places.vault_file();
+    if to.exists() || test("PLANCIA_DATA").is_some() {
         return;
     }
-    let Some(base) = dir.parent() else { return };
+    let Some(base) = places.program_dir().parent() else { return };
     for n in ["Plancia", "plancia"] {
-        let f = base.join(n).join("archivio.plancia");
+        let f = base.join(n).join(places::VAULT);
         if f.is_file() {
-            let _ = std::fs::copy(f, dir.join("archivio.plancia"));
+            let _ = std::fs::copy(f, to);
             return;
         }
     }
@@ -289,14 +291,11 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![call, piece, screen])
         .setup(|t| {
-            let dir = match test("PLANCIA_DATA") {
-                Some(d) => d.into(),
-                None => t.path().app_config_dir()?,
-            };
-            std::fs::create_dir_all(&dir)?;
-            trace::start(&dir);
-            bring(&dir);
-            let _ = APP.set(App::new(t.handle().clone(), dir)?);
+            let places = Places::of_user().ok_or(tauri::Error::UnknownPath)?;
+            places.create()?;
+            trace::start(&places);
+            bring(&places);
+            let _ = APP.set(App::new(t.handle().clone(), places)?);
             open_window(t)?;
             tauri::async_runtime::spawn(async {
                 if heavy(|| app().hello.look()).await {

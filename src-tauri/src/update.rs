@@ -1,6 +1,7 @@
 //! New versions from GitHub's releases. Only what is signed with Plancia's key counts.
 use crate::{
     app::{App, test},
+    places::Places,
     ssh::s,
     tr, vault,
 };
@@ -239,7 +240,7 @@ impl Updater {
     /// Downloads and checks. Returns the path only if the file is identical to the signed one.
     async fn download(&self, a: &'static App, f: &Found) -> Result<PathBuf, String> {
         let e = |e: std::io::Error| e.to_string();
-        let dir = a.dir.join("aggiornamenti");
+        let dir = a.places.updates();
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(e)?;
         let to = dir.join(&f.file);
@@ -281,10 +282,10 @@ impl Updater {
         if self.busy.swap(true, SeqCst) {
             return Err(tr!("Nessun aggiornamento da installare"));
         }
-        let note = a.dir.join("aggiornamento-atteso");
+        let note = a.places.expected_update();
         let r = async {
             let file = self.download(a, &f).await?;
-            keep(&a.dir)?;
+            keep(&a.places)?;
             std::fs::write(&note, &f.version).map_err(|e| e.to_string())?;
             // The Windows installer closes Plancia by itself: the VPNs must be turned off first.
             if kind == Kind::Exe {
@@ -305,12 +306,8 @@ impl Updater {
     }
 }
 /// A copy of the vault to go back to, read again and compared. Without the copy nothing is installed.
-fn keep(dir: &Path) -> Result<(), String> {
-    let (from, to, tmp) = (
-        dir.join("archivio.plancia"),
-        dir.join("archivio.prima-dell-aggiornamento.plancia"),
-        dir.join("archivio.prima-dell-aggiornamento.tmp"),
-    );
+fn keep(places: &Places) -> Result<(), String> {
+    let (from, to, tmp) = (places.vault_file(), places.before_update(), places.before_update_tmp());
     if !from.exists() {
         return Ok(());
     }
@@ -386,7 +383,7 @@ fn again(p: &Path) {
 }
 /// After the restart: the outcome, and the downloaded file is removed.
 pub fn outcome(a: &'static App) {
-    let f = a.dir.join("aggiornamento-atteso");
+    let f = a.places.expected_update();
     let v = std::fs::read_to_string(&f).ok();
     let _ = std::fs::remove_file(f);
     let me = env!("CARGO_PKG_VERSION");
@@ -408,7 +405,7 @@ pub fn outcome(a: &'static App) {
         }
         tokio::time::sleep(Duration::from_secs(56)).await;
         if !a.updater.busy.load(SeqCst) {
-            let _ = std::fs::remove_dir_all(a.dir.join("aggiornamenti"));
+            let _ = std::fs::remove_dir_all(a.places.updates());
         }
     });
 }
@@ -421,15 +418,16 @@ mod tests {
     fn copy_before_installing() {
         let d = std::env::temp_dir().join(format!("plancia-copia-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
-        let to = d.join("archivio.prima-dell-aggiornamento.plancia");
-        assert!(keep(&d).is_ok() && !to.exists());
-        std::fs::write(d.join("archivio.plancia"), "uno").unwrap();
-        keep(&d).unwrap();
+        let p = Places::new(d.clone());
+        let to = p.before_update();
+        assert!(keep(&p).is_ok() && !to.exists());
+        std::fs::write(p.vault_file(), "uno").unwrap();
+        keep(&p).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"uno");
         std::fs::remove_file(&to).unwrap();
         std::fs::create_dir(&to).unwrap();
         std::fs::write(to.join("x"), "").unwrap();
-        assert!(keep(&d).is_err());
+        assert!(keep(&p).is_err());
         std::fs::remove_dir_all(d).unwrap()
     }
     #[test]

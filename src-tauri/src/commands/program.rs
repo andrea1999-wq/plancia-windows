@@ -92,7 +92,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
         }
         "syncPick" => {
             if let Some(f) = pick(tr!("Scegli una cartella dentro il tuo drive"), true, None).await {
-                sync_to(f.join("archivio.plancia").to_string_lossy().into_owned()).await?
+                sync_to(f.join(crate::places::VAULT).to_string_lossy().into_owned()).await?
             }
             Value::Null
         }

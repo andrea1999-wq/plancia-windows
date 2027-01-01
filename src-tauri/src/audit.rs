@@ -4,7 +4,7 @@
 //! password, lines can't be changed, removed or added without it showing.
 //! Limit: if the seal is gone (the `pc-id` file deleted or changed) the earlier lines can no longer be guaranteed. This
 //! isn't passed over in silence: a notice, a line in the log and the log's window all say it.
-use crate::{app::App, drive, ssh::s, store, tr, vault};
+use crate::{app::App, drive, places::Places, ssh::s, store, tr, vault};
 use hmac::{Hmac, Mac};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -109,8 +109,8 @@ fn read(f: &Path) -> Vec<Value> {
         .collect()
 }
 impl Audit {
-    pub fn new(dir: &Path) -> Self {
-        let file = dir.join("registro-ai.jsonl");
+    pub fn new(places: &Places) -> Self {
+        let file = places.audit();
         let r = read(&file);
         Self {
             i: Mutex::new(Inner {
@@ -240,7 +240,7 @@ pub fn seal(app: &App, force: bool) {
     if app.store.status() != "aperto" || !force && !app.audit.i.lock().unwrap().fresh || !app.audit.retry() {
         return;
     }
-    let (pc, host) = (app.dir.join("pc-id"), host());
+    let (pc, host) = (app.places.pc_id(), host());
     if !pc.exists() {
         let _ = std::fs::write(&pc, uuid::Uuid::new_v4().to_string());
     }
@@ -320,7 +320,7 @@ mod tests {
     fn disk_that_does_not_write() {
         let d = std::env::temp_dir().join(format!("plancia-registro-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
-        let a = Audit::new(&d);
+        let a = Audit::new(&Places::new(d.clone()));
         a.adopt(vec![7; 32], (0, zero()), 0, 0);
         let f = d.join("registro-ai.jsonl");
         a.add(json!({ "action": "uno" }));
@@ -336,7 +336,7 @@ mod tests {
         assert_eq!(a.verify(), -1);
         assert!(a.retry());
         assert_eq!((a.waiting(), a.verify(), read(&f).len()), (0, -1, 3));
-        assert_eq!(Audit::new(&d).verify(), -1);
+        assert_eq!(Audit::new(&Places::new(d.clone())).verify(), -1);
         std::fs::remove_dir_all(d).unwrap()
     }
     fn dir() -> PathBuf {
@@ -374,7 +374,7 @@ mod tests {
     #[test]
     fn no_forging_without_the_key() {
         let d = dir();
-        let a = Audit::new(&d);
+        let a = Audit::new(&Places::new(d.clone()));
         a.adopt(vec![7; 32], (0, zero()), 0, 0);
         for x in ["uno", "due", "tre"] {
             a.add(json!({ "action": x }))
@@ -384,7 +384,7 @@ mod tests {
         // On reopening: key, point and start of the signatures come from the vault. The point may be a few lines
         // behind.
         let again = |count: usize| {
-            let b = Audit::new(&d);
+            let b = Audit::new(&Places::new(d.clone()));
             b.adopt(
                 vec![7; 32],
                 (
@@ -432,7 +432,7 @@ mod tests {
             if gone {
                 std::fs::remove_file(&a.file).unwrap()
             }
-            let b = Audit::new(&d);
+            let b = Audit::new(&Places::new(d.clone()));
             b.adopt(vec![7; 32], (3, last.clone()), 0, 0);
             for x in ["q", "r", "t", "u"] {
                 b.add(json!({ "action": x }));
@@ -463,7 +463,7 @@ mod tests {
         put(&f, &l);
         assert_eq!(first_signed(&read(&f)), 1);
         let open = |lost: usize, key: Vec<u8>| {
-            let a = Audit::new(&d);
+            let a = Audit::new(&Places::new(d.clone()));
             a.adopt(key, (3, prev.clone()), if lost > 0 { lost } else { 1 }, lost);
             a
         };
@@ -490,7 +490,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("plancia-registro-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let _ = std::fs::remove_file(d.join("registro-ai.jsonl"));
-        let a = Audit::new(&d);
+        let a = Audit::new(&Places::new(d.clone()));
         // Before the key the line is visible but not on disk yet: it arrives signed.
         a.add(json!({ "client": "x", "host": "h", "action": "uno", "command": "=1+1 \"è\"\n", "risk": null }));
         assert_eq!((a.rows().len(), read(&a.file).len()), (1, 0));

@@ -6,6 +6,7 @@ use crate::{
     files::Drops,
     hello::Hello,
     i18n,
+    places::Places,
     rdp::Bridge,
     ssh::s,
     stepca,
@@ -21,7 +22,6 @@ use crate::{
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicI64, Ordering::SeqCst},
@@ -42,7 +42,7 @@ pub struct Q {
 type Pending = HashMap<String, (oneshot::Sender<Option<Vec<String>>>, String)>;
 pub struct App {
     pub h: AppHandle,
-    pub dir: PathBuf,
+    pub places: Places,
     pub store: Store,
     settings: RwLock<Map<String, Value>>,
     asks: Mutex<Pending>,
@@ -104,21 +104,21 @@ impl Drop for Asked<'_> {
     }
 }
 impl App {
-    pub fn new(h: AppHandle, dir: PathBuf) -> Result<Self, String> {
-        vpn::clean(&dir);
-        let audit = Audit::new(&dir);
-        let store = Store::new(&dir).map_err(|e| e.to_string())?;
+    pub fn new(h: AppHandle, places: Places) -> Result<Self, String> {
+        vpn::clean(places.vault_dir());
+        let audit = Audit::new(&places);
+        let store = Store::new(places.vault_dir()).map_err(|e| e.to_string())?;
         let mut set = defaults();
         if let Some(Value::Object(o)) =
-            std::fs::read_to_string(dir.join("impostazioni.json")).ok().and_then(|t| serde_json::from_str(&t).ok())
+            std::fs::read_to_string(places.settings()).ok().and_then(|t| serde_json::from_str(&t).ok())
         {
             set.extend(o)
         }
         store.set_sync_file(set["syncFile"].as_str().unwrap_or(""));
-        let hello = Hello::new(&dir);
+        let hello = Hello::new(&places);
         let a = Self {
             h,
-            dir,
+            places,
             store,
             hello,
             settings: RwLock::new(set),
@@ -150,8 +150,7 @@ impl App {
     pub fn set(&self, f: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
         let mut w = self.settings.write().unwrap();
         f(&mut w);
-        write_atomic(&self.dir.join("impostazioni.json"), &serde_json::to_string_pretty(&*w).unwrap())
-            .map_err(|e| e.to_string())
+        write_atomic(&self.places.settings(), &serde_json::to_string_pretty(&*w).unwrap()).map_err(|e| e.to_string())
     }
     pub fn apply_lang(&self) {
         i18n::set(&language(&self.settings()))

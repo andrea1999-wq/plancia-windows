@@ -1,5 +1,5 @@
 //! Log for finding faults: it stays on this PC, without passwords, keys or the terminals' content.
-use crate::{app::App, ssh::s, store};
+use crate::{app::App, places::Places, ssh::s, store};
 use std::{
     fs,
     io::Write,
@@ -13,8 +13,8 @@ fn old(f: &Path) -> PathBuf {
     f.with_file_name("log-prima.txt")
 }
 /// To be called at the start, before everything else.
-pub fn start(dir: &Path) {
-    let _ = FILE.set(Mutex::new(dir.join("log.txt")));
+pub fn start(places: &Places) {
+    let _ = FILE.set(Mutex::new(places.log()));
     note(
         "avvio",
         &format!("Plancia {} su {} {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH),
