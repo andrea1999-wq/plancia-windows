@@ -83,6 +83,8 @@ pub fn take(p: &Places) -> Result<Option<File>, String> {
 /// What this Plancia knows about the others.
 #[derive(Default)]
 pub struct Vaults {
+    /** The file about which the user has been told that it is another vault's. */
+    told: Mutex<String>,
     seen: Mutex<(Option<SystemTime>, Vec<Value>)>,
 }
 
@@ -225,6 +227,10 @@ pub fn with_openvpn(p: &Places) -> Vec<String> {
 }
 /// To be called at the start: this vault is the last one used.
 pub fn begin(app: &App) {
+    // Plancia has ended while the user was being asked: that is no yes.
+    if app.settings().get(NEXT).is_some() {
+        let _ = back(app);
+    }
     last(app);
     // An earlier version, which doesn't know the list, may have changed what is in common: that is the newest.
     let set = app.settings();
@@ -449,6 +455,8 @@ fn take_off(here: &Places, id: &str) -> Result<(), String> {
 const WAS: &str = "syncFileWas";
 /// Files of other vaults that the user doesn't want to merge with this one: they aren't offered again.
 const NO: &str = "syncNo";
+/// A file this vault has asked for, as long as it isn't settled. The other vaults leave it alone.
+const NEXT: &str = "syncNext";
 fn settings(p: &Places) -> Map<String, Value> {
     fs::read_to_string(p.settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
@@ -482,7 +490,7 @@ fn conflicting(a: &Path, b: &Path) -> bool {
 struct Other {
     entry: Entry,
     local: PathBuf,
-    far: Option<PathBuf>,
+    far: Vec<PathBuf>,
     salts: Vec<Kdf>,
 }
 /// Their drives are asked all at once and not for long: one that doesn't answer must not stop this window. Then what the
@@ -494,20 +502,23 @@ fn others(p: &Places, b: &Book) -> Vec<Other> {
         .filter(|e| e.id != p.id())
         .map(|e| {
             let o = p.beside(&e.id);
-            let far = setting(&settings(&o), "syncFile").filter(|_| !e.hidden);
+            let set = settings(&o);
+            let far = ["syncFile", NEXT].iter().filter(|_| !e.hidden).filter_map(|k| setting(&set, k)).collect();
             let salts = origin(&o.vault_file()).into_iter().collect();
             Other { entry: e.clone(), local: real(&o.vault_file()), far, salts }
         })
         .collect();
     let (tx, rx) = mpsc::channel();
-    for (n, f) in l.iter().enumerate().filter_map(|(n, o)| Some((n, o.far.clone()?))) {
-        let tx = tx.clone();
-        std::thread::spawn(move || tx.send((n, real(&f), origin(&f))));
+    for (n, o) in l.iter().enumerate() {
+        for (m, f) in o.far.iter().cloned().enumerate() {
+            let tx = tx.clone();
+            std::thread::spawn(move || tx.send((n, m, real(&f), origin(&f))));
+        }
     }
     drop(tx);
     let end = Instant::now() + Duration::from_millis(1500);
-    while let Ok((n, f, k)) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
-        l[n].far = Some(f);
+    while let Ok((n, m, f, k)) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        l[n].far[m] = f;
         // Another device may have written it last, with a salt of its own.
         l[n].salts.extend(k)
     }
@@ -519,13 +530,13 @@ fn refusal(p: &Places, l: &[Other], file: &Path) -> Option<String> {
     let at = real(file);
     for o in l.iter().filter(|o| !o.entry.hidden) {
         let name = &o.entry.name;
-        if o.local == at || o.far.as_ref().is_some_and(|f| *f == at || f == file) {
+        if o.local == at || o.far.iter().any(|f| *f == at || f == file) {
             return Some(tr!(
                 "Questo file è già dell'archivio \"{0}\": due archivi nello stesso file si mescolerebbero",
                 name
             ));
         }
-        if o.far.as_ref().is_some_and(|f| conflicting(f, &at)) {
+        if o.far.iter().any(|f| conflicting(f, &at)) {
             return Some(tr!(
                 "Accanto al file dell'archivio \"{0}\" questo passerebbe per una sua copia in conflitto: spostalo in un'altra cartella",
                 name
@@ -553,18 +564,10 @@ pub fn free(p: &Places, file: &Path) -> Result<bool, String> {
     }
     refusal(p, &l, file).map_or(Ok(true), Err)
 }
-/// From now on this vault is synced with this file. Two vaults can't take the same one, not even at the same moment.
+/// This vault wants to be synced with this file. Two vaults can't take the same one, not even at the same moment. The
+/// earlier place counts until `settle`: whatever happens in between, at the next start it is still the one.
 pub fn claim(app: &App, file: &str) -> Result<(), String> {
-    let put = || {
-        app.set(|o| {
-            let was = o.insert("syncFile".into(), json!(file)).filter(|f| *f != "");
-            if !file.is_empty() {
-                o.shift_remove(WAS);
-            } else if let Some(f) = was {
-                o.insert(WAS.into(), f);
-            }
-        })
-    };
+    let put = || app.set(|o| drop(o.insert(NEXT.into(), json!(file))));
     if file.is_empty() {
         return put();
     }
@@ -579,58 +582,65 @@ pub fn claim(app: &App, file: &str) -> Result<(), String> {
     let _turn = turn(&p.claim_lock())?;
     refusal(p, &others(p, &load(p)), f).map_or_else(put, Err)
 }
-/// What `claim` changes, to go back to it.
-pub fn place(app: &App) -> [Option<Value>; 2] {
-    let set = app.settings();
-    ["syncFile", WAS].map(|k| set.get(k).cloned())
-}
-/// As before `claim`. Err = in the meantime another vault has taken that file: then this one has none.
-pub fn back(app: &App, [file, was]: [Option<Value>; 2]) -> Result<String, String> {
-    let f = file.as_ref().and_then(Value::as_str).unwrap_or("").to_string();
-    let r = if f.is_empty() { Ok(()) } else { claim(app, &f) };
+/// The claimed file is this vault's from now on.
+pub fn settle(app: &App) -> Result<(), String> {
+    let works = app.store.sync_state()["state"] == "ok";
     app.set(|o| {
-        if f.is_empty() || r.is_err() {
-            o.insert("syncFile".into(), json!(""));
+        let Some(next) = o.shift_remove(NEXT) else { return };
+        let old = o.insert("syncFile".into(), next.clone()).filter(|f| *f != "" && *f != next);
+        if works {
+            // What the user didn't want before is now what the user wants.
+            o.shift_remove(WAS);
+            if let Some(l) = o.get_mut(NO).and_then(Value::as_array_mut) {
+                l.retain(|x| x["file"] != next)
+            }
+        } else if let Some(f) = old {
+            o.insert(WAS.into(), f);
         }
-        match was {
-            Some(w) => drop(o.insert(WAS.into(), w)),
-            None => drop(o.shift_remove(WAS)),
-        }
-    })?;
-    r.map(|()| f)
+    })
 }
-fn declined(o: &Map<String, Value>, f: &Path) -> bool {
-    o.get(NO).and_then(Value::as_array).is_some_and(|l| l.iter().filter_map(Value::as_str).any(|x| Path::new(x) == f))
+/// It isn't: the earlier place stays. Returns it.
+pub fn back(app: &App) -> Result<String, String> {
+    app.set(|o| drop(o.shift_remove(NEXT)))?;
+    Ok(app.settings()["syncFile"].as_str().unwrap_or("").into())
+}
+/// Another vault was in this file and the user didn't want it. That holds as long as it is there, also when the file has
+/// gone for a moment; if it is this vault's own, or a third one's, it doesn't count.
+fn declined(p: &Places, o: &Map<String, Value>, f: &Path) -> bool {
+    let l = o.get(NO).and_then(Value::as_array).into_iter().flatten();
+    let salts: Vec<&str> =
+        l.filter(|x| x["file"].as_str().map(Path::new) == Some(f)).filter_map(|x| x["salt"].as_str()).collect();
+    !salts.is_empty()
+        && origin(f).is_none_or(|k| salts.contains(&&*k.salt) && origin(&p.vault_file()).as_ref() != Some(&k))
 }
 /// Another vault is in this file, and it stays there: for this one another place is offered.
 pub fn decline(app: &App, file: &str) -> Result<(), String> {
+    let salt = origin(Path::new(file)).map_or_else(String::new, |k| k.salt);
     app.set(|o| {
-        if !declined(o, Path::new(file)) {
-            let mut l = o.get(NO).and_then(Value::as_array).cloned().unwrap_or_default();
-            l.push(json!(file));
-            o.insert(NO.into(), json!(l));
-        }
+        let mut l = o.get(NO).and_then(Value::as_array).cloned().unwrap_or_default();
+        l.retain(|x| x["file"] != file);
+        l.push(json!({ "file": file, "salt": salt }));
+        o.insert(NO.into(), json!(l));
     })
 }
 /// Syncs. If another vault's file has appeared in this one's place nothing is merged, and the user is told once.
 pub fn sync(app: &App) -> bool {
-    let state = || app.store.sync_state()["state"].as_str().unwrap_or("").to_string();
-    let before = state();
     let new = app.store.sync();
-    let (now, f) = (state(), app.settings()["syncFile"].as_str().unwrap_or("").to_string());
-    if now == "estraneo" && before != now {
+    let set = app.settings();
+    // While the user is being asked about a file there is nothing else to say.
+    if set.get(NEXT).is_some() {
+        return new;
+    }
+    let (state, f) = (app.store.sync_state(), set["syncFile"].as_str().unwrap_or("").to_string());
+    let mut told = app.vaults.told.lock().unwrap();
+    if state["state"] == "ok" {
+        told.clear()
+    } else if state["state"] == "estraneo" && *told != f {
+        *told = f.clone();
         let _ = decline(app, &f);
         let what = tr!("Scegli un altro posto in Impostazioni → Sincronizzazione.");
         app.send("main", "notice", json!({ "message": format!("{}. {what}", vault::stranger()), "bad": true }));
         return true;
-    }
-    if now == "ok" && declined(app.settings().as_object().unwrap(), Path::new(&f)) {
-        // The user has merged them, or the right file is back.
-        let _ = app.set(|o| {
-            if let Some(l) = o.get_mut(NO).and_then(Value::as_array_mut) {
-                l.retain(|x| *x != *f)
-            }
-        });
     }
     new
 }
@@ -654,7 +664,7 @@ pub struct Spot {
 pub fn on_drives(p: &Places, usual: Vec<PathBuf>, empty: bool) -> Vec<Spot> {
     let (b, set) = (load(p), settings(p));
     let l = others(p, &b);
-    let free = |f: &Path| !declined(&set, f) && refusal(p, &l, f).is_none();
+    let free = |f: &Path| !declined(p, &set, f) && refusal(p, &l, f).is_none();
     usual
         .into_iter()
         .map(|usual| {
@@ -668,7 +678,7 @@ pub fn on_drives(p: &Places, usual: Vec<PathBuf>, empty: bool) -> Vec<Spot> {
 fn spot(p: &Places, b: &Book, set: &Map<String, Value>, usual: &Path, free: impl Fn(&Path) -> bool) -> PathBuf {
     let inside = |f: &Path, d: Option<&Path>| d.is_some_and(|d| real(f).starts_with(real(d)));
     let plancia = usual.parent();
-    if let Some(f) = setting(set, "syncFile").filter(|f| inside(f, plancia) && !declined(set, f)) {
+    if let Some(f) = setting(set, "syncFile").filter(|f| inside(f, plancia) && !declined(p, set, f)) {
         return f;
     }
     // Also in a folder the user had chosen, as long as it is on this drive.
@@ -933,13 +943,33 @@ mod tests {
         put_settings(&a, &o).unwrap();
         assert_eq!(on_drive(&a, usual.clone()), own);
         // What the user didn't want isn't offered again, with one vault neither.
-        o.insert(NO.into(), json!([own, usual, at("Casa")]));
+        o.insert(
+            NO.into(),
+            json!([own, usual.clone(), at("Casa")].map(|f: PathBuf| json!({ "file": f, "salt": "x" }))),
+        );
         put_settings(&a, &o).unwrap();
         assert_eq!(on_drive(&a, usual.clone()), at("Casa 0123"));
         let one = here();
         assert_eq!(on_drive(&one, usual.clone()), usual);
-        put_settings(&one, json!({ NO: [usual] }).as_object().unwrap()).unwrap();
+        put_settings(&one, json!({ NO: [{ "file": usual, "salt": "x" }] }).as_object().unwrap()).unwrap();
         assert_eq!(on_drive(&one, usual.clone()), at("Principale"));
+        // A third one's file is another matter, and this vault's own is always its own.
+        fs::create_dir_all(usual.parent().unwrap()).unwrap();
+        made(&one);
+        let salt = origin(&one.vault_file()).unwrap().salt;
+        fs::copy(one.vault_file(), &usual).unwrap();
+        for s in ["x", &salt] {
+            put_settings(&one, json!({ NO: [{ "file": usual, "salt": s }] }).as_object().unwrap()).unwrap();
+            assert_eq!(on_drive(&one, usual.clone()), usual, "{s}")
+        }
+        let third = Places::new(one.program_dir().join("altro"));
+        made(&third);
+        fs::copy(third.vault_file(), &usual).unwrap();
+        assert_eq!(on_drive(&one, usual.clone()), usual);
+        let salt = origin(&usual).unwrap().salt;
+        put_settings(&one, json!({ NO: [{ "file": usual, "salt": salt }] }).as_object().unwrap()).unwrap();
+        assert_eq!(on_drive(&one, usual.clone()), at("Principale"));
+        fs::remove_file(&usual).unwrap();
         fs::remove_dir_all(one.program_dir()).unwrap();
         // Another drive has nothing to do with it.
         let other = p.program_dir().join("altro/Plancia").join(VAULT);

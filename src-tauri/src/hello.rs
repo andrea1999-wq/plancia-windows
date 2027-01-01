@@ -295,7 +295,7 @@ mod tests {
         a.put(vec![json!({ "id": "2", "type": "session" })]).unwrap();
         a.sync();
         assert_eq!(a.sync_state()["state"], "ok");
-        // A file on kDrive created with another salt: without typing the password it can't be read, and this is said.
+        // A file on kDrive with the same vault but another salt: without typing the password it can't be read, and this is said.
         let other = Store::new(&{
             let o = d.join("altro");
             std::fs::create_dir(&o).unwrap();
@@ -303,6 +303,7 @@ mod tests {
         })
         .unwrap();
         other.create("cavallo blu tranquillo").unwrap();
+        other.put(a.items("session")).unwrap();
         let mine = std::fs::read(&f).unwrap();
         std::fs::copy(&other.file, &f).unwrap();
         a.sync();

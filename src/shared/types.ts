@@ -235,7 +235,7 @@ export interface Settings {
   lang: 'auto' | 'it' | 'en' | 'de'
   syncFile: string
   /** Files of other vaults that aren't offered again. */
-  syncNo?: string[]
+  syncNo?: { file: string; salt: string }[]
   lockMinutes: number
   theme: 'scuro' | 'chiaro'
   fontSize: number

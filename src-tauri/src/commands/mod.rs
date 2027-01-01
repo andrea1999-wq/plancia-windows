@@ -195,13 +195,13 @@ async fn locked(call: &Call<'_>) -> Answer {
                     return Ok(());
                 }
                 // First the place: if another window takes it, nothing was created here yet.
-                let before = vaults::place(app);
                 vaults::claim(app, &g)?;
                 if let Err(e) = app.store.adopt(&f, &password) {
-                    let _ = vaults::back(app, before);
+                    let _ = vaults::back(app);
                     return Err(e.into());
                 }
                 app.store.set_sync_file(&g);
+                vaults::settle(app)?;
                 Ok::<_, String>(())
             })
             .await?;

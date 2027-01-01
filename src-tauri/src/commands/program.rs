@@ -206,11 +206,11 @@ async fn connect(f: String) {
     heavy(|| app().store.sync()).await;
 }
 async fn sync_to(f: String) -> Result<(), String> {
-    let before = vaults::place(app());
     let g = f.clone();
     heavy(move || vaults::claim(app(), &g)).await?;
     connect(f.clone()).await;
-    if app().store.sync_state()["state"] == "estraneo" {
+    // A drive may put yet another one there while the user is thinking: then it is asked again.
+    while app().store.sync_state()["state"] == "estraneo" {
         let place = PathBuf::from(&f).parent().unwrap_or(Path::new("")).display().to_string();
         let what = tr!(
             "In questo file c'è un archivio che non ha niente in comune con quello aperto: sembra un altro. Se unisci, i contenuti si mescolano qui e nel file."
@@ -219,18 +219,19 @@ async fn sync_to(f: String) -> Result<(), String> {
         let text = format!("{place}\n\n{what}\n\n{other}");
         if app().confirm(tr!("Unire con questo file?"), text, tr!("Unisci"), true).await {
             app().store.welcome();
-            heavy(|| vaults::sync(app())).await;
-        } else {
-            let r = heavy(move || {
-                vaults::decline(app(), &f)?;
-                vaults::back(app(), before)
-            })
-            .await;
-            connect(r.clone().unwrap_or_default()).await;
-            app().push();
-            return r.map(|_| ());
+            heavy(|| app().store.sync()).await;
+            continue;
         }
+        let before = heavy(move || {
+            vaults::decline(app(), &f)?;
+            vaults::back(app())
+        })
+        .await?;
+        connect(before).await;
+        app().push();
+        return Ok(());
     }
+    vaults::settle(app())?;
     app().push();
     Ok(())
 }

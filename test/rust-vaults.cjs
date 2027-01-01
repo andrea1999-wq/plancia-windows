@@ -96,7 +96,7 @@ const approve = async (p, button, ...command) => {
 const pc = name => launch({ ...env, PLANCIA_DATA: path.join(T, name), DBUS_SESSION_BUS_ADDRESS: undefined })
 /** Connects to a file on a drive, as a button of the settings does, and answers the question. */
 const connect = (p, file, button, command = 'syncDrive') =>
-  p.ev('(c, f) => void window.plancia.call(c, f)', [command, file]).then(() => p.click(button))
+  p.ev('(c, f) => void window.plancia.call(c, f)', [command, file]).then(() => button && p.click(button))
 const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name: 'list_sessions', arguments: {} }))
 
 ;(async () => {
@@ -217,11 +217,21 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   C = await pc('terzo-pc')
   await until(() => C.has('Benvenuto'), 'terzo PC')
   await C.val('create', PW)
-  await C.val('sessionSave', session('srv-altro', '10.0.0.3'))
   const before = fs.readFileSync(usual)
   assert.equal(await drive(C), usual)
+  // Empty as it is, it would become the other one. Plancia ends while it asks: that is no yes.
+  await connect(C, usual)
+  await until(() => C.has('Unire con questo file?'), 'domanda')
+  await killed(C)
+  C = await pc('terzo-pc')
+  await until(() => C.has('Plancia è bloccata'), 'di nuovo il terzo PC')
+  await C.val('unlock', PW)
+  assert.deepEqual([(await state(C)).settings.syncFile, await names(C)], ['', []])
+  await C.val('sessionSave', session('srv-altro', '10.0.0.3'))
+  assert.equal(await drive(C), usual)
   await connect(C, usual, 'Annulla')
-  await until(async () => (await state(C)).settings.syncFile === '', 'annullato')
+  await until(async () => !('syncNext' in (await state(C)).settings), 'annullato')
+  assert.equal((await state(C)).settings.syncFile, '')
   assert.deepEqual([await names(C), await names(A)], [['srv-altro'], ['srv-lavoro']])
   assert(before.equals(fs.readFileSync(usual)))
   assert.equal(await drive(C), path.join(HOME, 'Nextcloud/Plancia/Principale/archivio.plancia'))
@@ -229,8 +239,13 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   fs.mkdirSync(path.join(HOME, 'Dropbox'))
   await C.val('syncDrive', far)
   assert.equal((await state(C)).sync.state, 'ok')
-  await connect(B, far, 'Annulla')
-  await until(async () => (await state(B)).settings.syncFile === own, 'di nuovo il suo')
+  // Until the answer the earlier place counts.
+  await connect(B, far)
+  await until(() => B.has('Unire con questo file?'), 'domanda')
+  assert.equal((await state(B)).settings.syncFile, own)
+  await B.click('Annulla')
+  await until(async () => !('syncNext' in (await state(B)).settings), 'annullato')
+  assert.equal((await state(B)).settings.syncFile, own)
   await until(async () => (await state(B)).sync.state === 'ok', 'sincronizzato')
   assert.deepEqual(await names(B), ['srv-privato'])
   ok('due archivi senza niente in comune non si uniscono da soli')
@@ -248,6 +263,15 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   fs.writeFileSync(own, good)
   await until(async () => (await state(B)).sync.state === 'ok', 'di nuovo in ordine')
   await until(async () => (await drive(B)) === own, 'al suo posto')
+  // The same, but the user had switched the sync off in the meantime.
+  fs.copyFileSync(far, own)
+  await until(async () => (await state(B)).sync.state === 'estraneo', 'di nuovo un altro')
+  await B.val('syncOff')
+  assert.notEqual(await drive(B), own)
+  fs.writeFileSync(own, good)
+  assert.equal(await drive(B), own)
+  await B.val('syncDrive', own)
+  assert.equal((await state(B)).sync.state, 'ok')
   ok('un file scambiato dal drive ferma la sincronizzazione')
 
   // If that is what the user wants, they are merged: the folder isn't offered again, but it can be chosen.
