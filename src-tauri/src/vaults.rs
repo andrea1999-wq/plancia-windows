@@ -15,13 +15,15 @@ use serde_json::{Map, Value, json};
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, mpsc},
     time::{Duration, Instant, SystemTime},
 };
 use tauri::Manager;
 
 /// Settings that are the same in every vault.
 const SHARED: [&str; 3] = ["lang", "theme", "fontSize"];
+/// In each vault's own settings: what they were the last time all agreed.
+const COMMON: &str = "comuni";
 /// `plancia --vault <id>`. The first vault has no id of its own: from outside it is called `0`.
 pub const ARG: &str = "--vault";
 const FIRST: &str = "0";
@@ -74,7 +76,7 @@ fn locked(at: &Path) -> bool {
 }
 /// Makes this vault ours until the end of the program: to be kept, and to be taken before anything in its folder is
 /// touched. Err = it is open in another Plancia, which the system doesn't always prevent: without the desktop's message
-/// bus on Linux, or started as administrator on Windows. Two on the same vault would overwrite each other.
+/// bus on Linux, or with the same user signed in twice on Windows. Two on the same vault would overwrite each other.
 pub fn take(p: &Places) -> Result<Option<File>, String> {
     lock(&p.in_use(), Duration::from_secs(5)).map_err(|_| tr!("Questo archivio è già aperto in un'altra Plancia"))
 }
@@ -134,7 +136,7 @@ fn recovered(p: &Places) -> Book {
         .flatten()
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|id| good(id) && p.beside(id).vault_file().is_file())
+        .filter(|id| good(id) && !untouched(&p.beside(id)))
         .collect();
     ids.sort();
     let vaults = ids.iter().zip(2..).map(|(id, n)| entry(id, tr!("Archivio {0}", n))).collect();
@@ -224,6 +226,13 @@ pub fn with_openvpn(p: &Places) -> Vec<String> {
 /// To be called at the start: this vault is the last one used.
 pub fn begin(app: &App) {
     last(app);
+    // An earlier version, which doesn't know the list, may have changed what is in common: that is the newest.
+    let set = app.settings();
+    if let Some(was) = set[COMMON].as_object() {
+        let now = common(&set);
+        let keys: Vec<String> = now.iter().filter(|(k, v)| was.get(*k) != Some(v)).map(|(k, _)| k.clone()).collect();
+        share(app, &keys)
+    }
     refresh(app);
 }
 pub fn last(app: &App) {
@@ -265,14 +274,20 @@ pub fn refresh(app: &App) -> bool {
     let set = common(&app.settings());
     let new = b.shared.iter().filter(|(k, v)| set.get(*k).is_some_and(|x| x != *v));
     let new: Vec<_> = new.map(|(k, v)| (k.clone(), v.clone())).collect();
-    if was != at && !new.is_empty() {
+    let new = if was != at { new } else { vec![] };
+    if !new.is_empty() {
         let d = crate::app::defaults();
         // A value of another kind comes from a damaged list.
         let fits =
             |k: &str, v: &Value| d.get(k).is_some_and(|y| std::mem::discriminant(y) == std::mem::discriminant(v));
-        let _ = app.set(|o| o.extend(new.into_iter().filter(|(k, v)| fits(k, v))));
+        let _ = app.set(|o| o.extend(new.iter().filter(|(k, v)| fits(k, v)).cloned()));
         app.apply_lang();
-    } else if before == now {
+    }
+    let all = Value::Object(common(&app.settings()));
+    if b.vaults.len() > 1 && app.settings()[COMMON] != all {
+        let _ = app.set(|o| drop(o.insert(COMMON.into(), all)));
+    }
+    if new.is_empty() && before == now {
         return false;
     }
     if let Some(w) = app.h.get_webview_window("main") {
@@ -308,7 +323,18 @@ pub fn all(p: &Places) -> Vec<Places> {
 /// This program, as it has to be started again. It is also shown to the user: on Windows without the `\\?\` that
 /// other programs don't understand.
 pub fn program() -> PathBuf {
-    std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok()).unwrap_or_default()
+    let me = std::env::current_exe().unwrap_or_default();
+    // An AppImage leaves these names to whatever it starts, a terminal for example: they count only if this is the one.
+    if let (Some(f), Some(d)) = (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR"))
+        && me.starts_with(real(Path::new(&d)))
+    {
+        return f.into();
+    }
+    // Linux adds this when a package was updated while Plancia is open.
+    match me.to_string_lossy().strip_suffix(" (deleted)") {
+        Some(new) if Path::new(new).is_file() => new.into(),
+        _ => me,
+    }
 }
 /// Opens a vault in a Plancia of its own. If it is open already its window comes to the front.
 pub fn open(app: &App, id: &str) -> Result<(), String> {
@@ -419,8 +445,10 @@ fn take_off(here: &Places, id: &str) -> Result<(), String> {
 }
 
 // ---------- each vault its own file on the drive ----------
-/// Where a vault taken off the list had its file: when it comes back, that place is offered first.
+/// Where this vault had its file before it was disconnected or taken off the list: that place is offered first.
 const WAS: &str = "syncFileWas";
+/// Files of other vaults that the user doesn't want to merge with this one: they aren't offered again.
+const NO: &str = "syncNo";
 fn settings(p: &Places) -> Map<String, Value> {
     fs::read_to_string(p.settings()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
@@ -450,23 +478,57 @@ fn conflicting(a: &Path, b: &Path) -> bool {
         && a.extension() == b.extension()
         && [(x, y), (y, x)].iter().any(|(x, y)| x.strip_prefix(y).is_some_and(|rest| drive::is_conflict(rest, &pc)))
 }
-/// Why this vault can't have this file: another one has it, by its place or by its content. Two vaults with the same
-/// password would be merged without a word.
-fn refusal(p: &Places, b: &Book, file: &Path) -> Option<String> {
+/// Another vault of this PC, with the file it has on a drive and the salts that lead to it.
+struct Other {
+    entry: Entry,
+    local: PathBuf,
+    far: Option<PathBuf>,
+    salts: Vec<Kdf>,
+}
+/// Their drives are asked all at once and not for long: one that doesn't answer must not stop this window. Then what the
+/// settings say has to do.
+fn others(p: &Places, b: &Book) -> Vec<Other> {
+    let mut l: Vec<Other> = b
+        .vaults
+        .iter()
+        .filter(|e| e.id != p.id())
+        .map(|e| {
+            let o = p.beside(&e.id);
+            let far = setting(&settings(&o), "syncFile").filter(|_| !e.hidden);
+            let salts = origin(&o.vault_file()).into_iter().collect();
+            Other { entry: e.clone(), local: real(&o.vault_file()), far, salts }
+        })
+        .collect();
+    let (tx, rx) = mpsc::channel();
+    for (n, f) in l.iter().enumerate().filter_map(|(n, o)| Some((n, o.far.clone()?))) {
+        let tx = tx.clone();
+        std::thread::spawn(move || tx.send((n, real(&f), origin(&f))));
+    }
+    drop(tx);
+    let end = Instant::now() + Duration::from_millis(1500);
+    while let Ok((n, f, k)) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        l[n].far = Some(f);
+        // Another device may have written it last, with a salt of its own.
+        l[n].salts.extend(k)
+    }
+    l
+}
+/// Why this vault can't have this file: another one of this PC has it, by its place or by its content. Whether two vaults
+/// have anything in common is the engine's business, which looks inside: see `strangers`.
+fn refusal(p: &Places, l: &[Other], file: &Path) -> Option<String> {
     let at = real(file);
-    let taken = |e: &Entry| {
-        tr!("Questo file è già dell'archivio \"{0}\": due archivi nello stesso file si mescolerebbero", e.name)
-    };
-    for e in b.shown().filter(|e| e.id != p.id()) {
-        let o = p.beside(&e.id);
-        let far = setting(&settings(&o), "syncFile").map(|f| real(&f));
-        if real(&o.vault_file()) == at || far.as_ref() == Some(&at) {
-            return Some(taken(e));
+    for o in l.iter().filter(|o| !o.entry.hidden) {
+        let name = &o.entry.name;
+        if o.local == at || o.far.as_ref().is_some_and(|f| *f == at || f == file) {
+            return Some(tr!(
+                "Questo file è già dell'archivio \"{0}\": due archivi nello stesso file si mescolerebbero",
+                name
+            ));
         }
-        if far.is_some_and(|f| conflicting(&f, &at)) {
+        if o.far.as_ref().is_some_and(|f| conflicting(f, &at)) {
             return Some(tr!(
                 "Accanto al file dell'archivio \"{0}\" questo passerebbe per una sua copia in conflitto: spostalo in un'altra cartella",
-                e.name
+                name
             ));
         }
     }
@@ -476,35 +538,31 @@ fn refusal(p: &Places, b: &Book, file: &Path) -> Option<String> {
         return None;
     }
     // A vault that is still empty may start from the file of one that was taken off the list: nothing gets mixed.
-    let l = b.vaults.iter().filter(|e| e.id != p.id() && (!e.hidden || mine.is_some()));
-    l.into_iter().find(|e| origin(&p.beside(&e.id).vault_file()).as_ref() == Some(&k)).map(|e| {
-        tr!("In questo file c'è l'archivio \"{0}\", che hai già qui. Se ne vuoi una copia separata, cambia prima la password principale di uno dei due", e.name)
-    })
+    let o = l.iter().filter(|o| !o.entry.hidden || mine.is_some()).find(|o| o.salts.contains(&k))?;
+    Some(tr!(
+        "In questo file c'è l'archivio \"{0}\", che hai già qui. Se ne vuoi una copia separata, cambia prima la password principale di uno dei due",
+        o.entry.name
+    ))
 }
 /// Before reading a file as this vault's. False = it is one of Plancia's own copies: what is in it may be taken over, but
 /// it must not be written.
 pub fn free(p: &Places, file: &Path) -> Result<bool, String> {
-    let (b, at) = (load(p), real(file));
-    if at.starts_with(real(p.program_dir())) && !b.vaults.iter().any(|e| real(&p.beside(&e.id).vault_file()) == at) {
+    let (l, at) = (others(p, &load(p)), real(file));
+    if at.starts_with(real(p.program_dir())) && !l.iter().any(|o| o.local == at) {
         return Ok(false);
     }
-    refusal(p, &b, file).map_or(Ok(true), Err)
-}
-/// There is a vault in this file and nothing says that it is this one: after a change of password on another PC it looks
-/// like somebody else's. Only the user knows. With one vault there is nothing to confuse.
-pub fn doubtful(p: &Places, file: &Path) -> bool {
-    if file.as_os_str().is_empty() || !several(p) || !file.exists() {
-        return false;
-    }
-    let Some(k) = origin(file) else { return true };
-    let same = |p: &Places| origin(&p.vault_file()).as_ref() == Some(&k);
-    !same(p) || load(p).vaults.iter().any(|e| e.id != p.id() && same(&p.beside(&e.id)))
+    refusal(p, &l, file).map_or(Ok(true), Err)
 }
 /// From now on this vault is synced with this file. Two vaults can't take the same one, not even at the same moment.
 pub fn claim(app: &App, file: &str) -> Result<(), String> {
     let put = || {
         app.set(|o| {
-            o.insert("syncFile".into(), json!(file));
+            let was = o.insert("syncFile".into(), json!(file)).filter(|f| *f != "");
+            if !file.is_empty() {
+                o.shift_remove(WAS);
+            } else if let Some(f) = was {
+                o.insert(WAS.into(), f);
+            }
         })
     };
     if file.is_empty() {
@@ -517,9 +575,64 @@ pub fn claim(app: &App, file: &str) -> Result<(), String> {
     if !several(p) {
         return put();
     }
-    // Not the list's own turn: a drive that doesn't answer must not stop the other windows.
+    // Not the list's own turn: looking at the drives takes a while.
     let _turn = turn(&p.claim_lock())?;
-    refusal(p, &load(p), f).map_or_else(put, Err)
+    refusal(p, &others(p, &load(p)), f).map_or_else(put, Err)
+}
+/// What `claim` changes, to go back to it.
+pub fn place(app: &App) -> [Option<Value>; 2] {
+    let set = app.settings();
+    ["syncFile", WAS].map(|k| set.get(k).cloned())
+}
+/// As before `claim`. Err = in the meantime another vault has taken that file: then this one has none.
+pub fn back(app: &App, [file, was]: [Option<Value>; 2]) -> Result<String, String> {
+    let f = file.as_ref().and_then(Value::as_str).unwrap_or("").to_string();
+    let r = if f.is_empty() { Ok(()) } else { claim(app, &f) };
+    app.set(|o| {
+        if f.is_empty() || r.is_err() {
+            o.insert("syncFile".into(), json!(""));
+        }
+        match was {
+            Some(w) => drop(o.insert(WAS.into(), w)),
+            None => drop(o.shift_remove(WAS)),
+        }
+    })?;
+    r.map(|()| f)
+}
+fn declined(o: &Map<String, Value>, f: &Path) -> bool {
+    o.get(NO).and_then(Value::as_array).is_some_and(|l| l.iter().filter_map(Value::as_str).any(|x| Path::new(x) == f))
+}
+/// Another vault is in this file, and it stays there: for this one another place is offered.
+pub fn decline(app: &App, file: &str) -> Result<(), String> {
+    app.set(|o| {
+        if !declined(o, Path::new(file)) {
+            let mut l = o.get(NO).and_then(Value::as_array).cloned().unwrap_or_default();
+            l.push(json!(file));
+            o.insert(NO.into(), json!(l));
+        }
+    })
+}
+/// Syncs. If another vault's file has appeared in this one's place nothing is merged, and the user is told once.
+pub fn sync(app: &App) -> bool {
+    let state = || app.store.sync_state()["state"].as_str().unwrap_or("").to_string();
+    let before = state();
+    let new = app.store.sync();
+    let (now, f) = (state(), app.settings()["syncFile"].as_str().unwrap_or("").to_string());
+    if now == "estraneo" && before != now {
+        let _ = decline(app, &f);
+        let what = tr!("Scegli un altro posto in Impostazioni → Sincronizzazione.");
+        app.send("main", "notice", json!({ "message": format!("{}. {what}", vault::stranger()), "bad": true }));
+        return true;
+    }
+    if now == "ok" && declined(app.settings().as_object().unwrap(), Path::new(&f)) {
+        // The user has merged them, or the right file is back.
+        let _ = app.set(|o| {
+            if let Some(l) = o.get_mut(NO).and_then(Value::as_array_mut) {
+                l.retain(|x| *x != *f)
+            }
+        });
+    }
+    new
 }
 /// A folder's name that every system and every drive accepts.
 fn folder(name: &str, id: &str) -> String {
@@ -529,20 +642,41 @@ fn folder(name: &str, id: &str) -> String {
         || n.len() == 4 && ["com", "lpt"].iter().any(|d| n.to_lowercase().starts_with(d));
     if n.is_empty() || device { outside(id).into() } else { n.into() }
 }
-/// Where this vault is, or will be, on a drive: where it is already, or was before it was taken off the list; otherwise
-/// the usual place; if another vault has that, a folder with its name.
-pub fn on_drive(p: &Places, usual: PathBuf) -> PathBuf {
+/// A drive, as this vault sees it.
+pub struct Spot {
+    /** Where the vault is, or will be. */
+    pub file: PathBuf,
+    /** Other vaults that are there, by the name of their folder: for a PC that doesn't know them yet. */
+    pub more: Vec<(String, PathBuf)>,
+}
+/// `usual` is where a vault is if nobody else has that place: see `drive::find`. `empty`: nothing was created here yet.
+/// Only then others are offered, to start from one of them.
+pub fn on_drives(p: &Places, usual: Vec<PathBuf>, empty: bool) -> Vec<Spot> {
     let (b, set) = (load(p), settings(p));
-    let free = |f: &Path| refusal(p, &b, f).is_none();
-    let here = |f: &PathBuf| usual.parent().is_some_and(|d| real(f).starts_with(real(d)));
-    if let Some(f) = setting(&set, "syncFile").filter(here) {
+    let l = others(p, &b);
+    let free = |f: &Path| !declined(&set, f) && refusal(p, &l, f).is_none();
+    usual
+        .into_iter()
+        .map(|usual| {
+            let file = spot(p, &b, &set, &usual, free);
+            let more = if empty { also_there(&usual, &file, free) } else { vec![] };
+            Spot { file, more }
+        })
+        .collect()
+}
+/// Where it is already, or was; otherwise the usual place; if another vault has that, a folder with this one's name.
+fn spot(p: &Places, b: &Book, set: &Map<String, Value>, usual: &Path, free: impl Fn(&Path) -> bool) -> PathBuf {
+    let inside = |f: &Path, d: Option<&Path>| d.is_some_and(|d| real(f).starts_with(real(d)));
+    let plancia = usual.parent();
+    if let Some(f) = setting(set, "syncFile").filter(|f| inside(f, plancia) && !declined(set, f)) {
         return f;
     }
-    if let Some(f) = setting(&set, WAS).filter(here).filter(|f| f.is_file() && free(f)) {
+    // Also in a folder the user had chosen, as long as it is on this drive.
+    if let Some(f) = setting(set, WAS).filter(|f| inside(f, plancia.and_then(Path::parent)) && f.is_file() && free(f)) {
         return f;
     }
-    if free(&usual) {
-        return usual;
+    if free(usual) {
+        return usual.into();
     }
     let (id, name) = (outside(p.id()), b.of(p.id()).map_or("", |e| &e.name));
     let name = folder(name, id);
@@ -550,9 +684,7 @@ pub fn on_drive(p: &Places, usual: PathBuf) -> PathBuf {
     // Two names can give the same folder.
     Some(at(&name)).filter(|f| free(f)).unwrap_or_else(|| at(&format!("{name} {}", id.get(..4).unwrap_or(id))))
 }
-/// The other vaults on a drive, by the name of their folder: for a PC that doesn't know them yet.
-pub fn also_there(p: &Places, usual: &Path) -> Vec<(String, PathBuf)> {
-    let (b, mine) = (load(p), on_drive(p, usual.into()));
+fn also_there(usual: &Path, mine: &Path, free: impl Fn(&Path) -> bool) -> Vec<(String, PathBuf)> {
     let mut l: Vec<(String, PathBuf)> = usual
         .parent()
         .and_then(|d| fs::read_dir(d).ok())
@@ -560,7 +692,7 @@ pub fn also_there(p: &Places, usual: &Path) -> Vec<(String, PathBuf)> {
         .flatten()
         .flatten()
         .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path().join(VAULT))))
-        .filter(|(_, f)| f.is_file() && *f != mine && refusal(p, &b, f).is_none())
+        .filter(|(_, f)| f.is_file() && f != mine && free(f))
         .collect();
     l.sort();
     l
@@ -596,6 +728,9 @@ mod tests {
         let mut o = settings(p);
         o.insert("syncFile".into(), json!(f));
         put_settings(p, &o).unwrap()
+    }
+    fn on_drive(p: &Places, usual: PathBuf) -> PathBuf {
+        on_drives(p, vec![usual], false).remove(0).file
     }
     fn args(l: &[&str]) -> Vec<String> {
         l.iter().map(|x| x.to_string()).collect()
@@ -660,6 +795,13 @@ mod tests {
             assert_eq!(l.vaults.len(), 2, "{broken:?} {fails}")
         }
         assert!(p.registry().with_extension("rovinato.json").exists());
+        // Its own file is missing too, but there is a copy of it.
+        let (gone, copy) = (p.beside(A).vault_file(), p.beside(A).backups().join("archivio-2027-01-01.plancia"));
+        fs::create_dir_all(p.beside(A).backups()).unwrap();
+        fs::rename(&gone, &copy).unwrap();
+        fs::write(p.registry(), "{").unwrap();
+        assert!(load(&p).of(A).is_some());
+        fs::rename(&copy, &gone).unwrap();
         // Ids made by hand don't become paths, and what a later version adds stays.
         fs::write(
             p.registry(),
@@ -733,14 +875,18 @@ mod tests {
         assert!(free(&a, &usual).unwrap_err().contains("Principale"));
         assert_eq!(on_drive(&a, usual.clone()), usual.with_file_name("Lavoro").join(VAULT));
         assert!(free(&b, &usual).is_err());
-        assert!(free(&p, &usual).unwrap() && !doubtful(&p, &usual));
-        // Somebody else's, or this one's after a change of password on another PC: the user is asked.
+        assert!(free(&p, &usual).unwrap());
+        // Another device has written the file last, with a salt of its own, and it is reached by another road.
         let far = Places::new(usual.with_file_name("altro"));
         made(&far);
-        assert!(free(&a, &far.vault_file()).unwrap() && doubtful(&a, &far.vault_file()));
-        // What can't be read isn't taken for harmless.
-        fs::write(usual.with_file_name("x.plancia"), "x").unwrap();
-        assert!(doubtful(&a, &usual.with_file_name("x.plancia")) && !doubtful(&a, &usual.with_file_name("no.plancia")));
+        fs::copy(far.vault_file(), &usual).unwrap();
+        set_sync(&p, &usual);
+        let road = usual.with_file_name("strada");
+        fs::create_dir_all(&road).unwrap();
+        fs::copy(&usual, road.join(VAULT)).unwrap();
+        assert!(free(&b, &road.join(VAULT)).unwrap_err().contains("Principale"));
+        fs::remove_dir_all(road).unwrap();
+        set_sync(&p, Path::new(""));
         // Off the list: a vault with content is still not merged with it, an empty one may start from it.
         change(&p, |l| Ok(l.vaults.iter_mut().for_each(|e| e.hidden = e.id == A))).unwrap();
         fs::copy(a.vault_file(), &usual).unwrap();
@@ -752,7 +898,8 @@ mod tests {
         }
         fs::copy(far.vault_file(), usual.with_file_name("Casa").join(VAULT)).unwrap();
         fs::copy(p.vault_file(), usual.with_file_name("Principale").join(VAULT)).unwrap();
-        let l: Vec<String> = also_there(&b, &usual).into_iter().map(|(n, _)| n).collect();
+        let l: Vec<String> =
+            on_drives(&b, vec![usual.clone()], true).remove(0).more.into_iter().map(|(n, _)| n).collect();
         assert_eq!(l, ["Casa", "altro"]);
         for d in [p.program_dir(), usual.parent().unwrap().parent().unwrap()] {
             fs::remove_dir_all(d).unwrap()
@@ -777,6 +924,23 @@ mod tests {
         assert_eq!(setting(&settings(&a), "syncFile"), None);
         change(&p, |l| Ok(l.vaults.iter_mut().for_each(|e| e.hidden = false))).unwrap();
         assert_eq!(on_drive(&a, usual.clone()), at("Zwei"));
+        // In a folder of the user's own choice too.
+        let own = usual.parent().unwrap().with_file_name("Team").join(VAULT);
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, "x").unwrap();
+        let mut o = settings(&a);
+        o.insert(WAS.into(), json!(own));
+        put_settings(&a, &o).unwrap();
+        assert_eq!(on_drive(&a, usual.clone()), own);
+        // What the user didn't want isn't offered again, with one vault neither.
+        o.insert(NO.into(), json!([own, usual, at("Casa")]));
+        put_settings(&a, &o).unwrap();
+        assert_eq!(on_drive(&a, usual.clone()), at("Casa 0123"));
+        let one = here();
+        assert_eq!(on_drive(&one, usual.clone()), usual);
+        put_settings(&one, json!({ NO: [usual] }).as_object().unwrap()).unwrap();
+        assert_eq!(on_drive(&one, usual.clone()), at("Principale"));
+        fs::remove_dir_all(one.program_dir()).unwrap();
         // Another drive has nothing to do with it.
         let other = p.program_dir().join("altro/Plancia").join(VAULT);
         assert_eq!(on_drive(&a, other.clone()), other);

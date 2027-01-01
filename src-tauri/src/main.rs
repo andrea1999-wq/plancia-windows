@@ -109,6 +109,24 @@ fn bring(places: &Places) {
         }
     }
 }
+/// A Plancia started as administrator doesn't hear one started normally: that one would end without a word, and no window
+/// would come to the front. All it can say is to show the window.
+#[cfg(windows)]
+fn hear_everybody(id: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        ChangeWindowMessageFilterEx, FindWindowW, MSGFLT_ALLOW, WM_COPYDATA,
+    };
+    let wide = |t: String| t.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    // The names are those of tauri-plugin-single-instance.
+    let (class, name) = (wide(format!("{id}-sic")), wide(format!("{id}-siw")));
+    // SAFETY: both texts end with a zero and live as long as the call; without the window nothing happens.
+    unsafe {
+        let w = FindWindowW(class.as_ptr(), name.as_ptr());
+        if !w.is_null() {
+            ChangeWindowMessageFilterEx(w, WM_COPYDATA, MSGFLT_ALLOW, std::ptr::null_mut());
+        }
+    }
+}
 /// Started together with the PC: it stays minimised and doesn't ask for Windows Hello until it is opened.
 const QUIET: &str = "--avvio";
 pub fn quiet() -> bool {
@@ -226,7 +244,7 @@ fn background_work() {
             nap().await;
             if heavy(|| {
                 audit::seal(app(), false);
-                app().store.sync()
+                vaults::sync(app())
             })
             .await
             {
@@ -315,6 +333,8 @@ fn main() {
             let places = places.ok_or(tauri::Error::UnknownPath)?;
             places.create()?;
             trace::start(&places);
+            #[cfg(windows)]
+            hear_everybody(&places.identifier());
             i18n::set(&app::language(&mcp::read_settings(&places)));
             bring(&places);
             let hold = match vaults::take(&places) {

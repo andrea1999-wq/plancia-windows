@@ -4,7 +4,7 @@
 //! password, lines can't be changed, removed or added without it showing.
 //! Limit: if the seal is gone (the `pc-id` file deleted or changed) the earlier lines can no longer be guaranteed. This
 //! isn't passed over in silence: a notice, a line in the log and the log's window all say it.
-use crate::{app::App, drive, places::Places, ssh::s, store, tr, vault};
+use crate::{app::App, drive, places::Places, ssh::s, store, tr, vault, vaults};
 use hmac::{Hmac, Mac};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -266,7 +266,14 @@ pub fn seal(app: &App, force: bool) {
                 let i = app.audit.i.lock().unwrap();
                 (i.count, i.last.clone())
             };
-            let gone = count > 0 || !host.is_empty() && app.store.items("sigillo").iter().any(|x| s(x, "pc") == host);
+            // The same vault may have been here under another name: then its log is in that folder, and isn't missing.
+            let elsewhere = |x: &Value| {
+                let id = s(x, "id").strip_prefix("sigillo:");
+                let here = |p: &Places| std::fs::read_to_string(p.pc_id()).is_ok_and(|t| Some(t.trim()) == id);
+                vaults::all(&app.places).iter().any(|p| p.id() != app.places.id() && here(p))
+            };
+            let seals = app.store.items("sigillo");
+            let gone = count > 0 || !host.is_empty() && seals.iter().any(|x| s(x, "pc") == host && !elsewhere(x));
             app.audit.i.lock().unwrap().key = None;
             if gone {
                 app.audit.add(json!({

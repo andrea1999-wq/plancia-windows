@@ -40,8 +40,10 @@ export function GateVaults() {
     const out = (e: Event) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false)
     }
-    window.addEventListener('mousedown', out)
-    return () => window.removeEventListener('mousedown', out)
+    // Also when the keyboard goes on to the rest of the page.
+    const l = ['mousedown', 'focusin']
+    l.forEach(e => window.addEventListener(e, out))
+    return () => l.forEach(e => window.removeEventListener(e, out))
   }, [open])
   if (!others.length) return null
   return (

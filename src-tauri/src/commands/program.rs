@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::SeqCst},
     time::Duration,
 };
@@ -136,7 +136,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
             Value::Null
         }
         "syncDrive" => {
-            let f = on_drive(call.text(0).to_string()).await?;
+            let f = offered(call.text(0).to_string(), false).await?;
             let g = f.clone();
             heavy(move || std::fs::create_dir_all(g.parent().unwrap())).await.map_err(|e| e.to_string())?;
             sync_to(f.to_string_lossy().into_owned()).await?;
@@ -147,7 +147,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
             Value::Null
         }
         "syncNow" => {
-            heavy(|| app.store.sync()).await;
+            heavy(|| vaults::sync(app)).await;
             app.push();
             Value::Null
         }
@@ -186,52 +186,51 @@ pub async fn run(call: &Call<'_>) -> Answer {
     }))
 }
 
-/// The interface can only point to a file inside one of the drives found, never to an arbitrary path.
-pub async fn on_drive(f: String) -> Result<PathBuf, String> {
+/// The interface can only point to a file inside one of the drives found, never to an arbitrary path. `empty`: to start
+/// from a vault that another PC has put there.
+async fn offered(f: String, empty: bool) -> Result<PathBuf, String> {
     heavy(move || {
-        drive::find(&home())
-            .into_iter()
-            .map(|d| vaults::on_drive(&app().places, d.file()))
-            .find(|x| x.to_string_lossy() == f)
+        let usual = drive::find(&home()).iter().map(|d| d.file()).collect();
+        let l = vaults::on_drives(&app().places, usual, empty).into_iter();
+        l.flat_map(|s| s.more.into_iter().map(|m| m.1).chain([s.file])).find(|x| x.to_string_lossy() == f)
     })
     .await
     .ok_or_else(|| tr!("Questo drive non c'è più"))
 }
-
-/// The same for a vault that is still empty: it can also start from one that another PC has put there.
 pub async fn first_from(f: String) -> Result<PathBuf, String> {
-    let g = f.clone();
-    let more = move || {
-        let p = &app().places;
-        let l = drive::find(&home()).into_iter().flat_map(|d| vaults::also_there(p, &d.file()));
-        l.map(|(_, f)| f).find(|x| x.to_string_lossy() == g)
-    };
-    match heavy(more).await {
-        Some(f) => Ok(f),
-        None => on_drive(f).await,
-    }
+    offered(f, true).await
 }
 
-async fn sync_to(f: String) -> Result<(), String> {
-    let g = PathBuf::from(&f);
-    // First who has it for sure: there is no point in asking then.
-    let doubt = heavy(move || vaults::doubtful(&app().places, &g) && vaults::free(&app().places, &g).is_ok()).await;
-    if doubt
-        && !app()
-            .confirm(
-                tr!("Unire con questo file?"),
-                tr!("In questo file c'è già un archivio. Se è lo stesso di questa finestra, unisci. Se è un altro, annulla: i contenuti si mescolerebbero."),
-                tr!("Unisci"),
-                true,
-            )
-            .await
-    {
-        return Ok(());
-    }
-    let g = f.clone();
-    heavy(move || vaults::claim(app(), &g)).await?;
+async fn connect(f: String) {
     app().store.set_sync_file(&f);
     heavy(|| app().store.sync()).await;
+}
+async fn sync_to(f: String) -> Result<(), String> {
+    let before = vaults::place(app());
+    let g = f.clone();
+    heavy(move || vaults::claim(app(), &g)).await?;
+    connect(f.clone()).await;
+    if app().store.sync_state()["state"] == "estraneo" {
+        let place = PathBuf::from(&f).parent().unwrap_or(Path::new("")).display().to_string();
+        let what = tr!(
+            "In questo file c'è un archivio che non ha niente in comune con quello aperto: sembra un altro. Se unisci, i contenuti si mescolano qui e nel file."
+        );
+        let other = tr!("Se annulli, Plancia propone un posto solo per questo archivio.");
+        let text = format!("{place}\n\n{what}\n\n{other}");
+        if app().confirm(tr!("Unire con questo file?"), text, tr!("Unisci"), true).await {
+            app().store.welcome();
+            heavy(|| vaults::sync(app())).await;
+        } else {
+            let r = heavy(move || {
+                vaults::decline(app(), &f)?;
+                vaults::back(app(), before)
+            })
+            .await;
+            connect(r.clone().unwrap_or_default()).await;
+            app().push();
+            return r.map(|_| ());
+        }
+    }
     app().push();
     Ok(())
 }

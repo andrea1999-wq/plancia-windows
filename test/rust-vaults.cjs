@@ -15,13 +15,36 @@ const {
   path,
   assert,
 } = require('./rust-base.cjs')
-const DATA = path.join(T, 'dati'),
+const http = require('http'),
+  crypto = require('crypto'),
+  DATA = path.join(T, 'dati'),
   HOME = path.join(T, 'casa'),
-  env = { HOME },
+  // Something that says it is OpenVPN and that it is connected.
+  OPENVPN = path.join(T, 'openvpn'),
+  env = { HOME, PLANCIA_OPENVPN: OPENVPN },
   PW = 'la-stessa-password',
   book = () => JSON.parse(fs.readFileSync(path.join(DATA, 'archivi.json'), 'utf8')),
   APP = process.env.APP || path.join(__dirname, '../src-tauri/target/debug/plancia')
 fs.mkdirSync(path.join(HOME, 'Nextcloud'), { recursive: true })
+fs.writeFileSync(
+  OPENVPN,
+  `#!${process.execPath}
+const a = process.argv, i = a.indexOf('--management'), s = require('net').connect(+a[i + 2], a[i + 1])
+let text = ''
+s.write('ENTER PASSWORD:')
+s.on('close', () => process.exit(0))
+s.on('data', d => {
+  text += d
+  for (let n; (n = text.indexOf('\\n')) >= 0; text = text.slice(n + 1)) {
+    const l = text.slice(0, n).trim()
+    s.write(l === 'pid' ? 'SUCCESS: pid=' + process.pid + '\\r\\n' : 'SUCCESS: ok\\r\\n')
+    if (l.startsWith('signal')) s.end()
+    if (l === 'hold release') s.write('>STATE:1,CONNECTED,SUCCESS,10.8.0.2,198.51.100.1,1194,,\\r\\n')
+  }
+})
+`,
+  { mode: 0o755 },
+)
 const session = (name, host) => ({ kind: 'ssh', name, host, port: 22, user: 'u', folder: '', ai: true })
 const state = p => p.val('state'),
   names = async p => (await state(p)).sessions.map(s => s.name).sort(),
@@ -69,6 +92,11 @@ const approve = async (p, button, ...command) => {
   )
   await p.click(button)
 }
+/** Another PC with the same drive. Without the message bus, or it would take the first Plancia for its own. */
+const pc = name => launch({ ...env, PLANCIA_DATA: path.join(T, name), DBUS_SESSION_BUS_ADDRESS: undefined })
+/** Connects to a file on a drive, as a button of the settings does, and answers the question. */
+const connect = (p, file, button, command = 'syncDrive') =>
+  p.ev('(c, f) => void window.plancia.call(c, f)', [command, file]).then(() => p.click(button))
 const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name: 'list_sessions', arguments: {} }))
 
 ;(async () => {
@@ -167,26 +195,93 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   ok('di chi è un file lo dice il contenuto')
 
   // Another PC, with the same drive and the same password: at the start it sees both vaults.
-  // Without the message bus, or it would take the first Plancia for its own.
-  const C = await launch({ ...env, PLANCIA_DATA: path.join(T, 'altro-pc'), DBUS_SESSION_BUS_ADDRESS: undefined })
+  let C = await pc('altro-pc')
   await until(() => C.has('Benvenuto'), 'altro PC')
   await C.click('Ho già un archivio')
   await until(() => C.has('Apri da Nextcloud: Privato'), 'i due archivi')
   await sleep(300)
   shot('archivi-altro-pc')
-  await C.click('Crea un archivio nuovo')
+  await C.fill('Password principale', PW)
+  await C.click('Apri da Nextcloud: Privato')
+  await until(async () => (await state(C)).sync.state === 'ok', 'aperto dal drive')
+  assert.deepEqual(await names(C), ['srv-privato'])
+  // Off and on again: it goes back to its file, not to the usual place, where the other vault is.
+  await C.val('syncOff')
+  assert.equal(await drive(C), own)
+  await C.val('syncDrive', own)
+  assert.deepEqual([(await state(C)).sync.state, await names(C)], ['ok', ['srv-privato']])
+  await killed(C)
+  ok('un altro PC apre quello giusto e ci resta')
+
+  // A PC with one vault, which knows nothing of these: nothing is merged unless the user says so.
+  C = await pc('terzo-pc')
+  await until(() => C.has('Benvenuto'), 'terzo PC')
   await C.val('create', PW)
   await C.val('sessionSave', session('srv-altro', '10.0.0.3'))
+  const before = fs.readFileSync(usual)
+  assert.equal(await drive(C), usual)
+  await connect(C, usual, 'Annulla')
+  await until(async () => (await state(C)).settings.syncFile === '', 'annullato')
+  assert.deepEqual([await names(C), await names(A)], [['srv-altro'], ['srv-lavoro']])
+  assert(before.equals(fs.readFileSync(usual)))
+  assert.equal(await drive(C), path.join(HOME, 'Nextcloud/Plancia/Principale/archivio.plancia'))
   const far = path.join(HOME, 'Dropbox/Plancia/archivio.plancia')
   fs.mkdirSync(path.join(HOME, 'Dropbox'))
   await C.val('syncDrive', far)
+  assert.equal((await state(C)).sync.state, 'ok')
+  await connect(B, far, 'Annulla')
+  await until(async () => (await state(B)).settings.syncFile === own, 'di nuovo il suo')
+  await until(async () => (await state(B)).sync.state === 'ok', 'sincronizzato')
+  assert.deepEqual(await names(B), ['srv-privato'])
+  ok('due archivi senza niente in comune non si uniscono da soli')
+
+  // The drive puts another vault's file in the place of this one's while Plancia is open.
+  const good = fs.readFileSync(own)
+  fs.copyFileSync(far, own)
+  await until(async () => (await state(B)).sync.state === 'estraneo', 'file di un altro')
+  await until(() => B.has('non ho unito niente'), 'avviso')
+  await sleep(6000)
+  assert.deepEqual(await names(B), ['srv-privato'])
+  assert(fs.readFileSync(far).equals(fs.readFileSync(own)))
+  assert.equal(await drive(B), path.join(HOME, `Nextcloud/Plancia/Privato ${id.slice(0, 4)}/archivio.plancia`))
+  shot('archivi-estraneo')
+  fs.writeFileSync(own, good)
+  await until(async () => (await state(B)).sync.state === 'ok', 'di nuovo in ordine')
+  await until(async () => (await drive(B)) === own, 'al suo posto')
+  ok('un file scambiato dal drive ferma la sincronizzazione')
+
+  // If that is what the user wants, they are merged: the folder isn't offered again, but it can be chosen.
+  assert.match(await C.err('syncDrive', usual), /drive/)
+  await connect(C, usual, 'Unisci', 'testSync')
+  await until(async () => (await names(C)).length === 2, 'uniti')
+  await until(async () => (await names(A)).length === 2, 'uniti anche qui')
+  const extra = (await state(A)).sessions.find(s => s.name === 'srv-altro').id
   await killed(C)
-  // Nobody here knows that file: only the user can say whether it is the same vault.
-  const answered = c => B.ev('f => void window.plancia.call("syncDrive", f)', [far]).then(() => B.click(c))
-  await answered('Annulla')
-  await sleep(1500)
-  assert.deepEqual([await names(B), (await state(B)).settings.syncFile], [['srv-privato'], own])
-  ok('un file sconosciuto si unisce solo se lo dice chi usa Plancia')
+  await A.val('sessionDelete', extra)
+  await until(async () => (await names(A)).length === 1, 'come prima')
+  ok('unirli resta possibile')
+
+  // An OpenVPN changes the routes of the whole PC: the other vault's counts too.
+  const profile = path.join(T, 'vpn.ovpn'),
+    live = async p => (await state(p)).vpns[0].live.state,
+    on = async p => p.ev('i => void window.plancia.call("vpnStart", i)', [(await state(p)).vpns[0].id])
+  fs.writeFileSync(profile, 'client\ndev tun\nproto udp\nremote 198.51.100.1 1194\n<ca>\nx\n</ca>\n')
+  for (const p of [A, B]) await p.val('testVpn', profile)
+  await on(A)
+  await until(async () => (await live(A)) === 'accesa', 'VPN del primo')
+  await on(B)
+  await until(() => B.has("una dell'archivio Principale"), 'domanda')
+  await B.click('Annulla')
+  await until(async () => (await live(B)) === 'spenta', 'annullata')
+  await A.val('vpnStop', (await state(A)).vpns[0].id)
+  await until(async () => {
+    if ((await live(B)) === 'spenta') await on(B)
+    await sleep(500)
+    if (await B.has("una dell'archivio")) await B.click('Annulla')
+    return (await live(B)) === 'accesa'
+  }, 'da sola va senza domande')
+  await B.val('vpnStop', (await state(B)).vpns[0].id)
+  ok('una OpenVPN alla volta, anche tra due archivi')
 
   // In common: language and look. Of each: everything else.
   await A.val('settings', { theme: 'chiaro', lang: 'de', lockMinutes: 60 })
@@ -294,6 +389,95 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   assert.deepEqual(await names(A), ['srv-lavoro'])
   assert.equal(book().last, '')
   ok("si riapre l'ultimo usato")
+
+  // What the window remembers is inside Plancia's own folder, so that it goes with it.
+  const local = path.join(HOME, '.local/share')
+  assert.deepEqual(
+    fs.readdirSync(local).filter(n => n.startsWith('it.plancia')),
+    ['it.plancia.app'],
+  )
+  assert(fs.existsSync(path.join(local, 'it.plancia.app/archivi', id)))
+
+  // Where the message bus doesn't keep a second Plancia from starting, it says so itself and ends.
+  await A.val('sessionSave', session('srv-2', '10.0.0.4'))
+  const second = spawn(APP, ['--vault', '0'], {
+    env: {
+      ...process.env,
+      ...env,
+      PLANCIA_DATA: DATA,
+      PLANCIA_LANG: 'it',
+      DISPLAY: D,
+      GDK_BACKEND: 'x11',
+      DBUS_SESSION_BUS_ADDRESS: undefined,
+    },
+  })
+  kids.push(second)
+  const box = await until(
+    () =>
+      x('search', '--onlyvisible', '--name', '^Plancia$')
+        .split('\n')
+        .find(w => w && x('getwindowpid', w) === String(second.pid)),
+    'avviso',
+  )
+  await sleep(500)
+  shot('archivi-gia-aperto')
+  x('windowactivate', '--sync', box)
+  x('key', 'Return')
+  await until(() => second.exitCode !== null, 'chiusa')
+  assert.equal(second.exitCode, 1)
+  assert.deepEqual(await names(A), ['srv-2', 'srv-lavoro'])
+  ok('lo stesso archivio non si apre due volte')
+
+  // An update replaces the program for everybody.
+  const pair = crypto.generateKeyPairSync('ed25519'),
+    pack = Buffer.from('pacchetto'),
+    file = 'plancia_9.9.9_amd64.deb',
+    data = JSON.stringify({
+      versione: '9.9.9',
+      file,
+      byte: pack.length,
+      sha256: crypto.createHash('sha256').update(pack).digest('hex'),
+      note: 'x',
+      del: '2027-01-01',
+    }),
+    sign = crypto.sign(null, Buffer.from('plancia-aggiornamento-1\n' + data), pair.privateKey).toString('base64'),
+    web = http.createServer((q, a) =>
+      a.end(q.url.endsWith('.json') ? JSON.stringify({ dati: data, firma: sign }) : pack),
+    )
+  await new Promise(go => web.listen(22952, go))
+  fs.mkdirSync(path.join(T, 'bin'))
+  // The administrator's password is being asked for, and then it isn't given.
+  fs.writeFileSync(path.join(T, 'bin/pkexec'), '#!/bin/sh\nsleep 4\nexit 3\n', { mode: 0o755 })
+  await killed(A)
+  A = await launch(
+    {
+      ...env,
+      PATH: path.join(T, 'bin') + ':' + process.env.PATH,
+      PLANCIA_UPDATE: JSON.stringify({
+        base: 'http://localhost:22952',
+        kind: 'deb',
+        key: pair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64'),
+      }),
+    },
+    ['--vault', '0'],
+  )
+  await until(() => A.has('Lavoro è bloccato'), 'di nuovo il primo')
+  await A.val('unlock', PW)
+  await until(async () => {
+    await A.val('updateCheck')
+    return (await state(A)).update.state === 'disponibile'
+  }, 'versione nuova')
+  assert.match(await A.err('updateInstall'), /Prima chiudi gli altri archivi aperti: Privato/)
+  await killed(B)
+  await until(async () => !(await vault(A, 'Privato')).open, 'chiuso')
+  await A.ev('() => void window.plancia.call("updateInstall").then(r => (window.__update = r.error))')
+  await sleep(1500)
+  assert.match(await A.err('vaultOpen', id), /si sta aggiornando/)
+  assert.match(await until(() => A.ev('() => window.__update'), 'rifiutato'), /codice 3/)
+  await A.val('vaultOpen', id)
+  await until(async () => (await vault(A, 'Privato')).open, 'si riapre')
+  web.close()
+  ok('un aggiornamento vuole gli altri archivi chiusi')
 })().then(
   () => finish(0),
   e => {
@@ -304,5 +488,6 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
 )
 function finish(c) {
   kids.forEach(k => k.kill('SIGKILL'))
+  if (c === 0) execFileSync('sh', ['-c', 'pkill -9 -f "[p]lancia --vault" || true'])
   process.exit(c)
 }

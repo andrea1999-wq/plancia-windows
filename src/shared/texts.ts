@@ -2560,11 +2560,6 @@ export const TEXTS: Record<string, [string, string]> = {
     'Das ist der Ordner von Plancia selbst: Wähle einen in deinem Cloudspeicher',
   ],
   'Unire con questo file?': ['Merge with this file?', 'Mit dieser Datei zusammenführen?'],
-  "In questo file c'è già un archivio. Se è lo stesso di questa finestra, unisci. Se è un altro, annulla: i contenuti si mescolerebbero.":
-    [
-      'There is already a vault in this file. If it is the same as in this window, merge. If it is another one, cancel: the contents would mix.',
-      'In dieser Datei liegt schon ein Tresor. Ist es derselbe wie in diesem Fenster, führe ihn zusammen. Ist es ein anderer, brich ab: Die Inhalte würden sich vermischen.',
-    ],
   Unisci: ['Merge', 'Zusammenführen'],
   "una dell'archivio {0}": ['one of the vault {0}', 'eines aus dem Tresor {0}'],
   'In questo file c\'è l\'archivio "{0}", che hai già qui. Se ne vuoi una copia separata, cambia prima la password principale di uno dei due':
@@ -2577,4 +2572,16 @@ export const TEXTS: Record<string, [string, string]> = {
       'This file holds a vault that has nothing in common with the open one: it seems to be another. If you merge, the contents mix here and in the file.',
       'In dieser Datei liegt ein Tresor, der mit dem offenen nichts gemeinsam hat: Es scheint ein anderer zu sein. Führst du sie zusammen, vermischen sich die Inhalte hier und in der Datei.',
     ],
+  "Nel file sul drive c'è un altro archivio, che non ha niente in comune con questo: non ho unito niente": [
+    'The file on the drive holds another vault, which has nothing in common with this one: nothing was merged',
+    'In der Datei im Cloudspeicher liegt ein anderer Tresor, der mit diesem nichts gemeinsam hat: Ich habe nichts zusammengeführt',
+  ],
+  'Scegli un altro posto in Impostazioni → Sincronizzazione.': [
+    'Choose another place in Settings → Sync.',
+    'Wähle unter Einstellungen → Synchronisierung einen anderen Ort.',
+  ],
+  'Se annulli, Plancia propone un posto solo per questo archivio.': [
+    'If you cancel, Plancia offers a place just for this vault.',
+    'Wenn du abbrichst, schlägt Plancia einen eigenen Ort für diesen Tresor vor.',
+  ],
 }

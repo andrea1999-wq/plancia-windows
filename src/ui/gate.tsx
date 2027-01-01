@@ -14,10 +14,12 @@ interface Drive {
   more: { name: string; file: string }[]
 }
 export function useDrives() {
-  const [l, setL] = useState<Drive[]>([])
+  const [l, setL] = useState<Drive[]>([]),
+    s = useUi().app!.settings
   useEffect(() => {
     void call<Drive[]>('drives').then(setL, () => {})
-  }, [])
+    // After a file was refused another place is offered.
+  }, [s.syncFile, s.syncNo?.length])
   return l
 }
 

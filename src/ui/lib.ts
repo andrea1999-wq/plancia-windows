@@ -20,7 +20,10 @@ import { getLang, setLang, tr } from '../shared/i18n'
 
 export interface AppState {
   status: 'nuovo' | 'bloccato' | 'aperto'
-  sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }
+  sync: {
+    state: 'off' | 'ok' | 'errore' | 'password' | /** The file holds another vault. */ 'estraneo'
+    message?: string
+  }
   settings: Settings
   platform: string
   lang: string

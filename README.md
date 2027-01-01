@@ -67,7 +67,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 - The AI risk rating and the masking of secrets help, but they are no guarantee: always read the command.
 - OpenVPN works for the whole PC, WireGuard and Headscale only for Plancia.
 - Headscale: VPN → "Add Headscale", then your server's `https` address and an optional access key. The engine is Tailscale's own open source library, without logging or telemetry; it only talks to the server you choose and to the relays that server lists.
-- Several vaults: if the usual place on your drive is taken, the next vault gets a folder with its name. Updates are installed when the other vaults are closed. Removing a vault from the list deletes nothing you created. Versions before this one only open the first vault: do not connect a drive again there, they do not keep vaults apart.
+- Several vaults: if the usual place on your drive is taken, the next vault gets a folder with its name. Updates are installed when the other vaults are closed. Removing a vault from the list deletes nothing you created. **Before creating a second vault, update Plancia on every PC and phone that uses the same drive**: earlier versions only open the first one, and can merge two vaults that have the same main password.
 - How Plancia protects your servers, and what it does not protect from: [SECURITY.md](SECURITY.md).
 
 ## Building your own
@@ -179,7 +179,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 - La valutazione del rischio dell'AI e l'oscuramento dei segreti aiutano, ma non sono una garanzia: leggi sempre il comando.
 - OpenVPN vale per tutto il PC, WireGuard e Headscale solo per Plancia.
 - Headscale: VPN → "Aggiungi Headscale", poi l'indirizzo `https` del tuo server e, se vuoi, una chiave di accesso. Il motore è la libreria open source di Tailscale, senza registri né telemetria; parla solo con il server che scegli e con i ponti che quel server elenca.
-- Più archivi: se il posto solito sul drive è occupato, il prossimo archivio ha una cartella con il suo nome. Gli aggiornamenti si installano quando gli altri archivi sono chiusi. Togliere un archivio dall'elenco non cancella niente di quello che hai creato. Le versioni precedenti a questa aprono solo il primo archivio: lì non ricollegare un drive, non sanno tenerli separati.
+- Più archivi: se il posto solito sul drive è occupato, il prossimo archivio ha una cartella con il suo nome. Gli aggiornamenti si installano quando gli altri archivi sono chiusi. Togliere un archivio dall'elenco non cancella niente di quello che hai creato. **Prima di creare un secondo archivio aggiorna Plancia su tutti i PC e i telefoni che usano lo stesso drive**: le versioni precedenti aprono solo il primo, e possono unire due archivi che hanno la stessa password principale.
 - Come Plancia protegge i tuoi server, e da che cosa non protegge: [SECURITY.md](SECURITY.md#italiano).
 
 ## Compilarla da sé

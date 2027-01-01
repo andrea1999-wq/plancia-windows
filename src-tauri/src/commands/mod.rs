@@ -156,19 +156,16 @@ async fn locked(call: &Call<'_>) -> Answer {
         }
         "drives" => {
             let l = heavy(|| {
-                drive::find(&home())
-                    .into_iter()
-                    .map(|d| {
-                        let f = vaults::on_drive(&app.places, d.file());
-                        // Only to open one for the first time: a vault that has content would be merged with them.
-                        let more = if app.store.status() == "nuovo" {
-                            vaults::also_there(&app.places, &d.file())
-                        } else {
-                            vec![]
-                        };
+                let l = drive::find(&home());
+                let empty = app.store.status() == "nuovo";
+                let spots = vaults::on_drives(&app.places, l.iter().map(|d| d.file()).collect(), empty);
+                l.iter()
+                    .zip(spots)
+                    .map(|(d, s)| {
                         let more: Vec<Value> =
-                            more.iter().map(|(n, f)| json!({ "name": n, "file": f.to_string_lossy() })).collect();
-                        json!({ "name": d.name, "file": f.to_string_lossy(), "here": f.is_file(), "more": more })
+                            s.more.iter().map(|(n, f)| json!({ "name": n, "file": f.to_string_lossy() })).collect();
+                        let here = s.file.is_file();
+                        json!({ "name": d.name, "file": s.file.to_string_lossy(), "here": here, "more": more })
                     })
                     .collect::<Vec<_>>()
             })
@@ -189,13 +186,22 @@ async fn locked(call: &Call<'_>) -> Answer {
             let Some(f) = f else { return NOTHING };
             let password = call.text(0).to_string();
             heavy(move || {
-                let sync = vaults::free(&app.places, &f)?;
-                app.store.adopt(&f, &password)?;
-                if sync {
-                    let g = f.to_string_lossy();
-                    vaults::claim(app, &g)?;
-                    app.store.set_sync_file(&g)
+                let g = f.to_string_lossy();
+                if !vaults::free(&app.places, &f)? {
+                    app.store.adopt(&f, &password)?;
+                    // A vault of its own from now on, not the one the copy is of. If it fails it is only a little harder
+                    // to tell the two apart.
+                    let _ = app.store.change_password(&password, &password);
+                    return Ok(());
                 }
+                // First the place: if another window takes it, nothing was created here yet.
+                let before = vaults::place(app);
+                vaults::claim(app, &g)?;
+                if let Err(e) = app.store.adopt(&f, &password) {
+                    let _ = vaults::back(app, before);
+                    return Err(e.into());
+                }
+                app.store.set_sync_file(&g);
                 Ok::<_, String>(())
             })
             .await?;
@@ -213,7 +219,7 @@ async fn opened() -> R {
         Duration::from_secs(10),
         tokio::spawn(heavy(|| {
             audit::seal(app(), true);
-            if app().store.sync() {
+            if vaults::sync(app()) {
                 app().push()
             }
         })),
