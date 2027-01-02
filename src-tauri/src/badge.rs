@@ -29,22 +29,31 @@ fn disc(rgba: &mut [u8], side: u32, at: f32, radius: f32, color: [u8; 3]) {
         }
     }
 }
+fn named(color: Option<&str>) -> Option<[u8; 3]> {
+    color.and_then(|c| COLORS.iter().find(|x| x.0 == c)).map(|x| x.1)
+}
+/// The taskbar of Windows takes its picture from the program, and has a place of its own for this. It puts the windows
+/// of all vaults behind one picture, where the last mark that was set wins: to be called for the window that comes to
+/// the front too.
+#[cfg(windows)]
+pub fn taskbar(w: &WebviewWindow, color: Option<&str>) {
+    let mark = named(color).map(|c| {
+        let mut p = vec![0; 32 * 32 * 4];
+        disc(&mut p, 32, 0.5, 0.48, c);
+        Image::new_owned(p, 32, 32)
+    });
+    let _ = w.set_overlay_icon(mark);
+}
 /// `color` is the name in the list of the vaults; without one the icon is the usual one.
 pub fn show(w: &WebviewWindow, color: Option<&str>) {
     use tauri::Manager;
     let Some(icon) = w.app_handle().default_window_icon().cloned() else { return };
-    let color = color.and_then(|c| COLORS.iter().find(|x| x.0 == c)).map(|x| x.1);
     #[cfg(windows)]
     {
-        // The taskbar takes its picture from the program, and has a place of its own for this.
-        let mark = color.map(|c| {
-            let mut p = vec![0; 32 * 32 * 4];
-            disc(&mut p, 32, 0.5, 0.48, c);
-            Image::new_owned(p, 32, 32)
-        });
-        let _ = w.set_overlay_icon(mark);
+        taskbar(w, color);
+        plain(w)
     }
-    let icon = match color {
+    let icon = match named(color) {
         Some(c) if icon.width() == icon.height() => {
             let mut p = icon.rgba().to_vec();
             disc(&mut p, icon.width(), 0.73, 0.26, c);
@@ -53,6 +62,34 @@ pub fn show(w: &WebviewWindow, color: Option<&str>) {
         _ => icon,
     };
     let _ = w.set_icon(icon);
+}
+
+/// A taskbar that shows every window by itself takes the window's big icon instead: without the colour, because the mark
+/// is drawn over it.
+#[cfg(windows)]
+fn plain(w: &WebviewWindow) {
+    use windows_sys::Win32::{
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{
+            ICON_BIG, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, LoadImageW, PostMessageW, WM_SETICON,
+        },
+    };
+    let Ok(h) = w.hwnd() else { return };
+    // SAFETY: the picture is the program's own, which `tauri-build` stores under this number, and shared: Windows frees
+    // it with the program. Of the window only a number is passed on.
+    unsafe {
+        let i = LoadImageW(
+            GetModuleHandleW(std::ptr::null()),
+            IDI_APPLICATION,
+            IMAGE_ICON,
+            0,
+            0,
+            LR_DEFAULTSIZE | LR_SHARED,
+        );
+        if !i.is_null() {
+            PostMessageW(h.0 as _, WM_SETICON, ICON_BIG as usize, i as isize);
+        }
+    }
 }
 
 #[cfg(test)]

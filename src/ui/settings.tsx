@@ -140,7 +140,8 @@ export function Settings({ vaults }: { vaults?: boolean }) {
     s = app!.settings,
     save = (p: any) => attempt(() => call('settings', p)),
     [pw, setPw] = useState(['', '', ''])
-  const drives = useDrives()
+  const drives = useDrives(),
+    where = app!.vaults.length > 1 || !!s.syncNo?.length || new Set(drives.map(d => d.name)).size < drives.length
   // Starting with the PC can be changed outside Plancia, for example from Task Manager.
   useEffect(() => {
     void getState().then(
@@ -190,11 +191,15 @@ export function Settings({ vaults }: { vaults?: boolean }) {
           {drives
             .filter(d => d.file !== s.syncFile)
             .map(d => (
-              <button
-                class="btn"
-                title={d.file}
-                onClick={() => attempt(() => call('syncDrive', d.file))}
-              >{tr`Usa ${d.name}`}</button>
+              <div>
+                <button
+                  class="btn"
+                  title={d.file}
+                  onClick={() => attempt(() => call('syncDrive', d.file))}
+                >{tr`Usa ${d.name}`}</button>
+                {/* With several vaults, or two drives of the same kind, the name alone doesn't say where it leads. */}
+                {where && <small>{d.file.replace(/[\\/][^\\/]*$/, '')}</small>}
+              </div>
             ))}
         </div>
       )}

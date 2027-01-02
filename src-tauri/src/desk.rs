@@ -205,9 +205,14 @@ pub fn open(a: &'static App, id: &str) -> Result<(), String> {
                 }
                 tell_minimised(a, &me, &low)
             }
-            // On several screens the window stays above the taskbar only while it is being used.
-            WindowEvent::Focused(on) if full(a).is_some_and(|f| f.len() > 1) => {
-                let _ = me.set_always_on_top(*on);
+            WindowEvent::Focused(on) => {
+                // On several screens the window stays above the taskbar only while it is being used.
+                if full(a).is_some_and(|f| f.len() > 1) {
+                    let _ = me.set_always_on_top(*on);
+                }
+                if *on {
+                    crate::vaults::ahead(a, &me)
+                }
             }
             _ => {}
         }

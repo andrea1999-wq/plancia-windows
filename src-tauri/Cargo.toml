@@ -64,7 +64,7 @@ schannel = "0.1"
 # Different from Tauri's (0.62) on purpose: with our options that one would have to be rebuilt whole, and it needs a lot
 # of memory.
 windows = { version = "0.61", features = ["Security_Credentials", "Security_Cryptography", "Storage_Streams"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_DataExchange", "Win32_System_ErrorReporting", "Win32_System_RemoteDesktop", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_DataExchange", "Win32_System_ErrorReporting", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 lto = true

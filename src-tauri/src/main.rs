@@ -203,6 +203,7 @@ fn open_window(t: &tauri::App) -> tauri::Result<()> {
                 })
         }
         WindowEvent::Resized(_) => desk::tell_minimised(app(), &me, &low),
+        WindowEvent::Focused(true) => vaults::ahead(app(), &me),
         WindowEvent::Destroyed => quit(),
         _ => {}
     });

@@ -326,11 +326,19 @@ pub fn title(app: &App) -> String {
         _ => "Plancia".into(),
     }
 }
-/// The colour on the window's icon, for the taskbar.
-pub fn mark(app: &App, w: &tauri::WebviewWindow) {
+fn color(app: &App) -> Option<String> {
     let l = list(app);
     let me = l.iter().find(|v| v["me"] == true).filter(|_| l.len() > 1);
-    badge::show(w, me.and_then(|v| v["color"].as_str()))
+    me.and_then(|v| v["color"].as_str()).map(String::from)
+}
+/// The colour on the window's icon, for the taskbar.
+pub fn mark(app: &App, w: &tauri::WebviewWindow) {
+    badge::show(w, color(app).as_deref())
+}
+/// This window has come to the front.
+pub fn ahead(_app: &App, _w: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    badge::taskbar(_w, color(_app).as_deref())
 }
 /// The other vaults in use now, by name.
 pub fn also_open(app: &App) -> Vec<String> {

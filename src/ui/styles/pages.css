@@ -177,6 +177,12 @@
 }
 .drives {
   flex-wrap: wrap;
+  column-gap: 18px;
+}
+.drives small {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 .gate {
   position: fixed;

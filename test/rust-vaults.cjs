@@ -267,6 +267,13 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   // Empty as it is, it would become the other one. Plancia ends while it asks: that is no yes.
   await connect(C, usual)
   await until(() => C.has('Unire con questo file?'), 'domanda')
+  // Nor is it one if it is locked: nobody has said anything about this place.
+  await C.val('lock')
+  await until(async () => !(await state(C)).settings.syncNext, 'domanda ritirata')
+  await C.val('unlock', PW)
+  assert.deepEqual([(await state(C)).settings.syncNo, await drive(C), await names(C)], [undefined, usual, []])
+  await connect(C, usual)
+  await until(() => C.has('Unire con questo file?'), 'di nuovo la domanda')
   await killed(C)
   C = await pc('terzo-pc')
   await until(() => C.has('Plancia è bloccata'), 'di nuovo il terzo PC')

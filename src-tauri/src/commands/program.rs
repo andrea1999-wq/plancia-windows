@@ -205,43 +205,48 @@ async fn connect(f: String) {
     app().store.set_sync_file(&f);
     heavy(|| app().store.sync()).await;
 }
+/// The earlier place stays. `refused`: from now on another one is offered instead of this.
+async fn stay(f: String, refused: bool) -> Result<(), String> {
+    let before = heavy(move || {
+        if refused {
+            vaults::decline(app(), &f)?
+        }
+        vaults::back(app())
+    })
+    .await?;
+    connect(before).await;
+    app().push();
+    Ok(())
+}
 async fn sync_to(f: String) -> Result<(), String> {
     let g = f.clone();
     heavy(move || vaults::claim(app(), &g)).await?;
     connect(f.clone()).await;
+    let state = || app().store.sync_state()["state"].clone();
+    let place = PathBuf::from(&f).parent().unwrap_or(Path::new("")).display().to_string();
     // A drive may put yet another one there while the user is thinking: then it is asked again.
-    while app().store.sync_state()["state"] == "estraneo" {
-        let place = PathBuf::from(&f).parent().unwrap_or(Path::new("")).display().to_string();
+    while state() == "estraneo" {
         let what = tr!(
             "In questo file c'è un archivio che non ha niente in comune con quello aperto: sembra un altro. Se unisci, i contenuti si mescolano qui e nel file."
         );
         let other = tr!("Se annulli, Plancia propone un posto solo per questo archivio.");
         let text = format!("{place}\n\n{what}\n\n{other}");
-        if app().confirm(tr!("Unire con questo file?"), text, tr!("Unisci"), true).await {
-            app().store.welcome();
-            heavy(|| app().store.sync()).await;
-            continue;
+        let says = app().decide(tr!("Unire con questo file?"), text, tr!("Unisci")).await;
+        // Locked in the meantime: that is no answer, and nobody has refused this place.
+        if says != Some(true) || app().store.status() != "aperto" {
+            return stay(f, says == Some(false)).await;
         }
-        let before = heavy(move || {
-            vaults::decline(app(), &f)?;
-            vaults::back(app())
-        })
-        .await?;
-        connect(before).await;
-        app().push();
-        return Ok(());
+        app().store.welcome();
+        heavy(|| app().store.sync()).await;
+    }
+    // Nobody has looked into the file yet, because Plancia was locked at this very moment.
+    if state() == "off" && !f.is_empty() {
+        return stay(f, false).await;
     }
     // Somebody else's vault, most likely: each has a password of its own. Staying here would lead nowhere.
     let g = f.clone();
-    if app().store.sync_state()["state"] == "password" && !heavy(move || vaults::known(app(), &g)).await {
-        let place = PathBuf::from(&f).parent().unwrap_or(Path::new("")).display().to_string();
-        let before = heavy(move || {
-            vaults::decline(app(), &f)?;
-            vaults::back(app())
-        })
-        .await?;
-        connect(before).await;
-        app().push();
+    if state() == "password" && !heavy(move || vaults::known(app(), &g)).await {
+        stay(f, true).await?;
         return Err(tr!(
             "In {0} c'è un archivio con un'altra password principale: non l'ho collegato. Plancia ora propone un posto solo per questo archivio",
             place

@@ -179,6 +179,10 @@ impl App {
     /// The question appears in the window that caused it; if that window closes or doesn't answer, or nobody decides
     /// within ten minutes, it counts as cancelled.
     pub async fn ask(&self, win: &str, q: Q) -> Option<Vec<String>> {
+        self.asked(win, q).await.flatten()
+    }
+    /// The same, but None = nobody has answered: Plancia was locked, for example.
+    async fn asked(&self, win: &str, q: Q) -> Option<Option<Vec<String>>> {
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.asks.lock().unwrap().insert(id.clone(), (tx, win.into()));
@@ -193,7 +197,12 @@ impl App {
         if self.h.get_webview_window(win).is_none() || self.h.emit_to(win, "plancia", json!(["ask", v])).is_err() {
             return None;
         }
-        tokio::time::timeout(PATIENCE, rx).await.ok()?.ok().flatten()
+        tokio::time::timeout(PATIENCE, rx).await.ok()?.ok()
+    }
+    /// For a "no" with consequences: None = nobody has answered.
+    pub async fn decide(&self, title: String, text: String, ok: String) -> Option<bool> {
+        let q = Q { title, text: Some(text), ok, danger: true, ..Q::default() };
+        self.asked("main", q).await.map(|a| a.is_some())
     }
     pub async fn confirm(&self, title: String, text: String, ok: String, danger: bool) -> bool {
         self.confirm_in("main", title, text, ok, danger).await

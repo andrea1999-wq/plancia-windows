@@ -19,7 +19,7 @@ export function useDrives() {
   useEffect(() => {
     void call<Drive[]>('drives').then(setL, () => {})
     // After a file was refused another place is offered.
-  }, [s.syncFile, s.syncNo?.length])
+  }, [s.syncFile, JSON.stringify(s.syncNo)])
   return l
 }
 
