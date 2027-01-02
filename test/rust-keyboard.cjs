@@ -182,6 +182,33 @@ const arrives = async (p, n) => {
   await until(() => A.ev('() => document.activeElement.classList.contains("vault-name")'), 'di nuovo sul nome')
   ok('anche solo con la tastiera')
 
+  // While it is locked the name on top leads to the others too, and nothing else up there or behind it can be used.
+  await A.val('lock')
+  await until(() => A.has('Lavoro è bloccato'), 'bloccato')
+  assert.deepEqual(
+    await A.ev(
+      '() => [...document.querySelectorAll(".shell :is(button, input, textarea, select, a)")].filter(e => !e.closest("[inert]")).map(e => e.className)',
+    ),
+    ['vault-name'],
+  )
+  await press(A, '.gate input')
+  await press(A, '.vault-name')
+  assert.deepEqual(
+    await A.ev('() => [...document.querySelectorAll(".vault-list button span")].map(e => e.innerText)'),
+    ['Privato'],
+  )
+  shot('tastiera-bloccato-elenco')
+  x('key', 'Escape')
+  await sleep(300)
+  x('type', 'abc')
+  await until(() => A.ev('() => document.querySelector(".gate input").value === "abc"'), 'di nuovo nella password')
+  await press(A, '.vault-name')
+  await press(A, '.vault-list button', 'Privato', 0)
+  await until(() => x('getwindowname', x('getactivewindow')) === 'Privato – Plancia', 'davanti il secondo')
+  assert((await A.val('state')).status === 'bloccato')
+  await front('^Lavoro – Plancia$')
+  ok('anche da bloccato si passa a un altro archivio dal nome in alto')
+
   A.app.kill()
   await until(() => A.gone, 'chiusa')
   await sleep(500)

@@ -524,13 +524,19 @@ function App() {
     s = app.sync.state
   return (
     <>
-      <div class={'shell plat-' + app.platform} inert={!isOpen}>
+      <div class={'shell plat-' + app.platform}>
         <header class="bar" style={vaultHue}>
-          <button class="ib" title={tr`Mostra o nascondi i server`} onClick={() => set({ sidebar: !u.sidebar })}>
+          <button
+            class="ib"
+            inert={!isOpen}
+            title={tr`Mostra o nascondi i server`}
+            onClick={() => set({ sidebar: !u.sidebar })}
+          >
             <Icon n="sidebar" />
           </button>
           <Logo s={22} />
           <b class="brand">Plancia</b>
+          {/* The only thing up here that works while Plancia is locked. */}
           <VaultName />
           {isOpen && (
             <button
@@ -606,7 +612,7 @@ function App() {
           )}
         </header>
         {everOpen && (
-          <main>
+          <main inert={!isOpen}>
             {u.sidebar && isOpen && <Sidebar />}
             <div
               class={'stage n' + n}

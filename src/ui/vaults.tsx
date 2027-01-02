@@ -159,16 +159,14 @@ function VaultMenu({ kind, title, children }: { kind: 'corner' | 'name'; title: 
     </div>
   )
 }
-/** In the bar on top: which vault this is, and the way to the others. */
+/** In the bar on top, also while it is locked: which vault this is, and the way to the others. */
 export function VaultName() {
-  const v = useVault(),
-    open = useUi().app!.status === 'aperto'
+  const v = useVault()
   return v ? (
     <VaultMenu kind="name" title={tr`Archivio di questa finestra` + ': ' + v.name}>
       <Spot v={v} />
       <span>{v.name}</span>
-      {/* On the lock screen the way to the others is the folder in the corner. */}
-      {open && <Icon n="chevron" s={12} />}
+      <Icon n="chevron" s={12} />
     </VaultMenu>
   ) : null
 }
