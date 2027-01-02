@@ -180,15 +180,126 @@ select option {
   padding: 16px 16px 6px 20px;
   color: var(--accent);
 }
-.modal.danger header {
-  color: var(--bad);
-}
 .modal h2 {
   flex: 1;
   font-size: 16px;
   font-weight: 650;
   color: var(--text);
   overflow-wrap: anywhere;
+}
+/* A question that can cost something doesn't look like the others. */
+.modal.danger {
+  border-color: #c4273a;
+}
+.modal.danger header {
+  padding: 13px 20px;
+  border-radius: 15px 15px 0 0;
+  background: #c4273a;
+}
+.modal.danger header,
+.modal.danger h2 {
+  color: #fff;
+}
+/* Something with this name is already there. */
+.clash .body {
+  gap: 16px;
+}
+.clash header small {
+  margin-left: auto;
+  color: var(--dim);
+}
+.clash .what {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.clash .what > div {
+  display: grid;
+  min-width: 0;
+}
+.clash .what b {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.clash .what small {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.clash .two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.clash .two > div {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.clash .two small {
+  color: var(--dim);
+}
+.clash .two .newer {
+  border-color: var(--accent);
+}
+.clash .two em {
+  position: absolute;
+  top: 9px;
+  right: 12px;
+  color: var(--accent);
+  font-size: 12px;
+  font-style: normal;
+}
+.clash .seg {
+  width: 100%;
+}
+.clash .seg button {
+  flex: 1 1 auto;
+  justify-content: center;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.clash .seg .on.red {
+  background: var(--bad);
+  color: #1d0508;
+}
+[data-theme='chiaro'] .clash .seg .on.red {
+  color: #fff;
+}
+.clash .so {
+  margin: -6px 2px 0;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.clash .so b {
+  color: var(--text);
+}
+.clash .so small {
+  display: block;
+  margin-top: 4px;
+}
+.stake {
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+.skipped {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  user-select: text;
+}
+.skipped dt {
+  overflow-wrap: anywhere;
+}
+.skipped dd {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12.5px;
 }
 .modal .body {
   padding: 12px 20px 18px;

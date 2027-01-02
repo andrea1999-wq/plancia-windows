@@ -655,18 +655,93 @@ export const TEXTS: Record<string, [string, string]> = {
   'File caricato': ['File uploaded', 'Datei hochgeladen'],
   '{0} file caricati': ['{0} files uploaded', '{0} Dateien hochgeladen'],
   Scaricato: ['Downloaded', 'Heruntergeladen'],
-  'Nome non valido': ['Invalid name', 'Ungültiger Name'],
+  'Il nome non può essere vuoto né contenere /': [
+    'The name cannot be empty or contain /',
+    'Der Name darf nicht leer sein und kein / enthalten',
+  ],
+  'Il nome è troppo lungo': ['The name is too long', 'Der Name ist zu lang'],
+  'La cartella non è ancora arrivata': ['The folder has not arrived yet', 'Der Ordner ist noch nicht da'],
+  "La cartella {0} non c'è più": ['The folder {0} is gone', 'Den Ordner {0} gibt es nicht mehr'],
+  'Non aspettare': ['Do not wait', 'Nicht warten'],
+  'Interrompo… il server non risponde': [
+    'Stopping… the server does not answer',
+    'Wird abgebrochen… der Server antwortet nicht',
+  ],
+  'Chiudere la scheda?': ['Close the tab?', 'Tab schließen?'],
+  "Qui è ancora in corso un'operazione sui file. Se chiudi la scheda, si ferma.": [
+    'Files are still being worked on here. If you close the tab, that stops.',
+    'Hier läuft noch eine Dateiaktion. Wenn du den Tab schließt, hört sie auf.',
+  ],
+  '«{0}» incollato': ['“{0}” pasted', '„{0}“ eingefügt'],
+  '«{0}» copiato': ['“{0}” copied', '„{0}“ kopiert'],
+  '«{0}» spostato': ['“{0}” moved', '„{0}“ verschoben'],
+  '«{0}» eliminato': ['“{0}” deleted', '„{0}“ gelöscht'],
+  '«{0}» scaricato': ['“{0}” downloaded', '„{0}“ heruntergeladen'],
+  '«{0}» pronto da incollare': ['“{0}” ready to paste', '„{0}“ bereit zum Einfügen'],
+  '«{0}» pronto da spostare': ['“{0}” ready to move', '„{0}“ bereit zum Verschieben'],
+  '1 file scaricato': ['1 file downloaded', '1 Datei heruntergeladen'],
   Ricarica: ['Reload', 'Neu laden'],
   Carica: ['Upload', 'Hochladen'],
   Scarica: ['Download', 'Herunterladen'],
   'Nuova cartella': ['New folder', 'Neuer Ordner'],
+  'In avanti': ['Forward', 'Vorwärts'],
+  'Cartella personale': ['Home folder', 'Benutzerverzeichnis'],
   Rinomina: ['Rename', 'Umbenennen'],
   'Carico i file…': ['Loading files…', 'Lade Dateien…'],
   'Cartella vuota': ['Empty folder', 'Leerer Ordner'],
-  'Nascondi i file nascosti': ['Hide hidden files', 'Versteckte Dateien ausblenden'],
-  'Mostra i file nascosti': ['Show hidden files', 'Versteckte Dateien anzeigen'],
+  'Nascondi i file nascosti': ['Hide hidden files', 'Versteckte ausblenden'],
+  'Mostra i file nascosti': ['Show hidden files', 'Versteckte anzeigen'],
   'Rilascia per caricare in': ['Drop to upload to', 'Zum Hochladen ablegen in'],
   Annullato: ['Cancelled', 'Abgebrochen'],
+  '1 selezionato': ['1 selected', '1 ausgewählt'],
+  '{0} selezionati': ['{0} selected', '{0} ausgewählt'],
+  '{0} elementi': ['{0} items', '{0} Elemente'],
+  Taglia: ['Cut', 'Ausschneiden'],
+  'Seleziona tutto': ['Select all', 'Alles auswählen'],
+  Interrompi: ['Stop', 'Abbrechen'],
+  'Interrompo…': ['Stopping…', 'Wird abgebrochen…'],
+  Invio: ['Enter', 'Eingabe'],
+  'Ctrl+C': ['Ctrl+C', 'Strg+C'],
+  'Ctrl+X': ['Ctrl+X', 'Strg+X'],
+  'Ctrl+V': ['Ctrl+V', 'Strg+V'],
+  'Ctrl+A': ['Ctrl+A', 'Strg+A'],
+  'Ctrl+Maiusc+N': ['Ctrl+Shift+N', 'Strg+Umschalt+N'],
+  'Rilascia per spostare in': ['Drop to move to', 'Zum Verschieben ablegen in'],
+  'Rilascia per copiare in': ['Drop to copy to', 'Zum Kopieren ablegen in'],
+  "Qui è già in corso un'operazione: aspetta che finisca o interrompila": [
+    'Something is already running here: wait for it to finish or stop it',
+    'Hier läuft schon etwas: Warte, bis es fertig ist, oder brich es ab',
+  ],
+  'Comincia appena finisce quello che è già in corso qui': [
+    'It starts as soon as what is running here is finished',
+    'Es beginnt, sobald fertig ist, was hier schon läuft',
+  ],
+  '«{0}» scaricato in «{1}»': ['“{0}” downloaded to “{1}”', '„{0}“ nach „{1}“ heruntergeladen'],
+  '{0} elementi scaricati in «{1}»': ['{0} items downloaded to “{1}”', '{0} Elemente nach „{1}“ heruntergeladen'],
+  'Non ho trovato la cartella in cui hai messo i file, quindi non è arrivato niente: riprova. Si possono incollare o trascinare solo sul desktop e nelle cartelle di Esplora file':
+    [
+      'I couldn’t find the folder you put the files in, so nothing has arrived: try again. They can only be pasted or dragged to the desktop and to folders in File Explorer',
+      'Ich habe den Ordner nicht gefunden, in den die Dateien sollten, deshalb ist nichts angekommen: Versuch es noch einmal. Einfügen und ablegen kannst du sie nur auf dem Desktop und in Ordnern des Explorers',
+    ],
+  'In questa cartella è rimasto un file di Plancia che non si può togliere, puoi ignorarlo: {0}': [
+    'A file of Plancia that can’t be removed was left in this folder, you can ignore it: {0}',
+    'In diesem Ordner ist eine Datei von Plancia geblieben, die sich nicht entfernen lässt, du kannst sie ignorieren: {0}',
+  ],
+  '{0} elementi pronti da incollare': ['{0} items ready to paste', '{0} Elemente bereit zum Einfügen'],
+  '{0} elementi pronti da spostare': ['{0} items ready to move', '{0} Elemente bereit zum Verschieben'],
+  '{0} elementi incollati': ['{0} items pasted', '{0} Elemente eingefügt'],
+  '{0} elementi copiati': ['{0} items copied', '{0} Elemente kopiert'],
+  '{0} elementi spostati': ['{0} items moved', '{0} Elemente verschoben'],
+  '{0} elementi eliminati': ['{0} items deleted', '{0} Elemente gelöscht'],
+  '{0} file scaricati': ['{0} files downloaded', '{0} Dateien heruntergeladen'],
+  Avviso: ['Notice', 'Hinweis'],
+  '1 elemento saltato': ['1 item skipped', '1 Element ausgelassen'],
+  '{0} elementi saltati': ['{0} items skipped', '{0} Elemente ausgelassen'],
+  'Trascinati così i file non arrivano: usa "Carica", oppure copiali e incollali qui': [
+    'Files dragged in like this do not arrive: use "Upload", or copy them and paste them here',
+    'So hineingezogene Dateien kommen nicht an: Nimm "Hochladen" oder kopiere sie und füge sie hier ein',
+  ],
+  'File caricati: {0} di {1}': ['{0} of {1} files uploaded', '{0} von {1} Dateien hochgeladen'],
   'Sessione terminata': ['Session ended', 'Sitzung beendet'],
   'Connessione RDP non riuscita': ['RDP connection failed', 'RDP-Verbindung fehlgeschlagen'],
   'Modulo RDP non caricato: {0}': ['RDP module not loaded: {0}', 'RDP-Modul nicht geladen: {0}'],
@@ -1049,14 +1124,361 @@ export const TEXTS: Record<string, [string, string]> = {
   'Accendi AI': ['Turn on AI', 'KI einschalten'],
   'Accesso a {0}': ['Sign in to {0}', 'Anmeldung bei {0}'],
   Collegati: ['Connect', 'Verbinden'],
-  'Eliminare {0}?': ['Delete {0}?', '{0} löschen?'],
-  "{0}\n\nSul server non c'è un cestino.": [
-    '{0}\n\nThere is no recycle bin on the server.',
-    '{0}\n\nAuf dem Server gibt es keinen Papierkorb.',
+  'Eliminare {0} da «{1}»?': ['Delete {0} on “{1}”?', '{0} auf „{1}“ löschen?'],
+  "Sul server non c'è un cestino: quello che elimini non si può recuperare.\n\n{0}": [
+    'There is no recycle bin on the server: what you delete cannot be recovered.\n\n{0}',
+    'Auf dem Server gibt es keinen Papierkorb: Was du löschst, lässt sich nicht zurückholen.\n\n{0}',
   ],
-  'Sovrascrivere?': ['Overwrite?', 'Überschreiben?'],
-  'Esistono già sul server:\n{0}': ['Already on the server:\n{0}', 'Schon auf dem Server vorhanden:\n{0}'],
   Sovrascrivi: ['Overwrite', 'Überschreiben'],
+  'Esiste già un file con questo nome': [
+    'A file with this name already exists',
+    'Es gibt schon eine Datei mit diesem Namen',
+  ],
+  "{0}. Non so se il server l'ha fatto: ricarica l'elenco e controlla": [
+    "{0}. It isn't known whether the server did it: reload the list and check",
+    '{0}. Ob der Server es ausgeführt hat, ist unklar: Lade die Liste neu und sieh nach',
+  ],
+  'Il server non conferma la scrittura su disco': [
+    'The server does not confirm that it has written to its disk',
+    'Der Server bestätigt das Schreiben auf die Festplatte nicht',
+  ],
+  'Il nome è troppo lungo per sostituire questo file in modo sicuro': [
+    'The name is too long to replace this file safely',
+    'Der Name ist zu lang, um diese Datei sicher zu ersetzen',
+  ],
+  'Il file sul server non è completo: copia annullata': [
+    'The file on the server is not complete: copy cancelled',
+    'Die Datei auf dem Server ist nicht vollständig: Kopieren abgebrochen',
+  ],
+  "Qui non posso preparare il file nuovo accanto a quello che c'è: non l'ho toccato": [
+    'The new file cannot be prepared next to the existing one here: it was not touched',
+    'Die neue Datei lässt sich hier nicht neben der vorhandenen vorbereiten: Sie wurde nicht angefasst',
+  ],
+  "Al suo posto c'è un collegamento: non lo sostituisco": [
+    'There is a link in its place: it is not replaced',
+    'An dieser Stelle liegt ein Link: Er wird nicht ersetzt',
+  ],
+  'Non è un file normale (pipe, dispositivo o collegamento interrotto)': [
+    'Not a regular file (pipe, device or broken link)',
+    'Keine normale Datei (Pipe, Gerät oder defekter Link)',
+  ],
+  "Non riesco ad annotare l'operazione su questo PC, quindi mi fermo: {0}": [
+    'The operation cannot be noted down on this PC, so it stops here: {0}',
+    'Der Vorgang lässt sich auf diesem PC nicht vermerken und wird deshalb angehalten: {0}',
+  ],
+  "Un'altra Plancia sta usando questi dati: chiudila, poi riprova": [
+    'Another Plancia is using this data: close it, then try again',
+    'Ein anderes Plancia verwendet diese Daten: Schließe es und versuche es dann noch einmal',
+  ],
+  "Il nome di questa cartella contiene caratteri non validi: scegline un'altra": [
+    'The name of this folder contains invalid characters: choose another one',
+    'Der Name dieses Ordners enthält ungültige Zeichen: Wähle einen anderen',
+  ],
+  'Uno scaricamento in {0} si era interrotto: controlla che ci sia tutto': [
+    'A download to {0} was interrupted: check that everything is there',
+    'Ein Download nach {0} wurde unterbrochen: Prüfe, ob alles da ist',
+  ],
+  '… e altri {0}': ['… and {0} more', '… und {0} weitere'],
+  "Lo spostamento di {0} si era interrotto: l'originale è ancora al suo posto, e c'è anche {1}": [
+    'Moving {0} was interrupted: the original is still in its place, and {1} exists too',
+    'Das Verschieben von {0} wurde unterbrochen: Das Original ist noch an seinem Platz, und {1} gibt es auch',
+  ],
+  'Lo spostamento di {0} si era interrotto: è ancora al suo posto': [
+    'Moving {0} was interrupted: it is still in its place',
+    'Das Verschieben von {0} wurde unterbrochen: Es ist noch an seinem Platz',
+  ],
+  '{0} sul server può essere rimasto incompleto: caricalo di nuovo': [
+    '{0} on the server may be incomplete: upload it again',
+    '{0} auf dem Server ist vielleicht unvollständig: Lade die Datei noch einmal hoch',
+  ],
+  "Un'operazione sui file in {0} si era interrotta: controlla che ci sia tutto": [
+    'A file operation in {0} was interrupted: check that everything is there',
+    'Ein Dateivorgang in {0} wurde unterbrochen: Prüfe, ob alles da ist',
+  ],
+  "Un'operazione sui file in {0} si era interrotta quando questa sessione portava a un altro server: lì può essere rimasto qualcosa a metà":
+    [
+      'A file operation in {0} was interrupted while this session led to another server: something unfinished may still be there',
+      'Ein Dateivorgang in {0} wurde unterbrochen, als diese Sitzung noch zu einem anderen Server führte: Dort kann etwas Unfertiges liegen',
+    ],
+  'La cartella {0} sul server è vuota, forse per un caricamento interrotto': [
+    'The folder {0} on the server is empty, perhaps because of an interrupted upload',
+    'Der Ordner {0} auf dem Server ist leer, vielleicht wegen eines unterbrochenen Uploads',
+  ],
+  '{0} è così piena che il server non la elenca tutta: se ci trovi un nome che finisce in {1}, eliminalo': [
+    '{0} is so full that the server does not list all of it: if you find a name there that ends in {1}, delete it',
+    '{0} ist so voll, dass der Server nicht alles auflistet: Findest du dort einen Namen, der auf {1} endet, lösch ihn',
+  ],
+  'Il file di prima è rimasto come {0}': [
+    'The previous file was kept as {0}',
+    'Die vorherige Datei liegt noch unter {0}',
+  ],
+  "Lo spostamento di {0} si era interrotto e la copia {1} non c'è più: controlla gli originali": [
+    'Moving {0} was interrupted and the copy {1} is gone: check the originals',
+    'Das Verschieben von {0} wurde unterbrochen, und die Kopie {1} ist nicht mehr da: Prüfe die Originale',
+  ],
+  'Lo spostamento di {0} si era interrotto. {1} è completo; questi originali ci sono ancora e puoi eliminarli:\n{2}': [
+    'Moving {0} was interrupted. {1} is complete; these originals are still there and you can delete them:\n{2}',
+    'Das Verschieben von {0} wurde unterbrochen. {1} ist vollständig; diese Originale sind noch da, und du kannst sie löschen:\n{2}',
+  ],
+  'Il salvataggio di {0} si era interrotto: il contenuto di prima è in {1}': [
+    'Saving {0} was interrupted: the previous content is in {1}',
+    'Das Speichern von {0} wurde unterbrochen: Der vorherige Inhalt steht in {1}',
+  ],
+  '{0} è stato copiato per intero, ma alcuni originali sono rimasti': [
+    '{0} was copied completely, but some originals are still there',
+    '{0} wurde vollständig kopiert, aber einige Originale sind noch da',
+  ],
+  'È un altro disco, e questo server non conferma la scrittura: ho copiato e lasciato gli originali al loro posto': [
+    'It is another disk, and this server does not confirm that it has written to it: copied, and the originals were left in place',
+    'Es ist eine andere Festplatte, und dieser Server bestätigt das Schreiben nicht: Es wurde kopiert, die Originale sind geblieben',
+  ],
+  'Spostare {0} in {1}?': ['Move {0} to {1}?', '{0} nach {1} verschieben?'],
+  'Spostare {0} elementi in {1}?': ['Move {0} items to {1}?', '{0} Elemente nach {1} verschieben?'],
+  Sposta: ['Move', 'Verschieben'],
+  "Il server non lo sostituisce, forse perché è su un altro disco ({0}). Elimina prima quello che c'è, o copia": [
+    'The server does not replace it, perhaps because it is on another disk ({0}). Delete the existing one first, or copy',
+    'Der Server ersetzt sie nicht, vielleicht weil sie auf einer anderen Festplatte liegt ({0}). Lösche zuerst die vorhandene oder kopiere',
+  ],
+  "È lo stesso file, raggiunto da un'altra cartella: non c'è niente da spostare": [
+    'It is the same file, reached through another folder: there is nothing to move',
+    'Es ist dieselbe Datei, nur über einen anderen Ordner erreicht: Es gibt nichts zu verschieben',
+  ],
+  'Non riesco a controllare se è lo stesso file, quindi non lo sostituisco: {0}': [
+    'It cannot be checked whether it is the same file, so it is not replaced: {0}',
+    'Es lässt sich nicht prüfen, ob es dieselbe Datei ist, deshalb wird sie nicht ersetzt: {0}',
+  ],
+  "La copia non è uguale all'originale (nomi, dimensioni, proprietario o permessi): annullata": [
+    'The copy differs from the original (names, sizes, owner or permissions): cancelled',
+    'Die Kopie weicht vom Original ab (Namen, Größen, Besitzer oder Rechte): abgebrochen',
+  ],
+  "L'originale è cambiato durante la copia: riprova": [
+    'The original changed while it was being copied: try again',
+    'Das Original hat sich beim Kopieren geändert: Versuche es noch einmal',
+  ],
+  'Non riesco a leggere {0}: {1}': ['{0} cannot be read: {1}', '{0} lässt sich nicht lesen: {1}'],
+  'È un altro disco, e {0} non si può copiare tale e quale (collegamento o file speciale). Copia invece di spostare': [
+    'It is another disk, and {0} cannot be copied exactly as it is (link or special file). Copy instead of moving',
+    'Es ist eine andere Festplatte, und {0} lässt sich nicht unverändert kopieren (Link oder besondere Datei). Kopiere, statt zu verschieben',
+  ],
+  'In {0} è collegato un altro disco: si svuoterebbe. Scollegalo prima': [
+    'Another disk is mounted at {0} and would be emptied. Unmount it first',
+    'Unter {0} ist eine andere Festplatte eingehängt, sie würde geleert. Hänge sie zuerst aus',
+  ],
+  "Non riesco a mantenere proprietario e permessi di {0}, quindi resta dov'è: {1}": [
+    'Owner and permissions of {0} cannot be kept, so it stays where it is: {1}',
+    'Besitzer und Rechte von {0} lassen sich nicht beibehalten, deshalb bleibt es, wo es ist: {1}',
+  ],
+  'È cambiato durante lo spostamento': ['It changed while it was being moved', 'Es hat sich beim Verschieben geändert'],
+  'Interrotto dopo {0} di {1}': ['Stopped after {0} of {1}', 'Abgebrochen nach {0} von {1}'],
+  '{0}. Fatti prima: {1} di {2}': ['{0}. Done before that: {1} of {2}', '{0}. Bis dahin fertig: {1} von {2}'],
+  'Il nome contiene caratteri che Plancia non sa leggere': [
+    'The name contains characters Plancia cannot read',
+    'Der Name enthält Zeichen, die Plancia nicht lesen kann',
+  ],
+  'È un collegamento a una cartella': ['It is a link to a folder', 'Es ist ein Link auf einen Ordner'],
+  Unisci: ['Merge', 'Zusammenführen'],
+  'Nessuno ha risposto alla domanda: non è stato fatto niente': [
+    'Nobody answered the question: nothing was done',
+    'Niemand hat die Frage beantwortet: Es wurde nichts gemacht',
+  ],
+  'Il server non dice quanto è grande questo file, e S3 deve saperlo prima': [
+    'The server does not say how large this file is, and S3 has to know beforehand',
+    'Der Server verrät nicht, wie groß diese Datei ist, und S3 muss es vorher wissen',
+  ],
+  'Una cartella non si può mettere dentro se stessa': [
+    'A folder cannot be put inside itself',
+    'Ein Ordner lässt sich nicht in sich selbst einfügen',
+  ],
+  'In questa cartella non puoi creare file': [
+    'You are not allowed to create files in this folder',
+    'In diesem Ordner darfst du nichts anlegen',
+  ],
+  'Eliminare {0} elementi da «{1}»?': ['Delete {0} items on “{1}”?', '{0} Elemente auf „{1}“ löschen?'],
+  "File: {0}\nCartelle: {1}\nIn tutto: {2}\n\nSul server non c'è un cestino: quello che elimini non si può recuperare.\n\n{3}":
+    [
+      'Files: {0}\nFolders: {1}\nIn total: {2}\n\nThere is no recycle bin on the server: what you delete cannot be recovered.\n\n{3}',
+      'Dateien: {0}\nOrdner: {1}\nInsgesamt: {2}\n\nAuf dem Server gibt es keinen Papierkorb: Was du löschst, lässt sich nicht zurückholen.\n\n{3}',
+    ],
+  'Non riesco a leggere {0}, quindi non elimino niente: {1}': [
+    '{0} cannot be read, so nothing is deleted: {1}',
+    '{0} lässt sich nicht lesen, deshalb wird nichts gelöscht: {1}',
+  ],
+  'Non elimino niente: {0} ha un nome che Plancia non sa leggere': [
+    'Nothing is deleted: {0} has a name Plancia cannot read',
+    'Es wird nichts gelöscht: {0} hat einen Namen, den Plancia nicht lesen kann',
+  ],
+  'Nella cartella {0} non puoi scrivere, quindi gli originali non si potrebbero eliminare. Copia invece di spostare': [
+    'You cannot write to the folder {0}, so the originals could not be deleted. Copy instead of moving',
+    'Im Ordner {0} darfst du nicht schreiben, die Originale ließen sich also nicht löschen. Kopiere, statt zu verschieben',
+  ],
+  'Il server risponde solo "Failure", senza motivo: forse lo spazio è finito o il disco è in sola lettura': [
+    'The server only answers "Failure", without a reason: perhaps the disk is full or read-only',
+    'Der Server antwortet nur mit "Failure", ohne Grund: Vielleicht ist die Festplatte voll oder schreibgeschützt',
+  ],
+  'Il server non dice se {0} è una cartella o un collegamento': [
+    'The server does not say whether {0} is a folder or a link',
+    'Der Server verrät nicht, ob {0} ein Ordner oder ein Link ist',
+  ],
+  "{0} adesso porta in un'altra cartella: lì non tocco niente": [
+    '{0} now leads to another folder: nothing is touched there',
+    '{0} führt jetzt in einen anderen Ordner: Dort wird nichts angefasst',
+  ],
+  "Al posto di questo file adesso ce n'è un altro: non l'ho letto": [
+    'There is another file in place of this one now: it was not read',
+    'An der Stelle dieser Datei liegt jetzt eine andere: Sie wurde nicht gelesen',
+  ],
+  "Al posto del file provvisorio ce n'è un altro: non ci ho scritto": [
+    'There is another file in place of the temporary one: nothing was written to it',
+    'An der Stelle der temporären Datei liegt eine andere: Es wurde nichts hineingeschrieben',
+  ],
+  "Sul server c'è già lo stesso file, o è proprio questo: non l'ho toccato": [
+    'The same file is already on the server, or it is this very one: it was not touched',
+    'Dieselbe Datei liegt schon auf dem Server, oder es ist genau diese: Sie wurde nicht angefasst',
+  ],
+  "Il server non elenca tutto quello che c'è in questa cartella": [
+    'The server does not list everything that is in this folder',
+    'Der Server zeigt nicht alles, was in diesem Ordner liegt',
+  ],
+  'Lo spostamento di {0} si era interrotto e lì manca già qualcosa: è tutto in {1}, non eliminarlo': [
+    'Moving {0} was interrupted and something is already missing there: everything is in {1}, do not delete it',
+    'Das Verschieben von {0} wurde unterbrochen, dort fehlt schon etwas: Alles liegt in {1}, lösche das nicht',
+  ],
+  'Lo spostamento di {0} in {1} si era interrotto. Questi non sono nella copia, o sono cambiati dopo: non eliminarli\n{2}':
+    [
+      'Moving {0} to {1} was interrupted. These are not in the copy, or have changed since: do not delete them\n{2}',
+      'Das Verschieben von {0} nach {1} wurde unterbrochen. Diese Dateien sind nicht in der Kopie oder haben sich danach geändert: Lösche sie nicht\n{2}',
+    ],
+  "Il server non ha conservato l'ultimo salvataggio di {0}: contiene di nuovo il testo di prima": [
+    'The server did not keep the last save of {0}: it contains the earlier text again',
+    'Der Server hat die letzte Speicherung von {0} nicht behalten: Es steht wieder der frühere Text darin',
+  ],
+  'Spostato su un altro disco. Attributi estesi, ACL e collegamenti fisici non passano via SFTP': [
+    'Moved to another disk. Extended attributes, ACLs and hard links do not travel over SFTP',
+    'Auf eine andere Platte verschoben. Erweiterte Attribute, ACLs und Hardlinks gehen über SFTP nicht mit',
+  ],
+  'È un altro disco, e la data di {0} (prima del 1970 o dopo il 2038) non si può conservare. Copia invece di spostare':
+    [
+      'It is another disk, and the date of {0} (before 1970 or after 2038) cannot be kept. Copy instead of moving',
+      'Es ist eine andere Festplatte, und das Datum von {0} (vor 1970 oder nach 2038) lässt sich nicht erhalten. Kopiere, statt zu verschieben',
+    ],
+  'Per questo server la barra rovesciata nel nome separa le cartelle: finirebbe altrove': [
+    'For this server a backslash in a name separates folders: it would end up elsewhere',
+    'Für diesen Server trennt ein umgekehrter Schrägstrich im Namen die Ordner: Es würde woanders landen',
+  ],
+  'Per questo server ha lo stesso nome di {0}': [
+    'For this server it has the same name as {0}',
+    'Für diesen Server heißt es genauso wie {0}',
+  ],
+  'Sul server è un collegamento allo stesso file di {0}': [
+    'On the server it is a link to the same file as {0}',
+    'Auf dem Server ist das eine Verknüpfung auf dieselbe Datei wie {0}',
+  ],
+  '{0}. Forse un programma lo tiene aperto, e adesso ha due nomi: controlla {1}': [
+    '{0}. Perhaps a program has it open, and now it has two names: check {1}',
+    '{0}. Vielleicht hat ein Programm sie geöffnet, und jetzt hat sie zwei Namen: bitte {1} prüfen',
+  ],
+  'Del caricamento di {0} sono rimaste delle parti sul server S3: questa chiave non può eliminarle (AbortMultipartUpload)':
+    [
+      'Parts of the upload of {0} are still on the S3 server: this key may not delete them (AbortMultipartUpload)',
+      'Vom Hochladen von {0} liegen noch Teile auf dem S3-Server: Dieser Schlüssel darf sie nicht löschen (AbortMultipartUpload)',
+    ],
+  'Esiste già': ['Already there', 'Gibt es schon'],
+  Avanti: ['Continue', 'Weiter'],
+  'File {0} di {1}': ['File {0} of {1}', 'Datei {0} von {1}'],
+  'Cartella {0} di {1}': ['Folder {0} of {1}', 'Ordner {0} von {1}'],
+  '1 file': ['1 file', '1 Datei'],
+  '{0} file': ['{0} files', '{0} Dateien'],
+  'più recente': ['newer', 'neuer'],
+  Nuovo: ['New', 'Neu'],
+  'Già presente': ['Existing', 'Vorhanden'],
+  'Tieni entrambi': ['Keep both', 'Beide behalten'],
+  Salta: ['Skip', 'Überspringen'],
+  'La nuova cartella si chiamerà': ['The new folder will be called', 'Der neue Ordner heißt dann'],
+  'Il nuovo file si chiamerà': ['The new file will be called', 'Die neue Datei heißt dann'],
+  "Resta tutto com'è": ['Everything stays as it is', 'Es bleibt alles, wie es ist'],
+  'Le due diventano una. Per i file con lo stesso nome te lo chiedo dopo': [
+    'The two become one. Files with the same name are asked about next',
+    'Aus beiden wird einer. Nach gleichnamigen Dateien frage ich danach',
+  ],
+  '{0} file presenti vengono sostituiti': [
+    '{0} existing files will be replaced',
+    '{0} vorhandene Dateien werden ersetzt',
+  ],
+  'Il file presente viene sostituito': ['The existing file will be replaced', 'Die vorhandene Datei wird ersetzt'],
+  "Anche per l'altra cartella": ['Also for the other folder', 'Auch für den anderen Ordner'],
+  'Anche per le altre {0} cartelle': ['Also for the other {0} folders', 'Auch für die {0} anderen Ordner'],
+  "Anche per l'altro file": ['Also for the other file', 'Auch für die andere Datei'],
+  'Anche per gli altri {0} file': ['Also for the other {0} files', 'Auch für die {0} anderen Dateien'],
+  'Sovrascrivi {0}': ['Overwrite {0}', '{0} überschreiben'],
+  "1 elemento lasciato com'era": ['1 item left as it was', '1 Element blieb, wie es war'],
+  "{0} elementi lasciati com'erano": ['{0} items left as they were', '{0} Elemente blieben, wie sie waren'],
+  'Questo server non sa sostituirlo in un passo solo: per quello copialo invece di spostarlo': [
+    'This server cannot replace it in a single step: to do that, copy it instead of moving it',
+    'Dieser Server kann sie nicht in einem Schritt ersetzen: Dafür kopieren statt verschieben',
+  ],
+  'È su un altro disco: per sostituirlo copialo invece di spostarlo': [
+    'It is on another disk: to replace it, copy it instead of moving it',
+    'Sie liegt auf einer anderen Platte: Zum Ersetzen kopieren statt verschieben',
+  ],
+  'Le cartelle unite sono state copiate: gli originali sono ancora al loro posto': [
+    'Merged folders were copied: the originals are still in place',
+    'Zusammengeführte Ordner wurden kopiert: Die Originale liegen noch an ihrem Platz',
+  ],
+  "Sul server non c'è più spazio": ['There is no space left on the server', 'Auf dem Server ist kein Platz mehr'],
+  "Sul server non c'è abbastanza spazio per questo file": [
+    'There is not enough space on the server for this file',
+    'Auf dem Server ist nicht genug Platz für diese Datei',
+  ],
+  "Su questo PC non c'è più spazio": ['There is no space left on this PC', 'Auf diesem PC ist kein Platz mehr'],
+  'Non ancora copiato': ['Not copied yet', 'Noch nicht kopiert'],
+  "Il server rifiuta un file dopo l'altro senza dire perché: forse il disco è pieno": [
+    'The server refuses one file after the other without saying why: perhaps the disk is full',
+    'Der Server lehnt eine Datei nach der anderen ab, ohne einen Grund zu nennen: Vielleicht ist die Platte voll',
+  ],
+  'Ripeti e scegli «Salta» per quelli che ci sono già: così arriva solo il resto': [
+    'Do it again and choose “Skip” for those that are already there: then only the rest arrives',
+    'Wiederhole es und wähle „Überspringen“ für die, die schon da sind: Dann kommt nur der Rest',
+  ],
+  'Windows non accetta questo nome': ['Windows does not accept this name', 'Windows nimmt diesen Namen nicht an'],
+  "Nel frattempo è cambiato sul server: non l'ho sostituito": [
+    'It has changed on the server in the meantime: I did not replace it',
+    'Auf dem Server hat sich die Datei inzwischen geändert: Ich habe sie nicht ersetzt',
+  ],
+  "Un'operazione sui file in {0} si era interrotta, ma la sua sessione non c'è più: su quel server può essere rimasto qualcosa a metà":
+    [
+      'A file operation in {0} was interrupted, but its session is gone: something unfinished may still be on that server',
+      'Eine Dateiaktion in {0} wurde unterbrochen, aber ihre Sitzung gibt es nicht mehr: Auf dem Server kann etwas Halbfertiges liegen geblieben sein',
+    ],
+  'Gli appunti sono occupati da un altro programma: copia di nuovo': [
+    'The clipboard is in use by another program: copy again',
+    'Die Zwischenablage wird von einem anderen Programm benutzt: Kopiere noch einmal',
+  ],
+  'Caricare un elemento da questo PC?': ['Upload one item from this PC?', 'Ein Element von diesem PC hochladen?'],
+  'Caricare {0} elementi da questo PC?': ['Upload {0} items from this PC?', '{0} Elemente von diesem PC hochladen?'],
+  'Negli appunti ci sono adesso questi, e non più quello che hai copiato in Plancia:\n{0}': [
+    'The clipboard now holds these, and no longer what you copied in Plancia:\n{0}',
+    'In der Zwischenablage liegen jetzt diese und nicht mehr das, was du in Plancia kopiert hast:\n{0}',
+  ],
+  'Aspetta che finiscano i trasferimenti di file, poi cambia la password': [
+    'Wait for the file transfers to finish, then change the password',
+    'Warte, bis die Dateiübertragungen fertig sind, und ändere dann das Passwort',
+  ],
+  'Copiato, non spostato: gli originali sono ancora in «{0}»': [
+    'Copied, not moved: the originals are still in “{0}”',
+    'Kopiert, nicht verschoben: Die Originale liegen noch in „{0}“',
+  ],
+  'Scegli dove salvare': ['Choose where to save', 'Wähle den Zielordner'],
+  "Non c'è niente da incollare": ['There is nothing to paste', 'Es gibt nichts zum Einfügen'],
+  'Negli appunti non ci sono file che Plancia può leggere: salvali prima in una cartella': [
+    'The clipboard holds no files Plancia can read: save them to a folder first',
+    'In der Zwischenablage sind keine Dateien, die Plancia lesen kann: Speichere sie zuerst in einem Ordner',
+  ],
+  'La sessione da cui hai copiato non è più aperta: copia di nuovo': [
+    'The session you copied from is no longer open: copy again',
+    'Die Sitzung, aus der du kopiert hast, ist nicht mehr offen: Kopiere noch einmal',
+  ],
+  '1 trasferimento di file': ['1 file transfer', '1 Dateiübertragung'],
+  '{0} trasferimenti di file': ['{0} file transfers', '{0} Dateiübertragungen'],
   'Risposta del server troppo grande': ["The server's answer is too large", 'Die Antwort des Servers ist zu groß'],
   '{0} prima cifrava la connessione e adesso dice di non saperlo fare: qualcuno potrebbe essersi messo in mezzo. La password non è stata inviata. Se il cambio è voluto, scegli "Cifratura: Nessuna" nella sessione.':
     [

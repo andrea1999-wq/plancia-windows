@@ -108,16 +108,37 @@ const port = p =>
       if (r.error) throw new Error(r.error)
       return t
     }
+    /** Answers what is asked about names that are already there until `p` is over: the folders first, then the files. */
+    const answered = async (p, file = 'Sovrascrivi', folder = 'Unisci', seen = []) => {
+      let over = false
+      const end = () => (over = true)
+      p.then(end, end)
+      while (!over) {
+        const now = await ev(
+          '(f, d) => { const q = document.querySelector(".clash"); if (!q) return null; const head = q.querySelector("header small").innerText; const all = q.querySelector("input[type=checkbox]"); if (all && !all.checked) all.click(); [...q.querySelectorAll(".seg button")].find(b => b.innerText.trim() === (/Cartella/.test(head) ? d : f)).click(); return head + ": " + q.querySelector(".what b").innerText }',
+          [file, folder],
+        )
+        if (now) {
+          seen.push(now)
+          await sleep(120)
+          if (seen.length === 1) shot('q-esiste-gia')
+          await ev('() => { document.querySelector(".clash footer button:last-child")?.click(); return 1 }')
+        }
+        await sleep(120)
+      }
+      return p
+    }
     /** The same tests for every remote store. */
     const all = async (t, dir, o = {}) => {
       const j = (...a) => a.join('/').replace(/\/+/g, '/')
       await val('sftpMkdir', t, j(dir, 'nuova cartella'))
       assert.equal(await val('sftpUpload', t, dir, null), 1)
-      {
-        const p = val('sftpUpload', t, dir, null)
-        await click('Sovrascrivi')
-        assert.equal(await p, 1)
-      }
+      assert.equal(await answered(val('sftpUpload', t, dir, null)), 1)
+      // Both stay: the new one gets a number.
+      assert.equal(await answered(val('sftpUpload', t, dir, null), 'Tieni entrambi'), 1)
+      const twin = val('sftpRemove', t, j(dir, 'carica (2).txt'), false)
+      await click('Elimina')
+      assert.equal(await twin, true)
       let l = await val('sftpList', t, dir)
       assert.deepEqual(
         l.map(e => e.name + (e.dir ? '/' : '')),
@@ -325,6 +346,390 @@ const port = p =>
       assert.deepEqual(await val('sftpList', p, '/dati'), [])
       await val('close', p)
       ok('S3: segreto errato spiegato, e attraverso un server ponte')
+    })
+    // Copying, moving and deleting between folders, disks and servers. /dev/shm is another disk than the home folder.
+    await part('copie', async () => {
+      const F = T + '/copie',
+        SHM = fs.mkdtempSync('/dev/shm/plancia-'),
+        W = (n, x, mode) => fs.writeFileSync(`${F}/${n}`, x, { mode }),
+        read = f => fs.readFileSync(f, 'utf8'),
+        items = (...l) => l.map(p => ({ path: p, dir: fs.existsSync(p) && fs.statSync(p).isDirectory() })),
+        litter = () =>
+          [F, SHM]
+            .flatMap(d => fs.readdirSync(d, { recursive: true }))
+            .filter(f => /\.(parziale|prima)$|\.bak-/.test(f)),
+        /** Is an operation still written down that nobody has looked at yet? Those found after an interruption stay for
+         * ten minutes more, and so does what the editor has saved over FTP. */
+        noted = () => {
+          try {
+            return JSON.parse(read(T + '/dati/in-corso.json')).some(e => !e.since)
+          } catch {
+            return false
+          }
+        },
+        /** Starts a command and presses a button of the question it asks. */
+        yes = async (button, ...a) => {
+          const p = val(...a)
+          await click(button)
+          return p
+        }
+      let tree = {}
+      for (const d of ['a/sito/privata', 'b', 'c']) fs.mkdirSync(`${F}/${d}`, { recursive: true })
+      W('a/sito/index', '<html>', 0o644)
+      W('a/sito/privata/chiave', 'segreta', 0o600)
+      W('a/sito/grande', crypto.randomBytes(40 << 20))
+      W('a/uno', '1111')
+      fs.chmodSync(F + '/a/sito/privata', 0o700)
+      fs.utimesSync(F + '/a/sito/privata/chiave', 1e9, 1e9)
+      // SFTP knows times only in seconds.
+      const look = (d, times = true) =>
+          Object.fromEntries(
+            fs.readdirSync(d, { recursive: true }).map(f => {
+              const s = fs.statSync(`${d}/${f}`),
+                text =
+                  s.isFile() &&
+                  crypto
+                    .createHash('md5')
+                    .update(fs.readFileSync(`${d}/${f}`))
+                    .digest('hex')
+              return [f, times ? [s.mode, text && Math.floor(s.mtimeMs / 1000), text] : text]
+            }),
+          ),
+        same = (d, o) => assert.deepEqual(look(d), o)
+      tree = look(F + '/a/sito')
+      const id = await add({ kind: 'sftp', name: 'Copie', port: 22942, user: me, auth: 'key', keyId: bridge.keyId }),
+        /** Alone this part meets the server for the first time, after the others it is already known. */
+        trust = async () => {
+          const there = () => ev('() => !!window.__r')
+          await until(async () => (await there()) || has('Mi fido, continua'), 'identità')
+          if (!(await there())) await click('Mi fido, continua')
+        },
+        t = await files(id, trust)
+      assert.equal(await val('sftpHeld', t), null)
+      assert.match(await err('sftpPaste', t, F + '/b'), /niente da incollare/)
+      await val('sftpCopy', t, items(F + '/a/sito', F + '/a/uno'), false)
+      assert.deepEqual(await val('sftpHeld', t), { tab: t, paths: [F + '/a/sito', F + '/a/uno'], cut: false })
+      assert.deepEqual(await val('sftpPaste', t, F + '/b'), { done: 4, names: ['sito', 'uno'], skipped: [] })
+      same(F + '/b/sito', tree)
+      // A second time there is something to replace; a copy next to its original gets another name.
+      fs.writeFileSync(F + '/b/sito/index', 'vecchio')
+      const seen = []
+      assert.equal((await answered(val('sftpPaste', t, F + '/b'), 'Sovrascrivi', 'Unisci', seen)).done, 4)
+      assert.deepEqual(seen, ['Cartella 1 di 1: sito', 'File 1 di 4: uno'])
+      same(F + '/b/sito', tree)
+      // Both stay, or nothing is done.
+      const both = await answered(val('sftpPaste', t, F + '/b'), 'Tieni entrambi', 'Tieni entrambi')
+      assert.deepEqual([both.done, both.names], [4, ['sito (2)', 'uno (2)']])
+      same(F + '/b/sito (2)', tree)
+      assert.deepEqual(await answered(val('sftpPaste', t, F + '/b'), 'Salta', 'Salta'), {
+        done: 0,
+        names: [],
+        skipped: [],
+        left: 2,
+      })
+      for (const n of ['sito (2)', 'uno (2)']) fs.rmSync(`${F}/b/${n}`, { recursive: true })
+      assert.deepEqual((await val('sftpPaste', t, F + '/a')).names, ['sito (2)', 'uno (2)'])
+      same(F + '/a/sito (2)', tree)
+      ok('copia sullo stesso server: permessi, orari, domanda unica, nome nuovo accanto')
+      const l = items(F + '/a/sito (2)', F + '/a/uno (2)', F + '/b/sito', F + '/b/uno')
+      assert.deepEqual(await yes('Elimina', 'sftpDeleteMany', t, l), { done: 12, names: [], skipped: [] })
+      assert.deepEqual([fs.readdirSync(F + '/a').sort(), fs.readdirSync(F + '/b')], [['sito', 'uno'], []])
+      ok('eliminazione di più cartelle con una domanda')
+      // Cut: the first paste uses it up. To another disk and back.
+      await val('sftpCopy', t, items(F + '/a/sito', F + '/a/uno'), true)
+      const { hint, ...moved } = await val('sftpPaste', t, SHM)
+      assert.deepEqual(moved, { done: 2, names: ['sito', 'uno'], skipped: [] })
+      assert.match(hint, /Attributi estesi/)
+      same(SHM + '/sito', tree)
+      assert.deepEqual([fs.readdirSync(F + '/a'), await val('sftpHeld', t)], [[], null])
+      assert.deepEqual(
+        (await yes('Sposta', 'sftpSend', t, F + '/c', t, items(SHM + '/sito', SHM + '/uno'), true)).done,
+        2,
+      )
+      same(F + '/c/sito', tree)
+      assert.deepEqual(fs.readdirSync(SHM), [])
+      ok('spostamento su un altro disco e ritorno: tutto uguale, originali tolti')
+      // Another tab is another connection, even to the same server: there it copies.
+      const u = await files(id)
+      await val('sftpCopy', t, items(F + '/c/uno'), true)
+      assert.match((await val('sftpPaste', u, F + '/a')).hint, /non spostato: gli originali sono ancora in/)
+      assert.deepEqual([read(F + '/a/uno'), read(F + '/c/uno')], ['1111', '1111'])
+      await val('sftpCopy', u, items(F + '/a/uno'), false)
+      await val('close', u)
+      assert.equal(await val('sftpHeld', t), null)
+      ok('fra due schede si copia, e chiudendone una si dimentica')
+      assert.equal((await val('sftpDownloadMany', t, items(F + '/c/sito', F + '/c/uno'))).done, 4)
+      assert.deepEqual(look(T + '/salva/sito', false), look(F + '/c/sito', false))
+      assert.equal((await answered(val('sftpDownloadMany', t, items(F + '/c/uno')))).done, 1)
+      const twice = await answered(val('sftpDownloadMany', t, items(F + '/c/uno')), 'Tieni entrambi')
+      assert.deepEqual([twice.done, twice.names], [1, ['uno (2)']])
+      fs.rmSync(T + '/salva/uno (2)')
+      ok('scaricamento di più elementi, con domanda')
+      // Files copied in the file manager.
+      fs.mkdirSync(T + '/dal pc/dentro', { recursive: true })
+      fs.writeFileSync(T + '/dal pc/dentro/è.txt', 'dal file manager')
+      fs.symlinkSync('/', T + '/dal pc/tutto')
+      fs.mkdirSync(T + '/gestore')
+      fs.writeFileSync(T + '/gestore/package.json', '{"name":"gestore","main":"m.js"}')
+      fs.writeFileSync(T + '/gestore/m.js', "require('electron').app.whenReady()")
+      const manager = await require('playwright-core')._electron.launch({
+        executablePath: require('electron'),
+        args: ['--no-sandbox', T + '/gestore'],
+        env: { ...process.env, DISPLAY: D },
+      })
+      try {
+        await val('sftpCopy', t, items(F + '/c/uno'), false)
+        await manager.evaluate(
+          ({ clipboard, ClipboardItem }, l) => clipboard.write([new ClipboardItem({ 'text/uri-list': l })]),
+          `file://${encodeURI(T + '/dal pc')}\r\n`,
+        )
+        // Something was copied here before: any program could have taken its place, so this once it is asked.
+        assert(await val('sftpHeld', t))
+        const asked = val('sftpPaste', t, F + '/b')
+        await until(() => has('dal pc'), 'domanda')
+        // The panel has a button with the same name.
+        await ev('() => [...document.querySelectorAll(".btn.main")].find(b => b.innerText.trim() === "Carica").click()')
+        const o = await asked
+        assert.deepEqual([o.done, o.names, o.skipped.length], [1, ['dal pc'], 1])
+        fs.rmSync(F + '/b/dal pc', { recursive: true })
+        assert.equal((await val('sftpPaste', t, F + '/b')).done, 1)
+        assert.equal(read(F + '/b/dal pc/dentro/è.txt'), 'dal file manager')
+        assert(!fs.existsSync(F + '/b/dal pc/tutto'))
+      } finally {
+        await manager.close()
+      }
+      ok('incolla i file copiati nel gestore file, senza seguire i collegamenti')
+      // The line drops halfway: the next opening of the session puts everything in order.
+      const list = () => fs.readdirSync(F + '/b').length
+      fs.writeFileSync(F + '/c/enorme', '')
+      fs.truncateSync(F + '/c/enorme', 3e9)
+      const v = await files(id)
+      await val('sftpCopy', t, items(F + '/c/enorme'), false)
+      const n = list(),
+        cut = err('sftpPaste', v, F + '/b')
+      await until(() => litter().length === 1, 'copia in corso')
+      const under = p =>
+        execFileSync('ps', ['-eo', 'pid,ppid'], { encoding: 'utf8' })
+          .split('\n')
+          .map(l => l.trim().split(/\s+/).map(Number))
+          .filter(l => l[1] === p)
+          .flatMap(l => [l[0], ...under(l[0])])
+      for (const p of under(sshd.pid)) process.kill(p, 'SIGKILL')
+      assert.doesNotMatch(await cut, /^$|nessuna risposta/)
+      assert.equal(litter().length, 1)
+      // The session leads another way by now: that could be another server, and nothing is touched there.
+      const here = (await val('state')).sessions.find(s => s.id === id)
+      await val('sessionSave', { ...here, jumpId: bridge.id })
+      const elsewhere = await files(id, () => click('Mi fido, continua').catch(() => {}))
+      await val('sftpList', elsewhere, F)
+      await until(() => has('portava a un altro server'), 'avviso')
+      assert.equal(litter().length, 1)
+      await val('close', elsewhere)
+      await val('sessionSave', here)
+      const z = await files(id)
+      await val('sftpList', z, F)
+      await until(() => !litter().length && !noted(), 'pulizia alla riapertura')
+      assert.deepEqual([list(), noted()], [n, false])
+      ok('linea caduta a metà copia: alla riapertura nessun avanzo')
+      // Stopped by hand, or by closing the tab: nothing is left at once.
+      for (const [how, w] of [
+        ['sftpStop', await files(id)],
+        ['close', await files(id)],
+      ]) {
+        await val('sftpCopy', z, items(F + '/c/enorme'), false)
+        const stopped = val('sftpPaste', w, F + '/b')
+        await until(() => litter().length === 1, 'copia in corso')
+        await val(how, w)
+        assert.equal(await stopped, null)
+        assert.deepEqual([litter(), list(), noted()], [[], n, false])
+      }
+      // The tab it reads from has a button too, but that one is for what was started there. Closing it ends the copy, and
+      // then nobody must believe that it has finished.
+      const [from, to] = [await files(id), await files(id)]
+      await val('sftpCopy', from, items(F + '/c/enorme'), false)
+      const lost = err('sftpPaste', to, F + '/b')
+      await until(() => litter().length === 1, 'copia in corso')
+      await val('sftpStop', from)
+      await sleep(300)
+      assert.equal(litter().length, 1)
+      await val('close', from)
+      assert.match(await lost, /non è più aperta/)
+      assert.deepEqual([litter(), list(), noted()], [[], n, false])
+      await val('close', to)
+      fs.rmSync(F + '/c/enorme')
+      ok('fermata a mano o chiudendo una scheda: nessun avanzo, e non in silenzio')
+      // Names that end with a line break, like those macOS gives, and one that is taken.
+      fs.writeFileSync(F + '/c/Icon\r', 'mac')
+      await val('sftpCopy', z, [{ path: F + '/c/Icon\r', dir: false }, ...items(F + '/c/uno')], false)
+      fs.mkdirSync(F + '/d')
+      assert.equal((await val('sftpPaste', z, F + '/d')).done, 2)
+      assert.equal(read(F + '/d/Icon\r'), 'mac')
+      assert.match(await err('sftpMkdir', z, F + '/d'), /Esiste già/)
+      for (const p of [F + '/d', F + '/c/Icon\r']) fs.rmSync(p, { recursive: true })
+      // Locking forgets what was copied, but what is running goes on to the end.
+      const o = await files(id)
+      fs.writeFileSync(F + '/c/lungo', crypto.randomBytes(300 << 20))
+      await val('sftpCopy', z, items(F + '/c/lungo'), false)
+      await ev('(...a) => { window.__d = 0; window.plancia.call(...a).then(r => { window.__d = r }) }', [
+        'sftpPaste',
+        o,
+        F + '/b',
+      ])
+      await until(() => litter().length === 1, 'copia in corso')
+      await val('lock')
+      assert.equal(litter().length, 1, 'troppo veloce: la prova non dice niente')
+      assert.deepEqual(await until(() => ev('() => window.__d'), 'copia', 60000), {
+        value: { done: 1, names: ['lungo'], skipped: [] },
+      })
+      await val('unlock', 'password-di-prova')
+      assert.equal(await val('sftpHeld', z), null)
+      assert(fs.readFileSync(F + '/b/lungo').equals(fs.readFileSync(F + '/c/lungo')))
+      fs.rmSync(F + '/b/lungo')
+      fs.rmSync(F + '/c/lungo')
+      // So does what is being dragged into the window, with the files that follow. A drag that begins now doesn't.
+      const start = (tab, n) => val('sftpDropStart', tab, `${F}/b/tirata/${n}`, 3, false, Date.now()),
+        end = async k => {
+          await ev('async k => { await window.plancia.piece(k, new Uint8Array([100, 97, 10])); return 1 }', [k])
+          await val('sftpDropEnd', o, k)
+        }
+      const first = await start(o, 'uno')
+      await val('lock')
+      await end(first)
+      await end(await start(o, 'due'))
+      assert.match(await err('sftpDropStart', z, F + '/b/tre', 3), /bloccata/)
+      assert.match(await err('sftpList', o, F), /bloccata/)
+      await val('unlock', 'password-di-prova')
+      assert.deepEqual(
+        ['uno', 'due'].map(n => read(`${F}/b/tirata/${n}`).trim()),
+        ['da', 'da'],
+      )
+      fs.rmSync(F + '/b/tirata', { recursive: true })
+      // What was in the question may be replaced, but only as it was then.
+      const drag = async (shown, meanwhile) => {
+        const f = `${F}/b/sopra`
+        fs.writeFileSync(f, 'vecchio')
+        const l = [{ path: 'sopra', dir: false, size: 3, time: 1 }]
+        if (shown) assert.deepEqual(await answered(val('sftpDropAsk', o, F + '/b', l)), { called: {}, left: [] })
+        meanwhile?.(f)
+        const why = await (async () => end(await val('sftpDropStart', o, f, 3, true, Date.now())))().then(
+          () => '',
+          e => e.message,
+        )
+        return [why, read(f)]
+      }
+      assert.deepEqual(await drag(true), ['', 'da\n'])
+      const [why, kept] = await drag(true, f => fs.writeFileSync(f, 'lavoro altrui'))
+      assert.match(why, /cambiato sul server/)
+      assert.equal(kept, 'lavoro altrui')
+      const [unasked, still] = await drag(false)
+      assert.match(unasked, /Esiste già/)
+      assert.equal(still, 'vecchio')
+      assert.deepEqual(await answered(val('sftpDropAsk', o, F + '/b', [{ path: 'sopra' }]), 'Tieni entrambi'), {
+        called: { sopra: 'sopra (2)' },
+        left: [],
+      })
+      fs.rmSync(F + '/b/sopra')
+      assert.deepEqual(litter(), [])
+      ok('trascinamento sopra un file: solo quello della domanda, com’era allora')
+      assert.deepEqual([litter(), noted()], [[], false])
+      // While something is under way the password stays: what is written down is encrypted with its key.
+      const late = await start(o, 'uno')
+      assert.match(await err('password', 'password-di-prova', 'un-altra-password'), /trasferimenti/)
+      await val('sftpDropCancel', o, late)
+      await until(() => !noted() && !litter().length, 'annullato')
+      assert(!fs.existsSync(F + '/b/tirata'))
+      ok('blocco durante il trascinamento: i file arrivano, uno nuovo no')
+      for (const x of [z, o]) await val('close', x)
+      ok('blocco a metà copia: la copia finisce, gli appunti si dimenticano')
+      // Between protocols: SFTP → FTP → S3 → SFTP.
+      fs.mkdirSync(T + '/r-ftp2')
+      fs.mkdirSync(T + '/s3b/dati', { recursive: true })
+      const py = run(
+        'python3',
+        [
+          '-c',
+          `import sys\nfrom pyftpdlib.authorizers import DummyAuthorizer as A\nfrom pyftpdlib.handlers import FTPHandler as H\nfrom pyftpdlib.servers import FTPServer as S\na=A();a.add_user('bob','x',sys.argv[1],perm='elradfmwMT');H.authorizer=a;S(('127.0.0.1',22926),H).serve_forever()`,
+          T + '/r-ftp2',
+        ],
+        { env: { ...process.env, PYTHONPATH: S + '/usr/lib/python3/dist-packages' } },
+      )
+      const gw = run(process.env.S3GW, [
+        '--access',
+        'chiave',
+        '--secret',
+        'segreto',
+        '--port',
+        '127.0.0.1:22931',
+        '--region',
+        'eu-central-1',
+        'posix',
+        T + '/s3b',
+      ])
+      await port(22926)
+      await port(22931)
+      const a = await files(id),
+        f = await files(await add({ kind: 'ftp', name: 'Ftp2', port: 22926, user: 'bob', password: 'x', tls: 'none' })),
+        s = await files(
+          await add({
+            kind: 's3',
+            name: 'S32',
+            port: 22931,
+            tls: 'none',
+            region: 'eu-central-1',
+            user: 'chiave',
+            password: 'segreto',
+          }),
+        ),
+        send = (to, dir, from, l) => val('sftpSend', to, dir, from, l, false),
+        content = d => look(d, false),
+        want = content(F + '/c/sito')
+      assert.equal((await send(f, '/', a, items(F + '/c/sito'))).done, 3)
+      assert.deepEqual(content(T + '/r-ftp2/sito'), want)
+      assert.match(await err('sftpSend', s, '/', f, [{ path: '/sito', dir: true }], false), /Scegli prima un bucket/)
+      assert.equal((await send(s, '/dati', f, [{ path: '/sito', dir: true }])).done, 3)
+      assert.deepEqual((await val('sftpList', s, '/dati/sito')).map(e => e.name).sort(), ['grande', 'index', 'privata'])
+      assert.equal((await send(a, F + '/a', s, [{ path: '/dati/sito', dir: true }])).done, 3)
+      assert.deepEqual(content(F + '/a/sito'), want)
+      // On each of them: a copy next to the original, a move to a free name and one in place of a file, deleting it all.
+      for (const [q, d, there] of [
+        [f, '/', T + '/r-ftp2'],
+        [s, '/dati/', T + '/s3b/dati'],
+      ]) {
+        const it = (n, dir) => ({ path: d + n, dir })
+        await val('sftpMkdir', q, d + 'altra')
+        assert.deepEqual((await send(q, d + 'sito', q, [it('sito/index', false)])).names, ['index (2)'])
+        fs.writeFileSync(there + '/altra/index', 'vecchio')
+        const move = (button, n) => yes(button, 'sftpSend', q, d + 'altra', q, [it(n, false)], true)
+        // In place of a file only a server that does it in one step: here it isn't even offered.
+        const go = val('sftpSend', q, d + 'altra', q, [it('sito/index', false)], true)
+        await until(() => has('copialo invece di spostarlo'), 'perché no')
+        assert(!(await has('Sovrascrivi')))
+        const no = await answered(go, 'Salta')
+        assert.deepEqual([no.done, no.left, read(there + '/altra/index')], [0, 1, 'vecchio'])
+        fs.rmSync(there + '/altra/index')
+        assert.deepEqual(await move('Sposta', 'sito/index'), { done: 1, names: ['index'], skipped: [] })
+        assert.deepEqual(await move('Sposta', 'sito/index (2)'), { done: 1, names: ['index (2)'], skipped: [] })
+        assert.deepEqual([read(there + '/altra/index'), read(there + '/altra/index (2)')], ['<html>', '<html>'])
+        assert.deepEqual(fs.readdirSync(there + '/sito').sort(), ['grande', 'privata'])
+        // This FTP server describes the link as if it were the folder: deleting must not go through it.
+        fs.mkdirSync(there + '/.altrove')
+        fs.writeFileSync(there + '/.altrove/mio', 'resta')
+        if (q === f) fs.symlinkSync('../.altrove', there + '/sito/fuori')
+        assert.deepEqual((await yes('Elimina', 'sftpDeleteMany', q, [it('sito', true), it('altra', true)])).skipped, [])
+        assert.equal(read(there + '/.altrove/mio'), 'resta')
+        assert.deepEqual(
+          fs.readdirSync(there).filter(n => !n.startsWith('.')),
+          [],
+        )
+        await val('close', q)
+      }
+      py.kill()
+      gw.kill()
+      assert.deepEqual(litter(), [])
+      await val('close', a)
+      await val('close', t)
+      fs.rmSync(SHM, { recursive: true })
+      ok("da un protocollo all'altro: SFTP, FTP, S3 e ritorno")
     })
     await part('telnet', async () => {
       fs.writeFileSync(

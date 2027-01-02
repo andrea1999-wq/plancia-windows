@@ -13,15 +13,18 @@ import type {
   Snippet,
   UpdateState,
 } from '../shared/types'
+import type { Clash } from '../shared/clash'
 import { kindOf, target } from './kinds'
 import { folderColor } from '../shared/colors'
 import { getLang, setLang, tr } from '../shared/i18n'
+import { clear } from '../shared/names'
 
 export interface AppState {
   status: 'nuovo' | 'bloccato' | 'aperto'
   sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }
   settings: Settings
   platform: string
+  /** Plancia can drag files out to Explorer. */ explorer?: boolean
   lang: string
   /** Unlocking with Windows Hello: "no" = it isn't there. */ hello?: 'no' | 'spento' | 'acceso' | 'scaduto'
   /** Starts together with the PC. */ autostart: boolean
@@ -48,6 +51,9 @@ export interface AskQ {
   danger?: boolean
   fields?: { label: string; secret: boolean }[]
   ok: string
+  /** A second way of doing it. */ other?: string
+  /** Names that are already there. */ clash?: { at: string; list: Clash[] }
+  /** The page itself is asking, and not the engine. */ reply?: (yes: boolean) => void
 }
 export interface TabUi {
   id: string
@@ -63,6 +69,9 @@ export interface TabUi {
   aiSeen?: number
   run: number
   what?: string
+  /** The folder its files show: after connecting again one goes on from there. */ dir?: string
+  /** The folders to go back to and forward to, the nearest one last. */ trail?: { back: string[]; ahead: string[] }
+  job?: Job
   /**
    * A terminal that starts from a command, for example inside a container: it belongs to that server, but it isn't the
    * server.
@@ -71,10 +80,50 @@ export interface TabUi {
     name: string
   }
 }
+/** What is under way in the files of a tab: one operation at a time. */
+export interface Job {
+  id: string
+  name: string
+  done: number
+  total: number
+  /** File `n` of `of`. */ n?: number
+  of?: number
+  stopping?: boolean
+  /** The tab it reads from, if that is another one. */ from?: string
+}
+/** What came of an operation on several files. `skipped`: path and reason of what was left out. */
+export interface Outcome {
+  done: number
+  /** The names that are now in the target folder. */ names: string[]
+  skipped: [string, string][]
+  /** How many the user wanted to leave as they are. */ left?: number
+  /** Asked about a move, the user wanted a copy. */ copied?: boolean
+  /** To be read before it goes away. */ note?: string
+  /** Completes the good news. */ hint?: string
+}
+export interface Report extends Pick<Outcome, 'skipped'> {
+  text: string
+}
+export interface MenuItem {
+  icon: string
+  label: string
+  keys: string
+  run: () => void
+  off?: boolean
+  /** Begins a new group. */ line?: boolean
+}
+export interface OpenMenu {
+  x: number
+  y: number
+  items: MenuItem[]
+  /** Opened from the keyboard: the first item is ready to be chosen. */ keyboard: boolean
+  /** Who gets the keyboard back. */ back: HTMLElement
+}
 export interface Toast {
   id: number
   text: string
   bad: boolean
+  slot?: string
 }
 interface Native {
   call(m: string, ...a: any[]): Promise<{ value?: any; error?: string }>
@@ -119,6 +168,8 @@ export const ui = {
   active: [null, null, null, null] as (string | null)[],
   focus: 0,
   asks: [] as AskQ[],
+  /** What has to be read before it goes away. */ reports: [] as Report[],
+  menu: null as OpenMenu | null,
   proposals: [] as Proposal[],
   toasts: [] as Toast[],
   aiOpen: false,
@@ -137,13 +188,26 @@ export const ui = {
     | { type: 'hostca' }
     | { type: 'snippets'; tabId?: string }
     | { type: 'multi'; command?: string }
-    | { type: 'file'; tabId: string; path: string; text: string; mtime: number },
+    | { type: 'file'; tabId: string; path: string; text: string; mtime: number; dirty?: boolean },
 }
+/** A window or a question is on top: the keyboard belongs to it. */
+export const covered = () => !!(ui.modal || ui.asks.length || ui.reports.length)
 const listeners = new Set<() => void>()
 export function set(p: Partial<typeof ui>) {
   Object.assign(ui, p)
   listeners.forEach(f => f())
 }
+/** Resolves as soon as it is true. */
+export const when = (is: () => boolean) =>
+  new Promise<void>(ok => {
+    const look = () => {
+      if (!is()) return
+      listeners.delete(look)
+      ok()
+    }
+    listeners.add(look)
+    look()
+  })
 export function useUi() {
   const [, f] = useState(0)
   useEffect(() => {
@@ -170,19 +234,35 @@ export const saveLog = () =>
   attempt(async () => {
     if (await call('logExport')) toast(tr`Log salvato`)
   })
-export function toast(text: string, bad = false) {
-  const id = ++toastId
+/** `slot`: where it comes from. What is said there next takes its place, because it has made it out of date. */
+export function toast(message: string, bad = false, slot?: string) {
+  const id = ++toastId,
+    text = clear(message, 1000)
   /* the same notice isn't repeated in a column */ set({
-    toasts: [...ui.toasts.filter(t => t.text !== text).slice(-3), { id, text, bad }],
+    toasts: [
+      ...ui.toasts.filter(t => t.text !== text && (!slot || t.slot !== slot)).slice(-3),
+      { id, text, bad, slot },
+    ],
   })
   setTimeout(() => set({ toasts: ui.toasts.filter(t => t.id !== id) }), bad ? 9000 : 4000)
 }
+/** What was said there is out of date. */
+export const hush = (slot: string) => {
+  if (ui.toasts.some(t => t.slot === slot)) set({ toasts: ui.toasts.filter(t => t.slot !== slot) })
+}
+/** What is running goes on while Plancia is locked, but nobody is in front of it. */
+export const locked = () => ui.app?.status !== 'aperto'
+/** Something the user must not miss, for example where a file has ended up: it waits until it has been read. */
+export const report = (r: Report) => set({ reports: [...ui.reports, r] })
 /** Runs and shows the error, if any. The user's "Annullato" (cancelled) aren't errors. */
-export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> {
+export async function attempt<T>(
+  f: () => Promise<T>,
+  say: (text: string, bad: boolean) => void = toast,
+): Promise<T | undefined> {
   try {
     return await f()
   } catch (e: any) {
-    if (e.message !== tr`Annullato`) toast(e.message, true)
+    if (e.message !== tr`Annullato`) say(e.message, true)
   }
 }
 /**
@@ -205,8 +285,27 @@ const withLanguage = <T extends AppState>(app: T) => {
 export const getState = () => call('state').then(withLanguage<any>)
 on('state', (app: AppState) => set({ app: withLanguage(app) }))
 on('ask', (q: AskQ) => set({ asks: [...ui.asks, q] }))
-on('ask-clear', () => set({ asks: [] }))
+on('ask-clear', () => {
+  for (const q of ui.asks) q.reply?.(false)
+  set({ asks: [] })
+})
+/** A question of the page, for what the engine knows nothing about. */
+const askHere = (q: Omit<AskQ, 'id' | 'reply'>) =>
+  new Promise<boolean>(reply => set({ asks: [...ui.asks, { ...q, id: crypto.randomUUID(), reply }] }))
 on('ask-gone', (id: string) => set({ asks: ui.asks.filter(q => q.id !== id) }))
+/** Deleting thousands of small files brings an event for each of them: the last one before a frame is enough. */
+const progress = new Map<string, Partial<Job>>()
+on('transfer', ({ id, ...m }) => {
+  if (!progress.size)
+    requestAnimationFrame(() => {
+      for (const [tab, now] of progress) {
+        const job = jobOf(tab)
+        if (job) patchTab(tab, { job: { ...job, ...now } })
+      }
+      progress.clear()
+    })
+  progress.set(id, m)
+})
 on('proposals', (proposals: Proposal[]) =>
   set({
     proposals,
@@ -214,18 +313,22 @@ on('proposals', (proposals: Proposal[]) =>
     ...(proposals.length > ui.proposals.length && ui.modal?.type === 'settings' ? { modal: null } : {}),
   }),
 )
-on('closed', ({ id, message }) => patchTab(id, { state: 'chiusa', message, ai: false, files: false }))
-on('notice', m => toast(m.message, m.bad))
+on('closed', ({ id, message }) => patchTab(id, { state: 'chiusa', message, ai: false, files: false, job: undefined }))
+on('notice', m => (m.keep ? report({ text: m.message, skipped: [] }) : toast(m.message, m.bad)))
 on('ai', ({ id, on: ai }) => patchTab(id, { ai }))
 on('ai-open', ({ session, tab }) => {
   const s = ui.app?.sessions.find(x => x.id === session)
-  if (s) addTab({ id: tab, kind: s.kind, sessionId: s.id, title: s.name, sub: target(s) })
-  else void call('close', tab)
+  if (!s) return void call('close', tab)
+  // Whoever has a window open is working in it, perhaps on a file that isn't saved: only their own clicks close it.
+  const { modal } = ui
+  addTab({ id: tab, kind: s.kind, sessionId: s.id, title: s.name, sub: target(s) })
+  set({ modal })
 })
 on('ai-seen', id => patchTab(id, { aiSeen: Date.now() }))
 export function patchTab(id: string, p: Partial<TabUi>) {
   set({ tabs: ui.tabs.map(t => (t.id === id ? { ...t, ...p } : t)) })
 }
+export const jobOf = (tab: string) => ui.tabs.find(t => t.id === tab)?.job
 
 /** Lock asked for by hand: whoever asked for it doesn't want to be offered the unlock straight away. */
 export const lock = { hand: false, first: true }
@@ -264,7 +367,15 @@ export function addTab(
   active[ui.focus] = tab.id
   set({ tabs: [...ui.tabs, tab], active, modal: null })
 }
-export function closeTab(id: string) {
+export async function closeTab(id: string) {
+  if (ui.tabs.some(x => x.job && (x.id === id || x.job.from === id))) {
+    const q = {
+      title: tr`Chiudere la scheda?`,
+      text: tr`Qui è ancora in corso un'operazione sui file. Se chiudi la scheda, si ferma.`,
+      ok: tr`Chiudi scheda`,
+    }
+    if (!(await askHere(q))) return
+  }
   const t = ui.tabs.find(t => t.id === id)
   if (!t) return
   void call('close', id).catch(() => {})
@@ -350,12 +461,23 @@ export function compact() {
       })
     }
 }
+/** With the comma or the point of the language. Making a formatter is slow, so there is one for each. */
+const figures = new Map<string, Intl.NumberFormat>()
+const figure = (n: number, digits: number) => {
+  const key = getLang() + digits
+  let f = figures.get(key)
+  if (!f) {
+    f = new Intl.NumberFormat(getLang(), { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    figures.set(key, f)
+  }
+  return f.format(n)
+}
 export const size = (n: number) =>
   n < 1024
     ? `${n} B`
     : n < 1 << 20
-      ? `${(n / 1024).toFixed(1)} KB`
+      ? `${figure(n / 1024, 1)} KB`
       : n < 1 << 30
-        ? `${(n / (1 << 20)).toFixed(1)} MB`
-        : `${(n / (1 << 30)).toFixed(2)} GB`
+        ? `${figure(n / (1 << 20), 1)} MB`
+        : `${figure(n / (1 << 30), 2)} GB`
 export type { AuditRow, MultiResult, Proposal, PublicSession, PublicTunnel, PublicVpn, Settings, Snippet }

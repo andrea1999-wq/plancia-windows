@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'preact/hooks'
 import { folderColor } from '../shared/colors'
 import { tr } from '../shared/i18n'
-import { close } from './dialogs'
+import { close, useKeyboardBack } from './dialogs'
 import { Icon } from './icons'
 import { kindOf, target } from './kinds'
 import { addTab, lockNow, openSession, set, split, tinted, useUi, wake } from './lib'
@@ -99,6 +99,7 @@ export function Palette() {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean),
     hits = all.filter(a => words.every(w => `${a.label} ${a.sub}`.toLowerCase().includes(w))).slice(0, 50),
     n = Math.min(i, hits.length - 1)
+  const box = useKeyboardBack<HTMLDivElement>()
   return (
     <div
       class="veil pal"
@@ -106,7 +107,7 @@ export function Palette() {
         if (e.target === e.currentTarget) close()
       }}
     >
-      <div class="palette" role="dialog" aria-label={tr`Ricerca rapida`}>
+      <div class="palette" ref={box} role="dialog" aria-label={tr`Ricerca rapida`}>
         <div class="pal-in">
           <Icon n="search" s={18} />
           <input
@@ -130,7 +131,10 @@ export function Palette() {
                 setI(Math.max(n - 1, 0))
               }
               if (e.key === 'Enter') hits[n]?.run()
-              if (e.key === 'Escape') close()
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                close()
+              }
             }}
           />
         </div>

@@ -12,6 +12,9 @@ import { createServer } from 'node:http'
 import * as net from 'node:net'
 import { fromWindows, powershell, Reader, type Stat } from '../src/shared/status'
 import * as P from '../src/shared/panels'
+import { rest, settle } from '../src/shared/clash'
+import * as S from '../src/shared/select'
+import { clear, renamed, shown } from '../src/shared/names'
 import { spawnSync } from 'node:child_process'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'plancia-t-'))
@@ -468,4 +471,264 @@ test('accensione dalla rete', { skip: process.platform === 'win32' }, () => {
   const f = fake({ wakeonlan: '' })
   assert.equal(f.run(P.wakeFrom('aa:bb:cc:dd:ee:0f')).code, 0)
   assert.match(f.log(), /wakeonlan aa:bb:cc:dd:ee:0f/)
+})
+
+test('selezione dei file: clic, tasti, lettere', () => {
+  const ids = ['a/', 'b/', 'c', 'd', 'e', 'f'],
+    plain = { ctrl: false, shift: false },
+    ctrl = { ctrl: true, shift: false },
+    shift = { ctrl: false, shift: true },
+    both = { ctrl: true, shift: true },
+    is = (m: S.Marks, marked: string, anchor: string | null, cursor: string | null) =>
+      assert.deepEqual([[...m.marked].sort().join(' '), m.anchor, m.cursor], [marked, anchor, cursor])
+  let m = S.click(S.NOTHING, ids, 'c', plain)
+  is(m, 'c', 'c', 'c')
+  is(S.click(S.NOTHING, ids, 'c', shift), 'c', 'c', 'c')
+  is(S.click(m, ids, 'e', shift), 'c d e', 'c', 'e')
+  // Shift stretches from the fixed row again, it doesn't add up.
+  is(S.click(S.click(m, ids, 'e', shift), ids, 'b/', shift), 'b/ c', 'c', 'b/')
+  m = S.click(m, ids, 'e', ctrl)
+  is(m, 'c e', 'e', 'e')
+  is(S.click(m, ids, 'f', both), 'c e f', 'e', 'f')
+  is(S.click(m, ids, 'c', ctrl), 'e', 'c', 'c')
+  is(S.move(m, ids, 'a/', plain), 'a/', 'a/', 'a/')
+  is(S.move(m, ids, 'd', ctrl), 'c e', 'e', 'd')
+  is(S.move(m, ids, 'd', shift), 'd e', 'e', 'd')
+  is(S.move(m, ids, 'f', both), 'c e f', 'e', 'f')
+  is(S.space({ ...m, cursor: 'a/' }, ids, plain), 'a/ c e', 'a/', 'a/')
+  is(S.space({ ...m, cursor: 'c' }, ids, ctrl), 'e', 'c', 'c')
+  is(S.space({ ...m, cursor: 'c' }, ids, shift), 'c d e', 'e', 'c')
+  is(S.space(S.NOTHING, ids, plain), '', null, null)
+  is(S.all(m, ids), 'a/ b/ c d e f', 'e', 'e')
+  // The rectangle: instead of what was marked, turned round, added; and where nothing is touched nothing is forgotten.
+  is(S.band(m, ['f', 'e', 'd'], plain), 'd e f', 'f', 'd')
+  is(S.band(m, ['d', 'e'], ctrl), 'c d', 'd', 'e')
+  is(S.band(m, ['d', 'e'], shift), 'c d e', 'd', 'e')
+  is(S.band(m, [], plain), '', 'e', 'e')
+  is(S.band(m, [], ctrl), 'c e', 'e', 'e')
+  is(S.none(m), '', 'e', 'e')
+  // The rows nobody can see are never marked, and a row that has gone isn't "from the first one".
+  is(S.click({ ...m, anchor: 'via' }, ids, 'd', shift), 'd', 'd', 'd')
+
+  const keys = (cursor: string | null) =>
+    ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].map(k => S.target(ids, cursor, k, 3)).join(' ')
+  assert.equal(keys('c'), 'b/ d a/ f a/ f')
+  assert.equal(keys('a/'), 'a/ b/ a/ d a/ f')
+  assert.equal(keys(null), 'f a/ f a/ a/ f')
+  assert.equal(S.target([], null, 'ArrowDown', 3), undefined)
+  assert.equal(S.target(ids, 'c', 'Enter', 3), undefined)
+
+  const names = ['Alfa', 'alba', 'beta', 'Aria', 'zeta']
+  assert.deepEqual(
+    [S.typed(names, 'a', -1), S.typed(names, 'a', 0), S.typed(names, 'aa', 1), S.typed(names, 'a', 3)],
+    [0, 1, 3, 0],
+  )
+  assert.deepEqual([S.typed(names, 'al', 1), S.typed(names, 'AR', 0), S.typed(names, 'x', 2)], [1, 3, -1])
+  assert.equal(S.typed(names, 'z', 4), 4)
+})
+test('selezione dei file: la cartella riletta', () => {
+  const ids = ['a/', 'b', 'b/', 'c', 'd', 'e'],
+    is = (m: S.Marks, marked: string, anchor: string | null, cursor: string | null) =>
+      assert.deepEqual([[...m.marked].join(' '), m.anchor, m.cursor], [marked, anchor, cursor]),
+    m: S.Marks = { marked: new Set(['b', 'c', 'e']), anchor: 'c', cursor: 'e' }
+  is(S.relisted(m, ids, ids), 'b c e', 'c', 'e')
+  is(S.relisted(m, ids, ['a/', 'b', 'd']), 'b', null, 'd')
+  is(S.relisted(m, ids, []), '', null, null)
+  // When a whole block has gone, the keys go on from what came after it, not from the same place in a shorter list.
+  is(S.relisted({ ...m, cursor: 'c' }, ids, ['a/', 'd', 'e']), 'e', null, 'd')
+  // A new name taken by a click elsewhere: what was clicked stays marked, the renamed row only if it still was.
+  const click = S.choose(ids, new Set(['d']))
+  is(S.called(click, ids, ['a/', 'b', 'b/', 'd', 'e', 'z'], 'c', 'z'), 'd', 'd', 'd')
+  is(S.called(m, ids, ['a/', 'b', 'b/', 'd', 'e', 'z'], 'c', 'z'), 'b e z', 'z', 'e')
+  is(S.called({ ...m, cursor: 'c' }, ids, ['a/', 'b', 'b/', 'd', 'e', 'z'], 'c', 'z'), 'b e z', 'z', 'z')
+  is(S.called(click, ids, [...ids, 'new/'], undefined, 'new/'), 'd', 'd', 'd')
+  // After deleting nothing takes the place of what was marked: a second Del finds nothing to delete.
+  is(S.deleted(m, ids, ['a/', 'b/', 'd']), '', null, 'b/')
+  is(S.deleted(m, ids, ['a/', 'b/', 'c', 'd']), 'c', null, 'b/')
+  is(S.deleted(m, ids, []), '', null, null)
+  is(S.deleted(m, ids, ids), 'b c e', 'c', 'e')
+  // The same name twice, a file and a folder (S3): one doesn't bring the other along.
+  is(S.choose(ids, new Set(['b/', 'e', 'via'])), 'b/ e', 'b/', 'b/')
+  is(S.choose(ids, new Set(['via'])), '', null, null)
+})
+test('nomi dei file: niente finte righe, niente segni nascosti', () => {
+  const sign = '\ufffd'
+  assert.equal(shown('foto di Zoë 👨\u200d👩\u200d👧.jpg'), 'foto di Zoë 👨\u200d👩\u200d👧.jpg')
+  assert.equal(shown('/srv/a\n\nNon viene eliminato niente'), `/srv/a${sign}${sign}Non viene eliminato niente`)
+  assert.equal(shown('Icon\r'), 'Icon' + sign)
+  assert.equal(shown('fattura\u202efdp.exe\t\u0007\u2066'), `fattura${sign}fdp.exe${sign}${sign}${sign}`)
+  // The beginning and the end say which file it is; a letter made of two halves isn't cut in between.
+  const long = shown('a'.repeat(18000) + '.pdf')
+  assert.equal(long.length, 300)
+  assert.match(long, /^a+…a+\.pdf$/)
+  assert.equal([...shown('😀'.repeat(300))].length, 300)
+  assert(shown('😀'.repeat(301)).isWellFormed())
+  // A text keeps its lines.
+  assert.equal(clear('File: 1\r\nCartelle: 0\n\nx\u200ey'), `File: 1\nCartelle: 0\n\nx${sign}y`)
+})
+test('nomi dei file: solo guardare non rinomina', () => {
+  assert.equal(renamed('a.txt', 'a.txt'), null)
+  assert.equal(renamed('a.txt', ' a.txt '), null)
+  assert.equal(renamed('a.txt', ' b.txt '), 'b.txt')
+  // Spaces that belong to the name stay, and the field shows a line break as nothing.
+  for (const n of [' davanti', 'dietro ', '   ']) assert.equal(renamed(n, n), null)
+  assert.equal(renamed('dietro ', 'dietro 2 '), 'dietro 2 ')
+  assert.equal(renamed('due\nrighe', 'duerighe'), null)
+  assert.equal(renamed('due\nrighe', 'due righe'), 'due righe')
+})
+
+/** What `drop` sees of the PC and of the window, with an engine that keeps the names of the files on the server. */
+const page: {
+  calls: any[][]
+  there: Map<string, boolean>
+  /** What the user wants to become of the names that are taken. */ wants: {
+    called: Record<string, string>
+    left: string[]
+  }
+  bad: (m: string, to: string) => string | undefined
+} = {
+  calls: [],
+  wants: { called: {}, left: [] },
+  there: new Map(),
+  bad: () => undefined,
+}
+const engine: Record<string, (...a: any[]) => any> = {
+  sftpList: (_tab, dir: string) =>
+    [...page.there]
+      .filter(([p]) => p.replace(/\/[^/]*$/, '') === dir)
+      .map(([p, d]) => ({ name: path.basename(p), dir: d })),
+  sftpDropAsk: () => page.wants,
+  sftpDropStart: (_tab, to: string) => to,
+}
+Object.assign(globalThis, {
+  window: globalThis,
+  addEventListener: () => {},
+  document: { addEventListener: () => {}, documentElement: {} },
+  plancia: {
+    on: () => {},
+    piece: async () => {},
+    call: async (m: string, ...a: any[]) => {
+      page.calls.push([m, ...a])
+      const error = page.bad(m, a[1])
+      return error ? { error } : { value: engine[m]?.(...a) }
+    },
+  },
+})
+const file = (name: string, mtime = 5) => ({
+  name,
+  isDirectory: false,
+  file: (ok: (f: File) => void) => ok(new File(['abc'], name, { lastModified: mtime })),
+})
+const folder = (name: string, ...inside: any[]) => ({
+  name,
+  isDirectory: true,
+  createReader: () => {
+    const parts = [inside, []]
+    return { readEntries: (ok: (l: any[]) => void) => ok(parts.shift()!) }
+  },
+})
+/** Drops these into /d of a server that has `there` (a slash at the end: a folder) and tells what was sent there. */
+async function dropped(
+  entries: any[],
+  there: string[] = [],
+  bad: typeof page.bad = () => undefined,
+  status = 'aperto',
+) {
+  const { drop } = await import('../src/ui/drops'),
+    { ui } = await import('../src/ui/lib')
+  Object.assign(page, {
+    calls: [],
+    there: new Map(there.map(p => ['/d/' + p.replace(/\/$/, ''), p.endsWith('/')])),
+    bad,
+  })
+  ui.tabs = [{ id: 't', job: { id: 'j', name: '', done: 0, total: 0 } }] as any
+  ui.app = { status } as any
+  const outcome = await drop('t', '/d', entries),
+    sent = page.calls
+      .filter(c => /DropDir|DropStart/.test(c[0]))
+      .map(([m, , to, ...a]) => [m.slice(8), to, ...a].join(' '))
+  return { outcome, sent }
+}
+test('file trascinati: si sostituisce solo quello che era nella domanda', async () => {
+  const { outcome, sent } = await dropped(
+    [file('a.txt', 7), file('nuovo.txt'), folder('sito', file('b.txt'), file('c.txt')), file('a.txt', 8)],
+    ['a.txt', 'sito/', 'sito/b.txt'],
+  )
+  // Each name once, and only those that are taken.
+  assert.deepEqual(page.calls.find(c => c[0] === 'sftpDropAsk')![3], [
+    { path: 'a.txt', dir: false, size: 3, time: 0, files: 0 },
+    { path: 'sito', dir: true, size: 0, time: 0, files: 2 },
+    { path: 'sito/b.txt', dir: false, size: 3, time: 0, files: 0 },
+  ])
+  // The second a.txt would replace the first one, and nobody has been asked about that.
+  assert.deepEqual(sent, [
+    'Start /d/a.txt 3 true 7',
+    'Start /d/nuovo.txt 3 false 5',
+    'Start /d/sito/b.txt 3 true 5',
+    'Start /d/sito/c.txt 3 false 5',
+    'Start /d/a.txt 3 false 8',
+  ])
+  assert.equal(outcome!.done, 5)
+})
+test('file trascinati: entrambi, o niente', async () => {
+  page.wants = { called: { 'a.txt': 'a (2).txt', sito: 'sito (2)' }, left: ['b.txt'] }
+  const l = [file('a.txt'), file('b.txt'), folder('sito', file('c'), folder('vuota')), file('d')]
+  const { outcome, sent } = await dropped(l, ['a.txt', 'b.txt', 'sito/', 'sito/c'])
+  page.wants = { called: {}, left: [] }
+  assert.deepEqual(sent, [
+    'Start /d/a (2).txt 3 false 5',
+    'Start /d/sito (2)/c 3 false 5',
+    'Start /d/d 3 false 5',
+    'Dir /d/sito (2)/vuota',
+  ])
+  assert.deepEqual([outcome!.names, outcome!.done, outcome!.left], [['a (2).txt', 'sito (2)', 'd'], 3, 1])
+})
+test('nomi già presenti: una risposta vale per gli altri solo dove si può', () => {
+  const c = (no?: string) => ({ path: 'x', dir: false, new: {}, old: {}, next: 'x (2)', no }),
+    l = [c(), c('no'), c(), c()],
+    none = l.map(() => undefined)
+  assert.deepEqual(settle(l, none, 0, 'skip', false), ['skip', undefined, undefined, undefined])
+  assert.equal(rest(l, none, 0, 'replace'), 2)
+  const first = settle(l, none, 0, 'replace', true)
+  assert.deepEqual(first, ['replace', undefined, 'replace', 'replace'])
+  assert.deepEqual(settle(l, first, 1, 'both', true), ['replace', 'both', 'replace', 'replace'])
+  // What has been answered stays.
+  assert.deepEqual(settle(l, ['skip', undefined, undefined, undefined], 1, 'both', true), [
+    'skip',
+    'both',
+    'both',
+    'both',
+  ])
+})
+test('file trascinati: una cartella arriva con il suo primo file, quelle vuote alla fine', async () => {
+  const site = folder('sito', folder('css', file('a.css')), folder('vuota', folder('dentro')), file('i.html'))
+  assert.deepEqual((await dropped([site])).sent, [
+    'Start /d/sito/css/a.css 3 false 5',
+    'Start /d/sito/i.html 3 false 5',
+    'Dir /d/sito/vuota',
+    'Dir /d/sito/vuota/dentro',
+  ])
+  // Two folders in place of a file: neither what they contain nor their empty folders go anywhere, the rest does.
+  const l = [folder('x', folder('v'), file('1')), folder('y', file('2')), file('z')]
+  const { outcome, sent } = await dropped(l, ['x', 'y'])
+  assert.deepEqual(sent, ['Start /d/z 3 false 5'])
+  assert.deepEqual(
+    outcome!.skipped.map(x => x[0]),
+    ['/d/x', '/d/y'],
+  )
+  assert.match(outcome!.note!, /1 di 3$/)
+})
+test('file trascinati: un file rifiutato non ferma gli altri, nemmeno con Plancia bloccata', async () => {
+  const l = [file('1'), file('2'), file('3')],
+    refused = (m: string, to: string) => (m === 'sftpDropStart' && to === '/d/1' ? 'Permesso negato' : undefined)
+  assert.equal((await dropped(l, [], refused)).outcome!.done, 2)
+  // A locked Plancia lists no folder. That doesn't mean that the connection is gone.
+  let asked = false
+  const locked = (m: string, to: string) => {
+    asked ||= m === 'sftpDropAsk'
+    return m === 'sftpList' && asked ? 'Plancia è bloccata' : refused(m, to)
+  }
+  assert.equal((await dropped(l, [], locked, 'bloccato')).outcome!.done, 2)
+  // Not locked, the same answer means that the connection is gone.
+  assert.equal((await dropped(l, [], locked)).outcome!.done, 0)
 })

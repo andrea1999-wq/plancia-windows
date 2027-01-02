@@ -1,7 +1,8 @@
 /* Notices, tunnels, VPNs, commands, more servers. */
+/* Above the last line of the panels: what is running there must stay visible. */
 .toasts {
   position: fixed;
-  bottom: 20px;
+  bottom: 64px;
   left: 50%;
   transform: translateX(-50%);
   display: grid;
@@ -21,6 +22,8 @@
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
   animation: fade 0.15s;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .toasts .ico {
   color: var(--ok);
@@ -301,6 +304,7 @@
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01s !important;
+    animation-iteration-count: 1 !important;
     transition: none !important;
   }
 }

@@ -3,15 +3,18 @@ use crate::{
     ai::Assistant,
     audit::Audit,
     desk::Desks,
-    files::Drops,
+    explorer,
     hello::Hello,
     i18n,
+    jobs::{Held, Jobs},
+    pending::Pending,
     rdp::Bridge,
     ssh::s,
     stepca,
     store::{Store, write_atomic},
     term::Tab,
     tr,
+    transfer::Drops,
     tunnels::Tunnels,
     update::Updater,
     vault,
@@ -37,15 +40,19 @@ pub struct Q {
     pub text: Option<String>,
     pub danger: bool,
     pub fields: Vec<(String, bool)>,
+    /// The names that are already there, one to be decided after the other.
+    pub clash: Option<Value>,
     pub ok: String,
+    /// A second way of doing it: whoever chooses this one answers with a word.
+    pub other: Option<String>,
 }
-type Pending = HashMap<String, (oneshot::Sender<Option<Vec<String>>>, String)>;
+type Asks = HashMap<String, (oneshot::Sender<Option<Vec<String>>>, String)>;
 pub struct App {
     pub h: AppHandle,
     pub dir: PathBuf,
     pub store: Store,
     settings: RwLock<Map<String, Value>>,
-    asks: Mutex<Pending>,
+    asks: Mutex<Asks>,
     pub tabs: Mutex<HashMap<String, Arc<Tab>>>,
     /** Where the text of a terminal about to open goes. */
     pub screens: Mutex<HashMap<String, tauri::ipc::Channel>>,
@@ -56,6 +63,10 @@ pub struct App {
     pub ai: Assistant,
     pub audit: Audit,
     pub drops: Drops,
+    /** What is under way with the files, on disk: for the clean-up after a crash. */
+    pub pending: Arc<Pending>,
+    pub jobs: Jobs,
+    pub held: Mutex<Option<Held>>,
     pub desks: Desks,
     pub updater: Updater,
     pub hello: Hello,
@@ -107,6 +118,7 @@ impl App {
     pub fn new(h: AppHandle, dir: PathBuf) -> Result<Self, String> {
         vpn::clean(&dir);
         let audit = Audit::new(&dir);
+        let pending = Pending::new(&dir);
         let store = Store::new(&dir).map_err(|e| e.to_string())?;
         let mut set = defaults();
         if let Some(Value::Object(o)) =
@@ -132,6 +144,9 @@ impl App {
             ai: Default::default(),
             audit,
             drops: Default::default(),
+            pending,
+            jobs: Default::default(),
+            held: Default::default(),
             desks: Default::default(),
             updater: Default::default(),
             stepca: Default::default(),
@@ -173,6 +188,10 @@ impl App {
     /// The question appears in the window that caused it; if that window closes or doesn't answer, or nobody decides
     /// within ten minutes, it counts as cancelled.
     pub async fn ask(&self, win: &str, q: Q) -> Option<Vec<String>> {
+        self.ask_within(win, q, PATIENCE).await.ok().flatten()
+    }
+    /// `Err` = nobody has answered: Plancia was locked, or the time is over. That isn't a no.
+    pub async fn ask_within(&self, win: &str, q: Q, patience: std::time::Duration) -> Result<Option<Vec<String>>, ()> {
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         self.asks.lock().unwrap().insert(id.clone(), (tx, win.into()));
@@ -184,10 +203,16 @@ impl App {
         if !q.fields.is_empty() {
             v["fields"] = q.fields.into_iter().map(|(l, x)| json!({ "label": l, "secret": x })).collect()
         }
-        if self.h.get_webview_window(win).is_none() || self.h.emit_to(win, "plancia", json!(["ask", v])).is_err() {
-            return None;
+        if let Some(c) = q.clash {
+            v["clash"] = c
         }
-        tokio::time::timeout(PATIENCE, rx).await.ok()?.ok().flatten()
+        if let Some(t) = q.other {
+            v["other"] = json!(t)
+        }
+        if self.h.get_webview_window(win).is_none() || self.h.emit_to(win, "plancia", json!(["ask", v])).is_err() {
+            return Err(());
+        }
+        tokio::time::timeout(patience, rx).await.map_err(|_| ())?.map_err(|_| ())
     }
     pub async fn confirm(&self, title: String, text: String, ok: String, danger: bool) -> bool {
         self.confirm_in("main", title, text, ok, danger).await
@@ -231,6 +256,7 @@ impl App {
                 .collect::<Map<_, _>>(),
             "settings": self.settings(),
             "platform": if cfg!(windows) { "win32" } else { "linux" },
+            "explorer": explorer::ready(),
             "lang": i18n::get(),
             "version": env!("CARGO_PKG_VERSION"),
             "hello": self.hello.state(),
@@ -297,11 +323,23 @@ impl App {
     pub fn lock(&self) {
         if self.store.status() == "aperto" {
             self.store.lock();
+            // What is running goes on, files dragged into the window too: a long copy would never end otherwise.
+            self.hold(None);
             self.stepca.clear();
-            self.drops.clear();
             self.drop_asks(None);
             self.all("ask-clear", Value::Null);
             self.push()
+        }
+    }
+    /// A sentence for the user that isn't the answer to a command.
+    pub fn notice(&self, message: &str, bad: bool) {
+        // It stays until it is read: what was left out or found after a crash isn't told a second time.
+        self.send("main", "notice", json!({ "message": message, "bad": bad, "keep": true }))
+    }
+    /// What the clean-up at start has found, as soon as somebody is there to read it.
+    pub fn tell_news(&self) {
+        if self.store.status() == "aperto" {
+            self.pending.news().iter().for_each(|m| self.notice(m, true))
         }
     }
     /// A request is waiting for the user: it flashes in the taskbar, without stealing the keyboard from what is being

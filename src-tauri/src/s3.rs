@@ -2,7 +2,8 @@
 //! made here.
 use crate::{
     app::{App, test},
-    files::{Dst, Entry, Remote, Src, base, epoch, missing, month},
+    files::{Dst, Entry, Remote, Src, Stuck, base, changed, denied, epoch, exists, full, missing, month},
+    ident,
     ssh::{Way, s},
     tr,
     tunnels::{self, Proxy},
@@ -14,7 +15,13 @@ use hmac::{Hmac, Mac};
 use reqwest::{Client, Method, Response, header::HeaderMap};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    },
+    time::{Duration, Instant},
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 type E<T> = Result<T, String>;
@@ -26,9 +33,17 @@ pub struct S3 {
     key: String,
     secret: String,
     bucket: String,
+    /// Where it leads, as `ident::target` says.
+    place: String,
     _proxy: Option<Proxy>,
+    /** How many copies the server was asked for and hasn't confirmed: it may finish them all the same. */
+    owed: AtomicUsize,
+    /** It refuses the condition that nothing may be there yet. */
+    plain: AtomicBool,
 }
 const OPEN: &str = "UNSIGNED-PAYLOAD";
+/// S3 copies an object by itself only up to here.
+const LARGEST: u64 = 5 << 30;
 fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -177,7 +192,10 @@ impl S3 {
             key,
             secret,
             bucket: s(x, "bucket").trim_matches('/').into(),
+            place: ident::target(x),
             _proxy: proxy,
+            owed: AtomicUsize::new(0),
+            plain: AtomicBool::new(false),
         };
         me.list(&me.home().await?).await?;
         Ok(me)
@@ -219,7 +237,12 @@ impl S3 {
         if let Some((b, n, _)) = body {
             r = r.header("content-length", n).body(b)
         }
+        let has = |n: &str| more.iter().any(|h| h.0 == n);
+        let (copies, only_new) = (has("x-amz-copy-source"), has(NEW));
         let r = r.send().await.map_err(|e| {
+            if copies && !e.is_connect() {
+                self.unheard()
+            }
             let mut e: &dyn std::error::Error = &e;
             while let Some(x) = e.source() {
                 e = x
@@ -228,6 +251,10 @@ impl S3 {
         })?;
         if r.status().is_success() {
             return Ok(r);
+        }
+        // A gateway that gives up on the server behind it. "Not implemented" is a plain no.
+        if copies && r.status().is_server_error() && r.status().as_u16() != 501 {
+            self.unheard()
         }
         let (code, region) = (
             r.status().as_u16(),
@@ -239,9 +266,17 @@ impl S3 {
         let t = whole(r).await.unwrap_or_default();
         let what = tag(&t, "Code");
         Err(match (code, &*what) {
+            (501, _) | (_, "NotImplemented") if only_new => {
+                self.plain.store(true, SeqCst);
+                no_terms()
+            }
+            // Google says 400 for what others call 501. It can also be about something else: without the condition that shows.
+            (_, "InvalidArgument" | "InvalidRequest") if only_new => no_terms(),
+            (412, _) | (409, "ConditionalRequestConflict") if only_new => exists(),
             (404, _) => missing(),
             (_, "InvalidAccessKeyId" | "SignatureDoesNotMatch") => tr!("Accesso rifiutato: controlla chiave e segreto"),
-            (403, _) => tr!("Permesso negato"),
+            (507, _) | (_, "XMinioStorageFull" | "QuotaExceeded" | "InsufficientStorage") => full(),
+            (403, _) => denied(),
             _ => {
                 let m = tag(&t, "Message");
                 tr!(
@@ -250,6 +285,10 @@ impl S3 {
                 )
             }
         })
+    }
+    /// The server was asked to copy something, and hasn't said how it ended.
+    fn unheard(&self) {
+        self.owed.fetch_add(1, SeqCst);
     }
     async fn text(
         &self,
@@ -284,6 +323,7 @@ impl S3 {
                         name: n.into(),
                         size: tag(c, "Size").parse().unwrap_or(0),
                         mtime: iso(&tag(c, "LastModified")),
+                        tag: tag(c, "ETag").trim_matches('"').into(),
                         ..Entry::default()
                     })
                 }
@@ -294,11 +334,90 @@ impl S3 {
                     out.push(Entry { name: n.into(), dir: true, ..Entry::default() })
                 }
             }
+            if out.len() > 2_000_000 {
+                return Err(tr!("Risposta del server troppo grande"));
+            }
             next = tag(&x, "NextContinuationToken");
             if tag(&x, "IsTruncated") != "true" || next.is_empty() || out.len() >= max {
                 return Ok(out);
             }
         }
+    }
+    /// The server copies an object by itself. An error can also come with a good answer, and an object of the same size
+    /// may have been there before: only the new object's tag says that it worked.
+    async fn copied(&self, a: &str, b: &str, size: u64, terms: Vec<Header>) -> E<bool> {
+        let ((fb, fk), (tb, tk)) = (split(a)?, split(b)?);
+        let ask = async |terms: Vec<Header>| {
+            let mut h = vec![("x-amz-copy-source", enc(&format!("/{fb}/{fk}"), true))];
+            h.extend(terms);
+            let body = (reqwest::Body::from(""), 0, hex(&Sha256::digest(b"")));
+            self.ask(Method::PUT, &format!("/{tb}/{tk}"), &[], &h, Some(body)).await
+        };
+        let r = match ask(terms).await {
+            Err(e) if e == no_terms() => self.without(ask(vec![]).await)?,
+            r => r?,
+        };
+        let x = whole(r).await.inspect_err(|_| self.unheard())?;
+        Ok(!x.contains("<Error>") && !tag(&x, "ETag").is_empty()
+            // Without this answer the copy may well be there.
+            && self.head(b).await.inspect_err(|_| self.unheard())?.size == size)
+    }
+    /// A copy, and then the original goes.
+    async fn moved(&self, a: &str, b: &str, new: bool) -> Result<(), Stuck> {
+        let e = self.stat(a).await?.ok_or_else(missing)?;
+        if e.dir {
+            return Err(tr!("S3 non sa rinominare le cartelle: creane una nuova e sposta i file").into());
+        }
+        if e.size > LARGEST {
+            return Err(tr!("S3 non rinomina file sopra i 5 GB").into());
+        }
+        let owed = self.owed();
+        match self.copied(a, b, e.size, self.terms(new)).await {
+            Ok(true) => {}
+            // The copy may be there now or later, and the original certainly is.
+            Err(e) if self.owed() != owed || !self.alive().await => return Err(Stuck::Unknown(e)),
+            Err(e) if e == exists() => return Err(e.into()),
+            _ => return Err(tr!("Copia non riuscita: il file originale è rimasto al suo posto").into()),
+        }
+        if let Err(e) = self.remove(a, false).await {
+            // The original is there or not, and the copy is complete: nothing is lost, but the names must be read again.
+            return Err(Stuck::Unknown(e));
+        }
+        Ok(())
+    }
+    /// The condition that nothing is there yet. There is also one for a certain content, but stores understand it in too
+    /// many ways: some compare it with its quotes, some refuse only this one. So before something is replaced it is looked
+    /// at once more, at the last moment.
+    fn terms(&self, new: bool) -> Vec<Header> {
+        if new && !self.plain.load(SeqCst) { vec![(NEW, "*".into())] } else { vec![] }
+    }
+    /// It was the condition that it didn't want: from now on it isn't asked again.
+    fn without<T>(&self, done: E<T>) -> E<T> {
+        if done.is_ok() {
+            self.plain.store(true, SeqCst)
+        }
+        done
+    }
+    /// Is there still what may be replaced, or nothing? Not every store that takes the condition also minds it. True =
+    /// there is nothing.
+    async fn last_look(&self, f: &str, old: Option<&Entry>) -> E<bool> {
+        match (self.lstat(f).await?, old) {
+            (Some(_), None) => Err(exists()),
+            (Some(now), Some(old)) if !old.still(&now) => Err(changed()),
+            (now, _) => Ok(now.is_none()),
+        }
+    }
+    async fn head(&self, f: &str) -> E<Entry> {
+        let (b, k) = split(f)?;
+        let r = self.ask(Method::HEAD, &format!("/{b}/{k}"), &[], &[], None).await?;
+        let h = |n: &str| r.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("");
+        Ok(Entry {
+            name: base(f).into(),
+            size: h("content-length").parse().unwrap_or(0),
+            mtime: http_date(h("last-modified")),
+            tag: h("etag").trim_matches('"').into(),
+            ..Entry::default()
+        })
     }
     /// Sends `n` bytes read from `from` without keeping them in memory.
     async fn send(&self, p: &str, q: &[(&str, &str)], more: &[(&str, String)], from: Src<'_>, n: u64) -> E<HeaderMap> {
@@ -336,6 +455,17 @@ impl S3 {
         Ok(r?.headers().clone())
     }
 }
+type Header = (&'static str, String);
+const NEW: &str = "if-none-match";
+/// It doesn't know conditions, and nothing has been written.
+fn no_terms() -> String {
+    "If-None-Match?".into()
+}
+/// Files up to here are kept in memory while they are sent: then they can be sent again.
+const SMALL: u64 = 8 << 20;
+/// The same for a file that replaces another one. On a slow line even a few megabytes take long enough for somebody to
+/// write there meanwhile.
+const TINY: u64 = 1 << 20;
 fn split(p: &str) -> E<(String, String)> {
     let p = p.trim_start_matches('/');
     if p.split('/').any(|x| x == "." || x == "..") {
@@ -349,6 +479,9 @@ fn part() -> u64 {
 }
 #[async_trait]
 impl Remote for S3 {
+    fn server(&self) -> String {
+        self.place.clone()
+    }
     fn whole(&self) -> bool {
         true
     }
@@ -375,16 +508,8 @@ impl Remote for S3 {
                 Ok(None)
             };
         }
-        match self.ask(Method::HEAD, &format!("/{b}/{k}"), &[], &[], None).await {
-            Ok(r) => {
-                let h = |n: &str| r.headers().get(n).and_then(|v| v.to_str().ok()).unwrap_or("");
-                Ok(Some(Entry {
-                    name: base(f).into(),
-                    size: h("content-length").parse().unwrap_or(0),
-                    mtime: http_date(h("last-modified")),
-                    ..Entry::default()
-                }))
-            }
+        match self.head(f).await {
+            Ok(e) => Ok(Some(e)),
             Err(e) if e == missing() => {
                 let up = k.rsplit_once('/').map_or(String::new(), |x| format!("{}/", x.0));
                 Ok(self
@@ -397,7 +522,7 @@ impl Remote for S3 {
             Err(e) => Err(e),
         }
     }
-    async fn get(&self, f: &str, to: Dst<'_>) -> E<()> {
+    async fn get(&self, f: &str, _: Option<&Entry>, to: Dst<'_>) -> E<()> {
         let (b, k) = split(f)?;
         let mut r = self.ask(Method::GET, &format!("/{b}/{k}"), &[], &[], None).await?.bytes_stream();
         while let Some(c) = r.next().await {
@@ -410,47 +535,84 @@ impl Remote for S3 {
         if k.is_empty() {
             return Err(tr!("Scegli prima un bucket"));
         }
-        if fresh && self.stat(f).await?.is_some() {
-            return Err(tr!("Esiste già un elemento con questo nome"));
+        if fresh {
+            if self.stat(f).await?.is_some() {
+                return Err(exists());
+            }
+            return self.put_over(f, from, size, None).await;
         }
+        self.send(&format!("/{b}/{k}"), &[], &[], from, size).await.map(|_| ())
+    }
+    /// Only for small ones: what is larger goes in parts, and is looked at once more before it gets its name.
+    async fn put_over(&self, f: &str, from: Src<'_>, size: u64, old: Option<&Entry>) -> E<()> {
+        let (b, k) = split(f)?;
+        if k.is_empty() {
+            return Err(tr!("Scegli prima un bucket"));
+        }
+        let (path, begun) = (format!("/{b}/{k}"), Instant::now());
+        let mut all = vec![];
+        from.take(size).read_to_end(&mut all).await.map_err(|e| e.to_string())?;
+        // Whoever calls has just looked.
+        let new =
+            if begun.elapsed() > Duration::from_millis(500) { self.last_look(f, old).await? } else { old.is_none() };
+        match self.send(&path, &[], &self.terms(new), &mut &all[..], size).await {
+            Err(e) if e == no_terms() => {
+                self.without(self.send(&path, &[], &[], &mut &all[..], size).await).map(|_| ())
+            }
+            r => r.map(|_| ()),
+        }
+    }
+    /// In parts: in a single go S3 stops at 5 GB, and with them there is still a moment to look before the file gets its
+    /// name.
+    async fn announce(&self, f: &str, size: u64, over: bool) -> E<Option<String>> {
+        let (b, k) = split(f)?;
+        if k.is_empty() || size <= if over { TINY } else { SMALL }.min(part()) {
+            return Ok(None);
+        }
+        let x = match self.text(Method::POST, &format!("/{b}/{k}"), &[("uploads", "")], &[], Some(String::new())).await
+        {
+            // Some stores want another right for that. In a single go it worked before.
+            Err(e) if e == denied() && size <= SMALL => return Ok(None),
+            x => x?,
+        };
+        let number = tag(&x, "UploadId");
+        if number.is_empty() { Err(tr!("Il server S3 risponde: {0}", tag(&x, "Message"))) } else { Ok(Some(number)) }
+    }
+    async fn put_parts(&self, f: &str, number: &str, from: Src<'_>, size: u64, old: Option<&Entry>) -> E<()> {
+        let (b, k) = split(f)?;
         let p = format!("/{b}/{k}");
-        let one = part();
-        if size <= one {
-            return self.send(&p, &[], &[], from, size).await.map(|_| ());
+        // There are 10,000 parts at most.
+        let one = part().max(size.div_ceil(9999));
+        let (mut list, mut left, mut n) = (String::new(), size, 0);
+        while left > 0 {
+            n += 1;
+            let z = left.min(one);
+            let q = [("partNumber", &*n.to_string()), ("uploadId", number)];
+            let h = self.send(&p, &q, &[], &mut *from, z).await?;
+            let tag = h.get("etag").and_then(|v| v.to_str().ok()).unwrap_or("");
+            list += &format!("<Part><PartNumber>{n}</PartNumber><ETag>{tag}</ETag></Part>");
+            left -= z
         }
-        // Large files: in parts, because in a single go S3 stops at 5 GB. There are 10,000 parts at most.
-        let one = one.max(size.div_ceil(9999));
-        let id = tag(&self.text(Method::POST, &p, &[("uploads", "")], &[], Some(String::new())).await?, "UploadId");
-        let mut list = String::new();
-        let r = async {
-            let (mut left, mut n) = (size, 0);
-            while left > 0 {
-                n += 1;
-                let z = left.min(one);
-                let h = self.send(&p, &[("partNumber", &n.to_string()), ("uploadId", &id)], &[], &mut *from, z).await?;
-                let tag = h.get("etag").and_then(|v| v.to_str().ok()).unwrap_or("");
-                list += &format!("<Part><PartNumber>{n}</PartNumber><ETag>{tag}</ETag></Part>");
-                left -= z
-            }
-            let x = self
-                .text(
-                    Method::POST,
-                    &p,
-                    &[("uploadId", &id)],
-                    &[],
-                    Some(format!("<CompleteMultipartUpload>{list}</CompleteMultipartUpload>")),
-                )
-                .await?;
-            if x.contains("<Error>") {
-                return Err(tr!("Il server S3 risponde: {0}", tag(&x, "Message")));
-            }
-            Ok(())
+        let all = format!("<CompleteMultipartUpload>{list}</CompleteMultipartUpload>");
+        let (q, new) = ([("uploadId", number)], self.last_look(f, old).await?);
+        let x = match self.text(Method::POST, &p, &q, &self.terms(new), Some(all.clone())).await {
+            Err(e) if e == no_terms() => self.without(self.text(Method::POST, &p, &q, &[], Some(all)).await)?,
+            x => x?,
+        };
+        if x.contains("<Error>") {
+            return Err(tr!("Il server S3 risponde: {0}", tag(&x, "Message")));
         }
-        .await;
-        if r.is_err() {
-            let _ = self.ask(Method::DELETE, &p, &[("uploadId", &id)], &[], None).await;
+        Ok(())
+    }
+    /// An upload in parts that nobody has completed isn't shown anywhere, but the server keeps the parts and they cost
+    /// money. Only this one is dropped: somebody else may be uploading the same file.
+    async fn forget(&self, f: &str, number: &str) -> E<()> {
+        let (b, k) = split(f)?;
+        match self.ask(Method::DELETE, &format!("/{b}/{k}"), &[("uploadId", number)], &[], None).await {
+            // It is no longer there: completed or dropped already.
+            Err(e) if e != missing() => Err(e),
+            _ => Ok(()),
         }
-        r
     }
     async fn mkdir(&self, d: &str) -> E<()> {
         let (b, k) = split(d)?;
@@ -472,28 +634,46 @@ impl Remote for S3 {
         }
         self.text(Method::PUT, &format!("/{b}/{k}/"), &[], &[], Some(String::new())).await.map(|_| ())
     }
-    async fn rename(&self, a: &str, b: &str) -> E<()> {
-        let e = self.stat(a).await?.ok_or_else(missing)?;
-        if e.dir {
-            return Err(tr!("S3 non sa rinominare le cartelle: creane una nuova e sposta i file"));
+    async fn rename(&self, a: &str, b: &str) -> Result<(), Stuck> {
+        self.moved(a, b, true).await
+    }
+    /// A copy in place of an object shows only when it is complete.
+    async fn replace(&self, a: &str, b: &str) -> Result<bool, Stuck> {
+        self.moved(a, b, false).await.map(|()| true)
+    }
+    /// Only the object itself. A folder of the same name can exist next to it, and looking for one means reading a list.
+    async fn lstat(&self, f: &str) -> E<Option<Entry>> {
+        match self.head(f).await {
+            Err(e) if e == missing() => Ok(None),
+            r => r.map(Some),
         }
-        if e.size > 5 << 30 {
-            return Err(tr!("S3 non rinomina file sopra i 5 GB"));
+    }
+    async fn alive(&self) -> bool {
+        let q = [("list-type", "2"), ("max-keys", "1")];
+        let q = if self.bucket.is_empty() { &q[..0] } else { &q[..] };
+        let path = format!("/{}", self.bucket);
+        matches!(
+            tokio::time::timeout(Duration::from_secs(15), self.ask(Method::GET, &path, q, &[], None)).await,
+            Ok(Ok(_))
+        )
+    }
+    async fn twin(
+        &self,
+        from: &str,
+        _: &Entry,
+        to: &str,
+        old: Option<&Entry>,
+        done: &(dyn Fn(u64) + Send + Sync),
+    ) -> E<bool> {
+        let Some(e) = self.lstat(from).await?.filter(|e| e.size <= LARGEST) else { return Ok(false) };
+        if !self.copied(from, to, e.size, self.terms(old.is_none())).await? {
+            return Err(tr!("Il file sul server non è completo: copia annullata"));
         }
-        let ((fb, fk), (tb, tk)) = (split(a)?, split(b)?);
-        let x = self
-            .text(
-                Method::PUT,
-                &format!("/{tb}/{tk}"),
-                &[],
-                &[("x-amz-copy-source", enc(&format!("/{fb}/{fk}"), true))],
-                Some(String::new()),
-            )
-            .await?;
-        if x.contains("<Error>") || self.stat(b).await?.is_none_or(|n| n.size != e.size) {
-            return Err(tr!("Copia non riuscita: il file originale è rimasto al suo posto"));
-        }
-        self.remove(a, false).await
+        done(e.size);
+        Ok(true)
+    }
+    fn owed(&self) -> usize {
+        self.owed.load(SeqCst)
     }
     async fn remove(&self, f: &str, dir: bool) -> E<()> {
         let (b, k) = split(f)?;
@@ -513,6 +693,497 @@ impl Remote for S3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        fake::{Dir, Yes, key, opened},
+        pending::{Books, Pending},
+        relocate::relocate,
+        transfer::{Item, Job, copy, upload},
+    };
+    use std::{collections::BTreeMap, sync::Mutex};
+    use tokio_util::sync::CancellationToken;
+
+    /// A small store that answers what is needed here and remembers what it was asked.
+    #[derive(Default)]
+    struct Store {
+        asked: Mutex<Vec<String>>,
+        /// The uploads in parts that are open, ours and those of others.
+        open: Mutex<Vec<String>>,
+        objects: Mutex<BTreeMap<String, usize>>,
+        /// Bytes per second it takes in. 0: as fast as it can.
+        speed: AtomicUsize,
+        /// So many requests to drop an upload fail.
+        refuses: AtomicUsize,
+        /// This key may write, but neither drop uploads in parts nor ("start") begin them.
+        poor: Mutex<&'static str>,
+        /// How long it copies, in seconds.
+        copies: AtomicUsize,
+        /// Where something goes wrong although it has been done: "copy" and "remove" get no answer, "gateway" is one that
+        /// has given up waiting for the copy, and "look" is the question after it.
+        fails: Mutex<&'static str>,
+        /// What it makes of the condition: "" keeps it, "501" and "400" say that it doesn't know it, "ignores" says nothing.
+        /// "odd" refuses everything.
+        terms: Mutex<&'static str>,
+        /// Somebody else writes this much under the same name: as soon as the first part has arrived (true), or right before
+        /// the next object gets its name.
+        later: Mutex<Option<(usize, bool)>>,
+        /// How much has arrived in parts.
+        parts: Mutex<BTreeMap<String, usize>>,
+    }
+    impl Store {
+        fn somebody(&self, key: &str, part: bool) {
+            let mut later = self.later.lock().unwrap();
+            if let Some((n, _)) = later.take_if(|l| l.1 == part) {
+                self.objects.lock().unwrap().insert(key.into(), n);
+            }
+        }
+        /// Something gets its name. The answer if that isn't to be.
+        fn named(&self, key: &str, size: usize, has: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+            let terms = *self.terms.lock().unwrap();
+            let new = has(NEW).is_some();
+            assert!(has("if-match").is_none());
+            if terms == "odd" {
+                return Some("400 Odd");
+            }
+            if new && matches!(terms, "501" | "400") {
+                return Some(if terms == "501" { "501 Not Implemented" } else { "400 Bad Request" });
+            }
+            self.somebody(key, false);
+            let mut all = self.objects.lock().unwrap();
+            if new && terms.is_empty() && all.contains_key(key) {
+                return Some("412 Precondition Failed");
+            }
+            all.insert(key.into(), size);
+            None
+        }
+    }
+    async fn answer(s: Arc<Store>, c: tokio::net::TcpStream) -> Option<()> {
+        let mut c = tokio::io::BufReader::new(c);
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") {
+            if tokio::io::AsyncBufReadExt::read_line(&mut c, &mut head).await.ok()? == 0 {
+                return None;
+            }
+        }
+        let first = head.lines().next()?.to_string();
+        let has = |n: &str| head.lines().find_map(|l| l.strip_prefix(&format!("{n}: ")).map(String::from));
+        let mut left: usize = has("content-length").and_then(|n| n.parse().ok()).unwrap_or(0);
+        s.asked.lock().unwrap().push(first.clone());
+        let (what, path) = (first.split(' ').next()?, first.split(' ').nth(1)?);
+        let (key, query) = path.split_once('?').unwrap_or((path, ""));
+        let fails = *s.fails.lock().unwrap();
+        let number = query.split('&').find_map(|q| q.strip_prefix("uploadId=")).map(String::from);
+        let size = left;
+        let mut b = vec![0; 65536];
+        while left > 0 {
+            let n = c.read(&mut b).await.ok().filter(|n| *n > 0)?;
+            left -= n.min(left);
+            let speed = s.speed.load(SeqCst);
+            if speed > 0 {
+                tokio::time::sleep(Duration::from_secs_f64(n as f64 / speed as f64)).await
+            }
+        }
+        let mut code = "200 OK";
+        let mut length = None;
+        let body = match what {
+            "POST" if query == "uploads=" && *s.poor.lock().unwrap() == "start" => {
+                code = "403 Forbidden";
+                String::new()
+            }
+            "DELETE" if number.is_some() && !s.poor.lock().unwrap().is_empty() => {
+                code = "403 Forbidden";
+                String::new()
+            }
+            "POST" if query == "uploads=" => {
+                let id = format!("n{}", s.asked.lock().unwrap().len());
+                s.open.lock().unwrap().push(id.clone());
+                format!("<R><UploadId>{id}</UploadId></R>")
+            }
+            "POST" | "DELETE" if number.is_some() => {
+                if what == "DELETE" && s.refuses.load(SeqCst) > 0 {
+                    s.refuses.fetch_sub(1, SeqCst);
+                    code = "503 Slow Down"
+                } else {
+                    let mut open = s.open.lock().unwrap();
+                    let was = open.len();
+                    open.retain(|o| Some(o) != number.as_ref());
+                    let part = s.parts.lock().unwrap().get(number.as_ref()?).copied();
+                    if open.len() == was {
+                        code = "404 Not Found"
+                    } else if what == "POST"
+                        && let Some(no) = s.named(key, part.unwrap_or(0), has)
+                    {
+                        open.push(number.clone()?);
+                        code = no
+                    }
+                }
+                String::new()
+            }
+            "PUT" if has("x-amz-copy-source").is_some() => {
+                tokio::time::sleep(Duration::from_secs(s.copies.load(SeqCst) as u64)).await;
+                if let Some(no) = s.named(key, 7, has) {
+                    code = no
+                }
+                match fails {
+                    "copy" => return None,
+                    "gateway" => code = "504 Gateway Timeout",
+                    _ => {}
+                }
+                "<R><ETag>x</ETag></R>".into()
+            }
+            "DELETE" => {
+                s.objects.lock().unwrap().remove(key);
+                if fails == "remove" {
+                    return None;
+                }
+                String::new()
+            }
+            "PUT" if number.is_none() => {
+                if let Some(no) = s.named(key, size, has) {
+                    code = no
+                }
+                String::new()
+            }
+            "PUT" => {
+                s.somebody(key, true);
+                *s.parts.lock().unwrap().entry(number.clone()?).or_default() += size;
+                String::new()
+            }
+            "HEAD" if fails == "look" && key == "/b/d/x" && s.objects.lock().unwrap().contains_key(key) => {
+                code = "503 Slow Down";
+                String::new()
+            }
+            "HEAD" => {
+                length = s.objects.lock().unwrap().get(key).copied();
+                if length.is_none() {
+                    code = "404 Not Found"
+                }
+                String::new()
+            }
+            "GET" if query.contains("list-type") => {
+                let one = |(k, n): (&String, &usize)| {
+                    let k = k.trim_start_matches("/b/");
+                    format!("<Contents><Key>{k}</Key><Size>{n}</Size><ETag>&quot;t{n}&quot;</ETag></Contents>")
+                };
+                format!("<R>{}</R>", s.objects.lock().unwrap().iter().map(one).collect::<String>())
+            }
+            _ => String::new(),
+        };
+        let body = match code {
+            "400 Odd" => "<Error><Code>InvalidArgument</Code></Error>".into(),
+            _ if code.starts_with("400") => "<Error><Code>NotImplemented</Code></Error>".into(),
+            _ => body,
+        };
+        let tag = length.map_or(String::new(), |n| format!("etag: \"t{n}\"\r\n"));
+        let length = length.unwrap_or(body.len());
+        let t = format!("HTTP/1.1 {code}\r\ncontent-length: {length}\r\n{tag}connection: close\r\n\r\n{body}");
+        c.get_mut().write_all(t.as_bytes()).await.ok()
+    }
+    async fn store() -> (Arc<Store>, Arc<dyn Remote>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (s, host) = (Arc::new(Store::default()), l.local_addr().unwrap().to_string());
+        let me = s.clone();
+        tokio::spawn(async move {
+            while let Ok((c, _)) = l.accept().await {
+                tokio::spawn(answer(me.clone(), c));
+            }
+        });
+        #[allow(deprecated)]
+        let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let r = S3 {
+            c: Client::new(),
+            base: format!("http://{host}"),
+            host,
+            region: "eu-central-1".into(),
+            key: "k".into(),
+            secret: "s".into(),
+            bucket: "b".into(),
+            place: "qui".into(),
+            _proxy: None,
+            owed: AtomicUsize::new(0),
+            plain: AtomicBool::new(false),
+        };
+        (s, Arc::new(r))
+    }
+    /// Just larger than a part, and nothing of it on the disk.
+    fn film(pc: &Dir) -> std::path::PathBuf {
+        let f = pc.0.join("film.iso");
+        std::fs::File::create(&f).unwrap().set_len(part() + 1).unwrap();
+        f
+    }
+    /// However an upload in parts ends, its own parts go, and those of somebody else who is uploading the same file stay.
+    #[tokio::test]
+    async fn only_our_own_parts_go() {
+        // Stopped over a slow line; stopped, and the store refuses to drop them; Plancia or the PC stops.
+        for (refuses, crash) in [(0, false), (1, false), (0, true)] {
+            let (s, r) = store().await;
+            s.open.lock().unwrap().push("altrui".into());
+            s.speed.store(200_000, SeqCst);
+            s.refuses.store(refuses, SeqCst);
+            let (pc, dir, yes, stop) = (Dir::new(), Dir::new(), Yes::default(), CancellationToken::new());
+            {
+                let pending = Pending::new(&dir.0);
+                let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
+                let job = Job { front: &yes, stop: stop.clone() };
+                let press = async {
+                    while !s.asked.lock().unwrap().iter().any(|a| a.contains("partNumber")) {
+                        tokio::time::sleep(Duration::from_millis(20)).await
+                    }
+                    if !crash {
+                        stop.cancel();
+                        std::future::pending::<()>().await
+                    }
+                };
+                tokio::select! { _ = upload(&job, &books, &*r, vec![film(&pc)], "/b") => {} () = press => {} }
+            }
+            let notes = std::fs::read_to_string(dir.0.join("in-corso.json")).unwrap_or_default();
+            assert_eq!(!notes.is_empty(), crash || refuses > 0, "{notes}");
+            // Somebody begins while our entry waits.
+            s.open.lock().unwrap().push("dopo".into());
+            opened(&Pending::new(&dir.0), &*r).await;
+            assert_eq!(*s.open.lock().unwrap(), ["altrui", "dopo"], "{refuses} {crash}");
+            assert!(!dir.0.join("in-corso.json").exists())
+        }
+    }
+    /// A key that may write and nothing more. It can't drop the parts of an upload that was stopped: the user learns of
+    /// that once, and the entry goes. And where it can't even begin one, a few megabytes go as before.
+    #[tokio::test]
+    async fn a_key_that_may_only_write() {
+        for poor in ["drop", "start"] {
+            let (s, r) = store().await;
+            s.objects.lock().unwrap().insert("/b/medio".into(), 3);
+            *s.poor.lock().unwrap() = poor;
+            *s.later.lock().unwrap() = (poor == "drop").then_some((4, true));
+            let (pc, dir, yes) = (Dir::new(), Dir::new(), Yes::default());
+            std::fs::File::create(pc.0.join("medio")).unwrap().set_len(TINY + 1).unwrap();
+            {
+                let pending = Pending::new(&dir.0);
+                let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
+                let job = Job { front: &yes, stop: Default::default() };
+                let o = upload(&job, &books, &*r, vec![pc.0.join("medio")], "/b").await.unwrap().unwrap();
+                assert_eq!(o.done, usize::from(poor == "start"), "{o:?}")
+            }
+            assert_eq!(dir.0.join("in-corso.json").exists(), poor == "drop");
+            let told = opened(&Pending::new(&dir.0), &*r).await;
+            assert_eq!(told.matches("AbortMultipartUpload").count(), usize::from(poor == "drop"), "{told}");
+            assert!(!dir.0.join("in-corso.json").exists())
+        }
+    }
+    /// The number is on the disk of the PC before the first part is sent.
+    #[tokio::test]
+    async fn the_number_is_written_down_first() {
+        let (s, r) = store().await;
+        let (pc, dir, yes) = (Dir::new(), Dir::new(), Yes::default());
+        let pending = Pending::new(&dir.0);
+        let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
+        let job = Job { front: &yes, stop: Default::default() };
+        let notes = dir.0.join("in-corso.json");
+        let look = async {
+            loop {
+                if s.asked.lock().unwrap().iter().any(|a| a.contains("partNumber")) {
+                    return std::fs::read_to_string(&notes).unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await
+            }
+        };
+        s.speed.store(50_000_000, SeqCst);
+        let t = tokio::select! { _ = upload(&job, &books, &*r, vec![film(&pc)], "/b") => panic!(), t = look => t };
+        assert!(t.contains(&format!("[[0,\"{}\"]]", s.open.lock().unwrap()[0])), "{t}")
+    }
+    /// The store copies by itself and finishes also if nobody waits any more: after a stop the user must not be told
+    /// that nothing has happened.
+    #[tokio::test]
+    async fn stopping_while_the_store_copies() {
+        let (s, r) = store().await;
+        s.objects.lock().unwrap().extend([("/b/x".to_string(), 7), ("/b/d/x".to_string(), 3)]);
+        s.copies.store(3, SeqCst);
+        let (dir, yes, stop) = (Dir::new(), Yes::default(), CancellationToken::new());
+        let pending = Pending::new(&dir.0);
+        let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
+        let job = Job { front: &yes, stop: stop.clone() };
+        let press = async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            stop.cancel()
+        };
+        let l = [Item { path: "/b/x".into(), dir: false }];
+        let (o, ()) = tokio::join!(copy(&job, &books, &r, &l, &r, "/b/y"), press);
+        assert_eq!(o.unwrap().unwrap().done, 1);
+        assert_eq!(s.objects.lock().unwrap().get("/b/y/x"), Some(&7));
+        assert!(!dir.0.join("in-corso.json").exists())
+    }
+    /// The copy is there, or the original is gone, and the store hasn't said so: nobody may take that for a no. At the next
+    /// opening the user learns of what is there twice.
+    #[tokio::test]
+    async fn a_store_that_does_not_answer() {
+        for (fails, moved) in
+            [("copy", true), ("gateway", true), ("look", true), ("remove", true), ("copy", false), ("look", false)]
+        {
+            let (s, r) = store().await;
+            s.objects.lock().unwrap().insert("/b/x".into(), 7);
+            *s.fails.lock().unwrap() = fails;
+            let (dir, yes) = (Dir::new(), Yes::default());
+            let o = {
+                let pending = Pending::new(&dir.0);
+                let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
+                let job = Job { front: &yes, stop: Default::default() };
+                let l = [Item { path: "/b/x".into(), dir: false }];
+                if moved {
+                    relocate(&job, &books, &r, &l, "/b/d", false, &mut vec![]).await
+                } else {
+                    copy(&job, &books, &r, &l, &r, "/b/d").await
+                }
+            };
+            assert!(o.as_ref().is_err_and(|e| e.contains("Non so se il server l'ha fatto")), "{fails}: {o:?}");
+            assert!(s.objects.lock().unwrap().contains_key("/b/d/x") && dir.0.join("in-corso.json").exists());
+            assert_eq!(r.server(), "qui");
+            *s.fails.lock().unwrap() = "";
+            let told = opened(&Pending::new(&dir.0), &*r).await;
+            let twice = moved && fails != "remove";
+            assert_eq!(told.contains("c'è anche /b/d/x"), twice, "{fails}: {told}");
+            assert!(!dir.0.join("in-corso.json").exists())
+        }
+    }
+    /// Sending something takes long, and meanwhile somebody else writes under the same name. A store that doesn't know the
+    /// condition gets everything all the same.
+    #[tokio::test]
+    async fn what_somebody_writes_meanwhile_stays() {
+        let pc = Dir::new();
+        // Small, in parts, and copied by the store.
+        for (name, size) in [("poco", 5), ("tanto", SMALL as usize + 1), ("medio", TINY as usize + 1), ("x", 7)] {
+            std::fs::File::create(pc.0.join(name)).unwrap().set_len(size as u64).unwrap();
+            for terms in ["", "501", "400", "ignores"] {
+                for (old, later) in [
+                    (None, None),
+                    (Some(3), None),
+                    (None, Some((4, false))),
+                    (None, Some((4, true))),
+                    (Some(3), Some((4, true))),
+                ] {
+                    // In the last moment only the condition helps, and there are parts only of something large.
+                    match later {
+                        Some((_, false)) if !terms.is_empty() => continue,
+                        // What replaces something goes in parts also if it isn't that large.
+                        Some((_, true)) if name != "tanto" && (name != "medio" || old.is_none()) => continue,
+                        _ => {}
+                    }
+                    let (s, r) = store().await;
+                    *s.terms.lock().unwrap() = terms;
+                    let to = format!("/b/d/{name}");
+                    s.objects.lock().unwrap().extend(old.map(|n| (to.clone(), n)));
+                    s.objects.lock().unwrap().insert("/b/x".into(), 7);
+                    *s.later.lock().unwrap() = later;
+                    let (dir, yes) = (Dir::new(), Yes::default());
+                    let pending = Pending::new(&dir.0);
+                    let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
+                    let job = Job { front: &yes, stop: Default::default() };
+                    let o = if name == "x" {
+                        copy(&job, &books, &r, &[Item { path: "/b/x".into(), dir: false }], &r, "/b/d").await
+                    } else {
+                        upload(&job, &books, &*r, vec![pc.0.join(name)], "/b/d").await
+                    };
+                    let (o, what) = (o.unwrap().unwrap(), format!("{name} {terms:?} {old:?} {later:?}"));
+                    assert_eq!(s.objects.lock().unwrap()[&to], later.map_or(size, |l| l.0), "{what}");
+                    assert_eq!(
+                        (o.done, o.skipped.len()),
+                        if later.is_some() { (0, 1) } else { (1, 0) },
+                        "{what}: {o:?}"
+                    );
+                    if later.is_some() {
+                        let why = if old.is_some() { changed() } else { exists() };
+                        assert_eq!(o.skipped[0].1, why, "{what}")
+                    }
+                    assert_eq!(yes.0.lock().unwrap().len(), old.iter().count(), "{what}");
+                    assert!(s.open.lock().unwrap().is_empty(), "{what}: le parti sono rimaste");
+                    assert!(!dir.0.join("in-corso.json").exists(), "{what}")
+                }
+            }
+        }
+    }
+    /// A store that refuses the condition once is asked without it from then on, also for what comes in parts.
+    #[tokio::test]
+    async fn a_store_without_conditions() {
+        let (s, r) = store().await;
+        *s.terms.lock().unwrap() = "501";
+        for n in ["/b/uno", "/b/due"] {
+            r.put_over(n, &mut &b"1234"[..], 4, None).await.unwrap()
+        }
+        let puts = || s.asked.lock().unwrap().iter().filter(|a| a.starts_with("PUT")).count();
+        assert_eq!((puts(), s.objects.lock().unwrap().len()), (3, 2));
+        // A word that can mean anything counts only if it works without the condition.
+        let (s, r) = store().await;
+        *s.terms.lock().unwrap() = "odd";
+        r.put_over("/b/uno", &mut &b"1234"[..], 4, None).await.unwrap_err();
+        *s.terms.lock().unwrap() = "";
+        s.objects.lock().unwrap().insert("/b/uno".into(), 9);
+        assert_eq!(r.put_over("/b/uno", &mut &b"1234"[..], 4, None).await, Err(exists()))
+    }
+    /// The system says 0, and yet there is something in it: S3 wants to know the length before.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_file_without_a_length() {
+        let (s, r) = store().await;
+        let (dir, yes) = (Dir::new(), Yes::default());
+        let pending = Pending::new(&dir.0);
+        let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
+        let job = Job { front: &yes, stop: Default::default() };
+        let l = vec!["/proc/version".into()];
+        let o = upload(&job, &books, &*r, l, "/b").await.unwrap().unwrap();
+        assert!(o.done == 0 && o.skipped[0].1.contains("quanto è grande") && s.objects.lock().unwrap().is_empty())
+    }
+    /// A server that lists a link with its own length. What it leads to is large.
+    struct Links;
+    #[async_trait]
+    impl Remote for Links {
+        async fn home(&self) -> E<String> {
+            Ok("/".into())
+        }
+        async fn list(&self, _: &str) -> E<Vec<Entry>> {
+            Ok(vec![Entry { name: "ultimo.iso".into(), link: true, size: 7, ..Entry::default() }])
+        }
+        async fn stat(&self, _: &str) -> E<Option<Entry>> {
+            Ok(None)
+        }
+        async fn size(&self, _: &str) -> E<Option<u64>> {
+            Ok(Some(part() + 1))
+        }
+        async fn get(&self, _: &str, _: Option<&Entry>, to: Dst<'_>) -> E<()> {
+            loop {
+                to.write_all(&[0; 65536]).await.map_err(|e| e.to_string())?
+            }
+        }
+        async fn put(&self, _: &str, _: Src<'_>, _: u64, _: bool, _: Option<u32>) -> E<()> {
+            unreachable!()
+        }
+        async fn mkdir(&self, _: &str) -> E<()> {
+            unreachable!()
+        }
+        async fn rename(&self, _: &str, _: &str) -> Result<(), Stuck> {
+            unreachable!()
+        }
+        async fn remove(&self, _: &str, _: bool) -> E<()> {
+            unreachable!()
+        }
+    }
+    #[tokio::test]
+    async fn a_link_to_a_large_file() {
+        let (s, r) = store().await;
+        s.speed.store(200_000, SeqCst);
+        let (dir, yes) = (Dir::new(), Yes::default());
+        {
+            let pending = Pending::new(&dir.0);
+            let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
+            let job = Job { front: &yes, stop: Default::default() };
+            let (from, l): (Arc<dyn Remote>, _) = (Arc::new(Links), [Item { path: "/ultimo.iso".into(), dir: false }]);
+            let sent = async {
+                while !s.asked.lock().unwrap().iter().any(|a| a.contains("partNumber")) {
+                    tokio::time::sleep(Duration::from_millis(20)).await
+                }
+            };
+            tokio::select! { o = copy(&job, &books, &from, &l, &r, "/b") => panic!("{o:?}"), () = sent => {} }
+        }
+        assert_eq!(s.open.lock().unwrap().len(), 1);
+        opened(&Pending::new(&dir.0), &*r).await;
+        assert!(s.open.lock().unwrap().is_empty() && !dir.0.join("in-corso.json").exists())
+    }
     /// Examples from the AWS documentation.
     #[test]
     fn signature() {

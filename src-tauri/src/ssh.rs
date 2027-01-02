@@ -386,6 +386,8 @@ pub struct Link {
     hops: Vec<Arc<Handle<Client>>>,
     pub hooks: Arc<Hooks>,
     pub gone: watch::Receiver<()>,
+    /// Where it leads, as `ident::target` says.
+    pub place: String,
     _vpn: Option<vpn::Use>,
 }
 impl Drop for Link {
@@ -478,6 +480,10 @@ pub struct Way {
     vpn: Option<vpn::Use>,
 }
 impl Way {
+    #[cfg(test)]
+    pub fn straight() -> Self {
+        Self { link: None, vpn: None }
+    }
     pub async fn open(app: &'static App, win: &str, x: &Value) -> Result<Way, String> {
         let link = match x["jumpId"].as_str() {
             Some(j) => Some(
@@ -543,7 +549,7 @@ pub async fn first_hop(v: &Option<vpn::Use>, host: &str, port: u16) -> Result<Bo
 }
 impl Link {
     pub async fn open(app: &'static App, win: &str, session: Value, vpn: Option<&str>) -> Result<Arc<Link>, String> {
-        let own = session["vpnId"].as_str().map(String::from);
+        let (place, own) = (ident::target(&session), session["vpnId"].as_str().map(String::from));
         let mut chain = vec![session];
         while let Some(j) = chain[0]["jumpId"].as_str().map(String::from) {
             let next = app
@@ -601,7 +607,7 @@ impl Link {
             hops.push(Arc::new(h));
         }
         let h = hops.pop().unwrap();
-        Ok(Arc::new(Link { h, hops, hooks, gone: gone.unwrap(), _vpn: vpn }))
+        Ok(Arc::new(Link { h, hops, hooks, gone: gone.unwrap(), place, _vpn: vpn }))
     }
     pub async fn forward(&self, host: &str, port: u16) -> Result<Boxed, String> {
         forward(&self.h, host, port).await

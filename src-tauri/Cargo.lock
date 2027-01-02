@@ -3814,6 +3814,7 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "windows 0.61.3",
+ "windows-core 0.61.2",
  "windows-sys 0.61.2",
  "zbus 6.11.1",
  "zeroize",

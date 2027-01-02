@@ -3,7 +3,7 @@
 use crate::{
     ai,
     app::App,
-    files::{Remote, Sftp},
+    files::{Door, Remote, Sftp},
     ftp::Ftp,
     mirror::Mirror,
     s3::S3,
@@ -15,7 +15,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use russh::ChannelMsg;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     io::{Read, Write},
     sync::{
         Arc, Mutex,
@@ -130,6 +130,9 @@ pub struct Tab {
     tx: Queue,
     pub link: Option<Arc<Link>>,
     pub files: OnceCell<Arc<dyn Remote>>,
+    /** The saved session it was opened from, and what this tab has already tried to put in order on its server. */
+    pub session: String,
+    pub tidy: Mutex<HashSet<String>>,
     /** Inside tmux the screen belongs to tmux: Plancia can't see when a command ends. */
     pub tmux: bool,
     pub mons: crate::mon::Mons,
@@ -150,6 +153,8 @@ impl Tab {
             tx,
             link: None,
             files: OnceCell::new(),
+            session: String::new(),
+            tidy: Mutex::default(),
             tmux: false,
             mons: Default::default(),
             unseen: Unseen::default(),
@@ -178,7 +183,8 @@ impl Tab {
         }
         self.files
             .get_or_try_init(|| async {
-                Ok::<_, String>(Arc::new(Sftp::open(self.link.clone().ok_or_else(off)?).await?) as Arc<dyn Remote>)
+                let link = self.link.clone().ok_or_else(off)?;
+                Ok::<_, String>(Arc::new(Sftp::open(Door::Ssh(link)).await?) as Arc<dyn Remote>)
             })
             .await
             .cloned()
@@ -296,6 +302,7 @@ pub fn ended(app: &'static App, t: &Arc<Tab>, message: String) {
     t.tx.0.stop.cancel();
     t.ai.store(false, SeqCst);
     ai::drop_tab(app, &t.id);
+    app.unhold_tab(&t.id);
     app.send("main", "closed", json!({ "id": t.id, "message": message }))
 }
 
@@ -359,6 +366,7 @@ pub async fn open_ssh(
         Tab {
             mirror: Some(Mutex::new(Mirror::new(cols, rows))),
             link: Some(link.clone()),
+            session: session.into(),
             tmux: keep,
             ..Tab::new(id, &name, &host, "ssh", tx)
         },
@@ -424,14 +432,22 @@ pub async fn open_files(app: &'static App, id: String, session: &str) -> Result<
         "sftp" => {
             let l = Link::open(app, "main", x.clone(), None).await?;
             link = Some(l.clone());
-            ("sftp", Arc::new(Sftp::open(l).await?))
+            ("sftp", Arc::new(Sftp::open(Door::Ssh(l)).await?))
         }
         _ => return Err(tr!("Sessione non trovata")),
     };
     let (tx, ops) = queue();
     let stop = ops.stop();
     let gone = link.as_ref().map(|l| l.gone.clone());
-    let tab = add(app, Tab { link, files: OnceCell::from(r), ..Tab::new(id, s(&x, "name"), s(&x, "host"), kind, tx) });
+    let tab = add(
+        app,
+        Tab {
+            link,
+            files: OnceCell::from(r),
+            session: session.into(),
+            ..Tab::new(id, s(&x, "name"), s(&x, "host"), kind, tx)
+        },
+    );
     tokio::spawn(async move {
         let fell = async {
             match gone {

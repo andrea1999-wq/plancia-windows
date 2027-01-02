@@ -48,6 +48,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 | | |
 |---|---|
 | 🖥️ **Every kind of session** | SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, serial, WSL (on Windows) and web pages, in coloured groups |
+| 📁 **Files** | mark, copy, cut, paste and drag as in your file manager, on one server, between two, or from the PC, and on Windows also out to File Explorer and the desktop; nothing half-done takes the place of a good file, not even after a crash |
 | 🪟 **Remote desktop** | RDP in its own window, across several monitors, with the clipboard shared only where you want |
 | 🔀 **Built-in VPN** | WireGuard, Headscale and OpenVPN per session, switched on only when the server does not answer directly |
 | 📊 **Dashboard** | CPU, memory, temperatures, disks, network and services over the SSH connection you already have: nothing to install on the server |
@@ -64,6 +65,8 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 ## Good to know
 
 - The AI risk rating and the masking of secrets help, but they are no guarantee: always read the command.
+- When you paste or drop files from Plancia in File Explorer, Explorer never writes them itself: for a moment it creates an empty-looking file called `Plancia.….parziale`, which shows Plancia the folder and goes away at once. The download then runs in Plancia, so stopping it or a crash can't cost you the file that was there before.
+- While files are on their way, `in-corso.json` in the program's folder notes what isn't finished yet. After a crash Plancia removes exactly that: on the PC at the next start, on a server when you open its files again, and once more ten minutes later. What a server can't promise to have on its disk (FTP) waits next to it for as long: the earlier text of a file you have edited. That text is encrypted, and so are the names of servers and their folders.
 - OpenVPN works for the whole PC, WireGuard and Headscale only for Plancia.
 - Headscale: VPN → "Add Headscale", then your server's `https` address and an optional access key. The engine is Tailscale's own open source library, without logging or telemetry; it only talks to the server you choose and to the relays that server lists.
 - How Plancia protects your servers, and what it does not protect from: [SECURITY.md](SECURITY.md).
@@ -158,6 +161,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 | | |
 |---|---|
 | 🖥️ **Ogni tipo di sessione** | SSH, SFTP, RDP, VNC, FTP/FTPS, S3, Telnet, Mosh, RSH, XDMCP, seriale, WSL (su Windows) e pagine web, in gruppi colorati |
+| 📁 **File** | selezionare, copiare, tagliare, incollare e trascinare come nel gestore file, su un server, fra due o dal PC, e su Windows anche verso Esplora file e il desktop; niente di incompleto prende il posto di un file buono, nemmeno dopo un blocco del PC |
 | 🪟 **Desktop remoto** | RDP in una finestra sua, su più schermi, con gli appunti condivisi solo dove vuoi |
 | 🔀 **VPN inclusa** | WireGuard, Headscale e OpenVPN per sessione, accesi solo se il server non risponde direttamente |
 | 📊 **Dashboard** | processore, memoria, temperature, dischi, rete e servizi dalla connessione SSH già aperta: sul server non si installa niente |
@@ -174,6 +178,8 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 ## Da sapere
 
 - La valutazione del rischio dell'AI e l'oscuramento dei segreti aiutano, ma non sono una garanzia: leggi sempre il comando.
+- Quando incolli o rilasci in Esplora file dei file presi da Plancia, non è mai Esplora file a scriverli: crea per un attimo un file quasi vuoto, `Plancia.….parziale`, che mostra a Plancia la cartella e sparisce subito. Lo scaricamento avviene poi in Plancia, così né un'interruzione né un blocco ti costano il file che c'era prima.
+- Mentre i file sono in viaggio, `in-corso.json` nella cartella del programma tiene nota di ciò che non è finito. Dopo un blocco Plancia toglie proprio quello: sul PC al prossimo avvio, su un server quando ne riapri i file, e ancora una volta dieci minuti dopo. Quello che un server non sa garantire di avere sul disco (FTP) aspetta lì accanto altrettanto: il testo di prima di un file che hai modificato. Quel testo è cifrato, e così i nomi dei server e delle loro cartelle.
 - OpenVPN vale per tutto il PC, WireGuard e Headscale solo per Plancia.
 - Headscale: VPN → "Aggiungi Headscale", poi l'indirizzo `https` del tuo server e, se vuoi, una chiave di accesso. Il motore è la libreria open source di Tailscale, senza registri né telemetria; parla solo con il server che scegli e con i ponti che quel server elenca.
 - Come Plancia protegge i tuoi server, e da che cosa non protegge: [SECURITY.md](SECURITY.md#italiano).

@@ -2,7 +2,7 @@
 //! browser's permission, which can be denied forever.
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde_json::{Value, json};
-use std::{borrow::Cow, sync::Mutex};
+use std::{borrow::Cow, path::PathBuf, sync::Mutex};
 
 static CLIP: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 pub fn with<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Option<T> {
@@ -11,6 +11,35 @@ pub fn with<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Err
         *c = arboard::Clipboard::new().ok()
     }
     f(c.as_mut()?).ok()
+}
+
+/// What there is to paste among files.
+pub enum Pasted {
+    /// Copied in the file manager. Empty: something that isn't a file on this PC (from an archive, from the network).
+    Files(Vec<PathBuf>),
+    Text(String),
+    /// Something else, or nothing.
+    Other,
+    /// It can't be read, so it says nothing about what was copied last.
+    Closed,
+}
+pub fn pasted() -> Pasted {
+    use arboard::Error::ContentNotAvailable;
+    let mut c = CLIP.lock().unwrap();
+    if c.is_none() {
+        *c = arboard::Clipboard::new().ok()
+    }
+    let Some(c) = c.as_mut() else { return Pasted::Closed };
+    match c.get().file_list() {
+        Ok(l) => return Pasted::Files(l.into_iter().filter(|f| f.is_absolute()).collect()),
+        Err(ContentNotAvailable) => {}
+        Err(_) => return Pasted::Closed,
+    }
+    match c.get_text() {
+        Ok(t) => Pasted::Text(t),
+        Err(ContentNotAvailable) => Pasted::Other,
+        Err(_) => Pasted::Closed,
+    }
 }
 
 const TEXT: usize = 5 << 20;
@@ -51,7 +80,7 @@ fn to_png(i: &arboard::ImageData) -> Option<Vec<u8>> {
     Some(o)
 }
 /// The image comes from the server: size and memory have a ceiling.
-fn from_png(b: &[u8]) -> Option<arboard::ImageData<'static>> {
+pub fn from_png(b: &[u8]) -> Option<arboard::ImageData<'static>> {
     let mut d = png::Decoder::new_with_limits(std::io::Cursor::new(b), png::Limits { bytes: 256 << 20 });
     d.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut r = d.read_info().ok()?;

@@ -13,13 +13,15 @@ import { render } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { tr } from '../shared/i18n'
 import { DeskView, DeskWindow } from './desk'
-import { AskDialog, FileEditor } from './dialogs'
+import { ClashDialog } from './clash'
+import { AskDialog, FileEditor, ReportView } from './dialogs'
 import { Files } from './files'
 import { Gate } from './gate'
 import { HostCaView } from './hostca'
 import { Icon, Logo } from './icons'
 import { AuditView, InfoView, LogButton } from './info'
 import { kindOf, target } from './kinds'
+import './landing'
 import {
   activate,
   attempt,
@@ -49,6 +51,7 @@ import { GroupEditor, SessionEditor } from './session'
 import { Settings } from './settings'
 import { Sidebar } from './sidebar'
 import { TermView } from './term'
+import { Menu } from './menu'
 import { Multi } from './multi'
 import { Snippets } from './snippets'
 import { Tunnels } from './tunnels'
@@ -84,6 +87,7 @@ function TabStrip({ g }: { g: number }) {
           return (
             <div
               key={t.id}
+              data-tab={t.id}
               style={tinted(hue)}
               ref={e => {
                 if (t === cur) e?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -101,7 +105,7 @@ function TabStrip({ g }: { g: number }) {
                 } else if (e.button === 0) activate(t.id)
               }}
             >
-              <i class={'dot ' + t.state} />
+              <i class={'dot ' + t.state + (t.job ? ' busy' : '')} />
               <span>{t.title}</span>
               {t.ai && (
                 <b class="ai-dot" title={tr`AI accesa`}>
@@ -235,7 +239,13 @@ function TabBody({ t }: { t: TabUi }) {
       }}
     >
       {files ? (
-        <FileTab key={t.run} t={t} start={() => void start(80, 24)} />
+        <FileTab
+          key={t.run}
+          t={t}
+          visible={visible}
+          active={visible && focus === t.group}
+          start={() => void start(80, 24)}
+        />
       ) : t.kind !== 'local' && kindOf(t.kind).as === 'desk' ? (
         <DeskView key={t.run} tab={t} visible={visible} full={full} refit={again} />
       ) : (
@@ -249,7 +259,7 @@ function TabBody({ t }: { t: TabUi }) {
           fontSize={app!.settings.fontSize}
         />
       )}
-      {t.files && t.state === 'aperta' && <Files tabId={t.id} />}
+      {t.files && t.state === 'aperta' && <Files t={t} visible={visible} />}
       {mon && <MonBar t={t} />}
       {t.state === 'apre' && t.kind !== 'local' && (
         <div class="over">
@@ -280,9 +290,9 @@ function TabBody({ t }: { t: TabUi }) {
   )
 }
 /** A files-only session: SFTP, FTP or S3. */
-function FileTab({ t, start }: { t: TabUi; start: () => void }) {
+function FileTab({ t, visible, active, start }: { t: TabUi; visible: boolean; active: boolean; start: () => void }) {
   useEffect(start, [])
-  return t.state === 'aperta' ? <Files tabId={t.id} whole /> : <div class="term" />
+  return t.state === 'aperta' ? <Files t={t} whole visible={visible} active={active} /> : <div class="term" />
 }
 function Welcome() {
   const { app } = useUi(),
@@ -453,7 +463,7 @@ function App() {
       }
     }
     const key = (e: KeyboardEvent) => {
-      if (ui.app?.status !== 'aperto' || !e.ctrlKey || ui.asks.length) return
+      if (ui.app?.status !== 'aperto' || !e.ctrlKey || ui.asks.length || ui.reports.length) return
       const inTerm = (e.target as HTMLElement).closest?.('.xterm'),
         inRdp = (e.target as HTMLElement).closest?.('.rdp')
       if (inRdp) return
@@ -635,7 +645,15 @@ function App() {
         {isOpen && u.modal?.type === 'multi' && <Multi command={u.modal.command} />}
         {isOpen && u.modal?.type === 'palette' && <Palette />}
         {isOpen && u.modal?.type === 'file' && <FileEditor m={u.modal} />}
-        {isOpen && u.asks[0] && <AskDialog key={u.asks[0].id} q={u.asks[0]} />}
+        {isOpen && !u.modal && !u.asks.length && u.reports[0] && <ReportView r={u.reports[0]} />}
+        {isOpen &&
+          u.asks[0] &&
+          (u.asks[0].clash ? (
+            <ClashDialog key={u.asks[0].id} q={u.asks[0]} />
+          ) : (
+            <AskDialog key={u.asks[0].id} q={u.asks[0]} />
+          ))}
+        {isOpen && u.menu && <Menu m={u.menu} />}
       </div>
       {!isOpen && <Gate />}
       <div class="toasts" role="status">
@@ -649,6 +667,20 @@ function App() {
     </>
   )
 }
+// Its own menu offers to reload as well. It stays where it is of use: in fields and on marked text.
+addEventListener('contextmenu', e => {
+  const at = e.target as HTMLElement
+  if (!at.closest?.('input,textarea,[contenteditable]') && !getSelection()?.toString()) e.preventDefault()
+})
+// The browser underneath reloads the page with these keys: every open tab would be lost.
+addEventListener(
+  'keydown',
+  e => {
+    const inTerm = (e.target as HTMLElement).closest?.('.xterm')
+    if (e.key === 'F5' || (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'r' && !inTerm)) e.preventDefault()
+  },
+  true,
+)
 const desk = /^#desktop=(.+)$/.exec(location.hash)
 export const root = document.getElementById('app')!
 render(desk ? <DeskWindow id={decodeURIComponent(desk[1])} /> : <App />, root)

@@ -3,7 +3,8 @@ import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { attempt, call, toast, ui } from './lib'
+import { stir } from './fresh'
+import { attempt, call, covered, toast } from './lib'
 import { Icon } from './icons'
 import { tr } from '../shared/i18n'
 
@@ -181,6 +182,7 @@ export function TermView({
     /** The engine hears how much of the long texts was drawn: a server that writes faster than this has to wait. */
     const draw = (text: string | Uint8Array) => {
       if (gone) return
+      stir(id)
       if (typeof text === 'string') return term.write(text)
       term.write(text, () => {
         drawn += text.length
@@ -225,12 +227,15 @@ export function TermView({
   useEffect(() => {
     if (visible) {
       fit.current?.fit()
-      if (focused && !ui.modal && !ui.asks.length) t.current?.focus()
+      // Clicking a file brings its pane to the front: the keyboard then belongs to the files and not to the shell.
+      const files = box.current!.closest('.view')?.querySelector('.files')
+      if (focused && !covered() && !files?.contains(document.activeElement)) t.current?.focus()
     }
   }, [visible, focused])
   useEffect(() => {
     if (searching) q.current?.focus()
-    else t.current?.focus()
+    // This runs for a new terminal too, and the assistant can open one while someone is typing in a window.
+    else if (!covered()) t.current?.focus()
   }, [searching])
   return (
     <div class="term">

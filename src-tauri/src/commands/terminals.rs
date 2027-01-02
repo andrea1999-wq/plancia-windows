@@ -88,7 +88,8 @@ pub async fn run(call: &Call<'_>) -> Answer {
         "close" => {
             ai::not_opened(app, id, "scheda chiusa");
             app.screens.lock().unwrap().remove(id);
-            app.drops.drop_tab(id).await;
+            app.unhold_tab(id);
+            tokio::join!(app.drops.finish(Some(id)), app.jobs.finish(Some(id)));
             let t = app.tabs.lock().unwrap().remove(id);
             if let Some(t) = t {
                 ai::drop_tab(app, id);

@@ -5,14 +5,14 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { close, Modal, type OpenFile } from './dialogs'
 import { attempt, call, toast, useUi } from './lib'
 import { tr } from '../shared/i18n'
+import { shown } from '../shared/names'
 
 /** Editor of a file on the server. */
 export function FileEditor({ m }: { m: OpenFile }) {
   const { app } = useUi(),
     box = useRef<HTMLDivElement>(null),
     v = useRef<EditorView | undefined>(undefined),
-    [dirty, setDirty] = useState(false),
-    [mtime, setM] = useState(m.mtime),
+    [dirty, setDirty] = useState(!!m.dirty),
     [busy, setBusy] = useState(false),
     [ask, setAsk] = useState(false)
   const saveRef = useRef<() => void>(() => {})
@@ -26,7 +26,7 @@ export function FileEditor({ m }: { m: OpenFile }) {
           ...(app!.settings.theme === 'scuro' ? [oneDark] : []),
           EditorState.lineSeparator.of(m.text.includes('\r\n') ? '\r\n' : '\n'),
           EditorView.updateListener.of(u => {
-            if (u.docChanged) setDirty(true)
+            if (u.docChanged) setDirty((m.dirty = true))
           }),
           EditorView.domEventHandlers({
             keydown: e => {
@@ -42,15 +42,21 @@ export function FileEditor({ m }: { m: OpenFile }) {
       }),
     })
     v.current.focus()
-    return () => v.current?.destroy()
+    return () => {
+      // Locking takes the window off the screen, not away: what was typed has to be there when it comes back.
+      m.text = v.current!.state.sliceDoc()
+      v.current!.destroy()
+    }
   }, [])
   const save = async () => {
     if (busy || !dirty) return
     setBusy(true)
     await attempt(async () => {
-      const r = await call('sftpWrite', m.tabId, m.path, v.current!.state.sliceDoc(), mtime)
-      setM(r.mtime)
-      setDirty(false)
+      const text = v.current!.state.sliceDoc(),
+        r = await call('sftpWrite', m.tabId, m.path, text, m.mtime)
+      m.mtime = r.mtime
+      // What was typed while it was being saved isn't on the server.
+      setDirty((m.dirty = v.current!.state.sliceDoc() !== text))
       toast(r.backup ? tr`Salvato. Copia di prima: ${r.backup.split('/').pop()}` : tr`Salvato`)
     })
     setBusy(false)
@@ -58,7 +64,7 @@ export function FileEditor({ m }: { m: OpenFile }) {
   saveRef.current = save
   return (
     <Modal
-      title={m.path}
+      title={shown(m.path)}
       icon="file"
       wide
       onClose={() => (dirty ? setAsk(true) : close())}

@@ -17,6 +17,12 @@ fn old_id(x: &Value) -> String {
 pub fn own_id(x: &Value) -> String {
     format!("{}#{}", old_id(x), s(x, "id"))
 }
+/// Where a session leads, as a digest: whoever has written down something about its server sees later whether it is still
+/// the same one. Behind another bridge the same address is another server, and another user may see other files.
+pub fn target(x: &Value) -> String {
+    let way = ["user", "vpnId", "jumpId"].map(|k| s(x, k));
+    crate::pending::digest(format!("{}\n{}", old_id(x), way.join("\n")).as_bytes())
+}
 /// Same group and same way: it is the same server saved twice (for example SSH and SFTP).
 fn together(a: &Value, b: &Value) -> bool {
     ["folder", "vpnId", "jumpId"].iter().all(|k| s(a, k) == s(b, k))
@@ -97,6 +103,28 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::collections::HashMap;
+    /// Whatever decides which files one sees counts, and nothing else.
+    #[test]
+    fn where_a_session_leads() {
+        let x =
+            json!({ "id": "a", "kind": "ssh", "host": "srv", "port": 22, "user": "u", "name": "Uno", "folder": "A" });
+        for (key, value, other) in [
+            ("kind", json!("sftp"), false),
+            ("name", json!("Due"), false),
+            ("folder", json!("B"), false),
+            ("kind", json!("ftp"), true),
+            ("host", json!("srv2"), true),
+            ("port", json!(2222), true),
+            ("user", json!("v"), true),
+            ("jumpId", json!("ponte"), true),
+            ("vpnId", json!("vpn"), true),
+        ] {
+            let mut y = x.clone();
+            y[key] = value;
+            assert_eq!(target(&x) != target(&y), other, "{key}")
+        }
+        assert!(!target(&x).contains("srv"))
+    }
     #[test]
     fn customers_with_the_same_address() {
         let x = |id: &str, kind: &str, folder: &str, vpn: &str| {

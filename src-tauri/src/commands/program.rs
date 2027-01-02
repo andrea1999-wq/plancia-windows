@@ -4,7 +4,7 @@ use super::{Answer, Call, NOTHING, dialogs::pick};
 use crate::{
     app,
     app::{defaults, heavy, test},
-    drive, mcp, tr,
+    drive, explorer, mcp, tr,
 };
 use serde_json::{Value, json};
 use std::{
@@ -25,7 +25,24 @@ pub async fn run(call: &Call<'_>) -> Answer {
         }
         "password" => {
             let (old, new) = (call.text(0).to_string(), call.text(1).to_string());
-            let n = heavy(move || app.store.change_password(&old, &new)).await?;
+            // What is under way with the files is written down with the key of the vault.
+            let alone = app.pending.alone().filter(|_| app.jobs.count() + app.drops.count() == 0);
+            let Some(_alone) = alone else {
+                return Err(tr!("Aspetta che finiscano i trasferimenti di file, poi cambia la password"));
+            };
+            let was = app.store.key().ok_or_else(|| tr!("Plancia è bloccata"))?;
+            let n = heavy(move || {
+                app.pending.foresee(&was, &new)?;
+                let done = app.store.change_password(&old, &new);
+                match (&done, app.store.key()) {
+                    (Ok(_), Some(now)) => app.pending.reseal(&was, &now),
+                    // Locked in this very moment: the next unlocking finds the version for the new password.
+                    (Ok(_), None) => {}
+                    (Err(_), _) => app.pending.reseal(&was, &was),
+                }
+                Ok::<_, String>(done?)
+            })
+            .await?;
             // The key is new: unlocking with Windows Hello has to be set up again too. If that fails it is turned off.
             if app.hello.is_on() && heavy(|| app.store.key().is_none_or(|u| app.hello.set(&u).is_err())).await {
                 app.hello.turn_off();
@@ -179,10 +196,11 @@ pub fn quit() {
         let _ = w.hide();
     }
     mcp::stop(p);
-    p.drops.clear();
-    p.tunnels.stop_all();
-    p.vpns.stop_all();
     tauri::async_runtime::spawn(async move {
+        // First the files: removing what is temporary needs the connections, and those may need a VPN.
+        tokio::join!(p.drops.finish(None), p.jobs.finish(None), heavy(explorer::finish));
+        p.tunnels.stop_all();
+        p.vpns.stop_all();
         p.vpns.wait_all_closed().await;
         let _ = tokio::time::timeout(Duration::from_secs(2), tokio::spawn(heavy(|| app().audit.retry()))).await;
         p.h.exit(0)
@@ -208,6 +226,11 @@ pub fn running() -> Vec<String> {
     }
     if m > 0 {
         l.push(tr!("{0} tunnel", m))
+    }
+    match p.jobs.count() + p.drops.count() {
+        0 => {}
+        1 => l.push(tr!("1 trasferimento di file")),
+        n => l.push(tr!("{0} trasferimenti di file", n)),
     }
     l
 }

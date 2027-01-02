@@ -4,16 +4,22 @@ mod ai;
 mod app;
 mod audit;
 mod cert;
+mod clash;
 mod clip;
 mod commands;
 mod desk;
+mod download;
 mod exec;
+mod explorer;
 mod ext;
+#[cfg(test)]
+mod fake;
 mod files;
 mod ftp;
 mod guard;
 mod hello;
 mod ident;
+mod jobs;
 mod keyboard;
 mod lines;
 mod mcp;
@@ -23,12 +29,15 @@ mod mon;
 mod oldtls;
 #[cfg(any(windows, target_os = "linux"))]
 mod peer;
+mod pending;
 mod rdp;
+mod relocate;
 mod s3;
 mod ssh;
 mod stepca;
 mod term;
 mod trace;
+mod transfer;
 mod tunnels;
 mod update;
 mod vpn;
@@ -68,7 +77,8 @@ fn screen(window: WebviewWindow, id: String, output: tauri::ipc::Channel) -> Res
 async fn piece(window: WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let id = request.headers().get("x-id").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let tauri::ipc::InvokeBody::Raw(b) = request.body() else { return Err(invalid()) };
-    if window.label() != "main" || app().store.status() != "aperto" {
+    // Also with Plancia locked: only a drag that was under way has a number.
+    if window.label() != "main" {
         return Err(tr!("Non consentito"));
     }
     app().drops.chunk(&id, b).await
@@ -106,6 +116,14 @@ fn bring(dir: &Path) {
         }
     }
 }
+/// Another user of this PC who can open the folder can also hold its lock, and nothing would be copied any more.
+#[cfg(unix)]
+fn private(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+}
+#[cfg(not(unix))]
+fn private(_: &Path) {}
 /// Started together with the PC: it stays minimised and doesn't ask for Windows Hello until it is opened.
 const QUIET: &str = "--avvio";
 pub fn quiet() -> bool {
@@ -187,7 +205,7 @@ fn background_work() {
     // Each on its own: if the drive or the disk stall, the inactivity lock still goes off.
     let nap = || tokio::time::sleep(Duration::from_secs(5));
     tauri::async_runtime::spawn(async move {
-        let (mut tick, mut looked) = (vault::now(), vault::now());
+        let (mut tick, mut looked, mut tidied) = (vault::now(), vault::now(), vault::now());
         loop {
             nap().await;
             let a = app();
@@ -200,6 +218,14 @@ fn background_work() {
             tick = t;
             ai::rest(a);
             a.drops.sweep();
+            // A disk that wasn't there at the start may be there now, with what an interruption has left on it.
+            if t - tidied > 600_000 {
+                tidied = t;
+                tokio::spawn(heavy(|| {
+                    app().pending.clean_here();
+                    app().tell_news()
+                }));
+            }
             if t - looked > 6 * 3_600_000 && a.store.status() == "aperto" {
                 looked = t;
                 tokio::spawn(a.updater.check(a, true));
@@ -294,10 +320,17 @@ fn main() {
                 None => t.path().app_config_dir()?,
             };
             std::fs::create_dir_all(&dir)?;
+            private(&dir);
             trace::start(&dir);
             bring(&dir);
             let _ = APP.set(App::new(t.handle().clone(), dir)?);
+            // What an interrupted download has left here. A slow disk must not hold up the window.
+            tauri::async_runtime::spawn_blocking(|| {
+                app().pending.clean_here();
+                app().tell_news()
+            });
             open_window(t)?;
+            explorer::start();
             tauri::async_runtime::spawn(async {
                 if heavy(|| app().hello.look()).await {
                     app().push()
@@ -326,6 +359,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn nobody_else_opens_the_data() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = fake::Dir::new();
+        std::fs::set_permissions(&d.0, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private(&d.0);
+        assert_eq!(d.0.metadata().unwrap().permissions().mode() & 0o777, 0o700)
+    }
     #[test]
     fn only_its_own_page() {
         let u = |t: &str| at_home(&tauri::Url::parse(t).unwrap());

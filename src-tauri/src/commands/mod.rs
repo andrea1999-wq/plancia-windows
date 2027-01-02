@@ -61,7 +61,7 @@ pub async fn run(call: &Call<'_>) -> R {
     if let Some(v) = locked(call).await? {
         return Ok(v);
     }
-    if app().store.status() != "aperto" {
+    if app().store.status() != "aperto" && !files::goes_on(call) {
         return Err(tr!("Plancia è bloccata"));
     }
     // The terminals first: every key pressed passes from here.
@@ -141,7 +141,14 @@ async fn locked(call: &Call<'_>) -> Answer {
         }
         "unlock" => {
             let password = call.text(0).to_string();
-            heavy(move || app.store.unlock(&password).inspect(|()| app.hello.typed())).await?;
+            heavy(move || {
+                app.store.unlock(&password).inspect(|()| app.hello.typed())?;
+                if let Some(key) = app.store.key() {
+                    app.pending.catch_up(&password, &key)
+                }
+                Ok::<_, String>(())
+            })
+            .await?;
             opened().await?
         }
         "helloUnlock" => {
@@ -189,6 +196,7 @@ async fn locked(call: &Call<'_>) -> Answer {
 async fn opened() -> R {
     app().touch();
     app().push();
+    app().tell_news();
     // If the drive doesn't answer this PC's vault can be used all the same: the read finishes on its own.
     let _ = tokio::time::timeout(
         Duration::from_secs(10),
@@ -289,6 +297,10 @@ mod tests {
         all.extend(commands_in(include_str!("mod.rs"), "async fn locked("));
         all.extend(commands_in(include_str!("files.rs"), "pub async fn run(").iter().map(|n| format!("sftp{n}")));
         assert!(all.len() > 100, "trovati solo {}", all.len());
+        // Those that change files on a server must not be missed because they are written in another way.
+        for m in ["Stop", "Unhold", "Held", "Copy", "Paste", "Send", "DeleteMany", "DownloadMany"] {
+            assert!(all.contains(&format!("sftp{m}")), "{m}")
+        }
         let free = ["activity", "answer", "helloUnlock", "logExport", "note", "state", "unlock"];
         let own = [
             "clipGet",
@@ -324,8 +336,21 @@ mod tests {
         assert_eq!(port(&json!("22")), Some(22));
         assert_eq!(port(&json!(70000)), None);
         assert!(bad_host("a b") && bad_host("") && !bad_host("srv"));
+    }
+    /// The language is one for the whole process, and the other tests run at the same time and compare Italian texts: so this
+    /// one has a process of its own.
+    #[test]
+    fn another_language() {
+        const ALONE: &str = "PLANCIA_TEST_LINGUA";
+        if std::env::var_os(ALONE).is_none() {
+            let mut me = std::process::Command::new(std::env::current_exe().unwrap());
+            me.args(["--exact", "commands::tests::another_language"]).env(ALONE, "1");
+            let out = me.output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return assert_eq!(i18n::get(), "it");
+        }
         i18n::set("de-CH");
-        assert_eq!(tr!("Modifica {0}", "{0}"), "{0} bearbeiten");
-        i18n::set("it")
+        assert_eq!(tr!("Modifica {0}", "{0}"), "{0} bearbeiten")
     }
 }

@@ -130,6 +130,10 @@
 .dot.chiusa {
   background: var(--bad);
 }
+/* Files are on their way there. What is over in a moment doesn't show. */
+.dot.busy {
+  animation: pulse 0.7s 0.5s infinite alternate;
+}
 @keyframes pulse {
   to {
     opacity: 0.25;
@@ -239,6 +243,10 @@
   border: 1px solid var(--line);
   border-radius: 14px;
   box-shadow: var(--shadow);
+}
+.over-card .inline {
+  flex-wrap: wrap;
+  justify-content: center;
 }
 .spin {
   width: 26px;

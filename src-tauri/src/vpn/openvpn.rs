@@ -378,7 +378,7 @@ async fn answer(
 ) -> Result<Vec<String>, String> {
     let (name, w) = (s(v, "name"), quote(&n.what)?);
     let ask = |title: String, text: Option<String>, fields: Vec<(String, bool)>, ok: String| async move {
-        app.ask(win, Q { title, text, fields, ok, danger: false }).await.map(|a| a.into_iter()).ok_or_else(cancelled)
+        app.ask(win, Q { title, text, fields, ok, ..Q::default() }).await.map(|a| a.into_iter()).ok_or_else(cancelled)
     };
     if !n.login {
         let a = ask(tr!("VPN {0}: password della chiave", name), None, vec![(tr!("Password"), true)], tr!("Continua"))
