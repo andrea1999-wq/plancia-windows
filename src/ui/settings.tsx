@@ -156,6 +156,12 @@ export function Settings({ vaults }: { vaults?: boolean }) {
   }, [joining])
   const drives = useDrives(),
     where = app!.vaults.length > 1 || !!s.syncNo?.length || new Set(drives.map(d => d.name)).size < drives.length
+  const habits =
+    s.terminalKeys === 'windows'
+      ? tr`Ctrl+C copia la selezione, Ctrl+V incolla. Il tasto destro copia la selezione o, se non c'è, incolla.`
+      : s.terminalKeys === 'linux'
+        ? tr`Il tasto destro apre un menu, quello centrale incolla l'ultima selezione.`
+        : tr`Selezionare copia subito, il tasto destro incolla.`
   // Starting with the PC can be changed outside Plancia, for example from Task Manager.
   useEffect(() => {
     void getState().then(
@@ -357,6 +363,22 @@ export function Settings({ vaults }: { vaults?: boolean }) {
           <input value={s.shell} onChange={e => save({ shell: e.currentTarget.value.trim() })} />
         </Field>
       </div>
+      <label class="set">
+        <div>
+          <b>{tr`Copia e incolla nel terminale`}</b>
+          <p>
+            {habits} {tr`Ctrl+Maiusc+C e V valgono sempre.`}
+          </p>
+        </div>
+        <select
+          value={s.terminalKeys}
+          onChange={e => save({ terminalKeys: e.currentTarget.value as typeof s.terminalKeys })}
+        >
+          <option value="mobaxterm">{tr`Come MobaXterm`}</option>
+          <option value="windows">{tr`Come Windows`}</option>
+          <option value="linux">{tr`Come Linux`}</option>
+        </select>
+      </label>
       <label class="check">
         <input
           type="checkbox"

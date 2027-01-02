@@ -392,8 +392,9 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   const s = (await state(B)).settings
   assert.deepEqual([s.lang, s.lockMinutes, s.syncFile], ['de', 15, own])
   await until(() => B.has('Server oder Aktion suchen'), 'lingua')
-  await B.val('settings', { theme: 'scuro', lang: 'it' })
+  await B.val('settings', { theme: 'scuro', lang: 'it', terminalKeys: 'linux' })
   await until(async () => (await state(A)).settings.lang === 'it', 'lingua in comune')
+  assert.equal((await state(A)).settings.terminalKeys, 'linux')
   assert.equal((await state(A)).settings.lockMinutes, 60)
   ok('lingua e aspetto in comune, il resto no')
 

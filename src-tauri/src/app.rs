@@ -90,6 +90,7 @@ pub fn defaults() -> Map<String, Value> {
         "lockMinutes": 15,
         "theme": "scuro",
         "fontSize": 14,
+        "terminalKeys": "mobaxterm",
         "claudeCmd": "claude",
         "codexCmd": "codex",
         "aiDir": "",

@@ -239,6 +239,8 @@ export interface Settings {
   lockMinutes: number
   theme: 'scuro' | 'chiaro'
   fontSize: number
+  /** Copying and pasting in the terminal as in MobaXterm, in Windows or in Linux: see src/ui/termkeys.ts. */
+  terminalKeys: 'mobaxterm' | 'windows' | 'linux'
   claudeCmd: string
   codexCmd: string
   aiDir: string
