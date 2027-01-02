@@ -63,7 +63,7 @@ impl Way {
 fn nameless(dir: &Path) -> Option<File> {
     use std::os::unix::fs::OpenOptionsExt;
     #[cfg(test)]
-    if tests::NAMED.load(std::sync::atomic::Ordering::SeqCst) {
+    if tests::NAMED.lock().unwrap().as_ref().is_some_and(|d| dir.starts_with(d)) {
         return None;
     }
     // It gets its name through /proc.
@@ -478,9 +478,9 @@ mod tests {
         fake::{ALL, Dir, Fake, WAYS, Wish, World, Yes, every_stop, litter, once, work, world},
         transfer::{Item, chosen},
     };
-    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-    /// As if this disk didn't know files without a name.
-    pub static NAMED: AtomicBool = AtomicBool::new(false);
+    use std::sync::Mutex;
+    /// As if the disk of this folder didn't know files without a name. Only there: other tests run at the same time.
+    pub static NAMED: Mutex<Option<PathBuf>> = Mutex::new(None);
 
     const THERE: [&str; 9] = [
         "/",
@@ -542,7 +542,7 @@ mod tests {
         ]
         .map(|(a, b)| (a.to_string(), b.to_string()));
         for named in [false, true] {
-            NAMED.store(named, SeqCst);
+            *NAMED.lock().unwrap() = named.then(|| here.clone());
             let (f, yes) = (fresh(), Yes::default());
             once(&f, &yes, &go).await.unwrap();
             assert_eq!(found(&here), end);
@@ -562,7 +562,7 @@ mod tests {
             };
             every_stop(fresh, &WAYS[..7], &go, check).await.unwrap();
         }
-        NAMED.store(false, SeqCst)
+        *NAMED.lock().unwrap() = None
     }
     /// What is there is replaced, or both stay, or nothing is done; and where there is a folder no file takes its place.
     #[tokio::test]

@@ -1439,6 +1439,29 @@ export const TEXTS: Record<string, [string, string]> = {
     'Do it again and choose “Skip” for those that are already there: then only the rest arrives',
     'Wiederhole es und wähle „Überspringen“ für die, die schon da sind: Dann kommt nur der Rest',
   ],
+  'Copiare da un altro archivio?': ['Copy from another vault?', 'Aus einem anderen Tresor kopieren?'],
+  '1 elemento va in {0} su «{1}».': ['1 item goes to {0} on “{1}”.', '1 Element kommt nach {0} auf „{1}“.'],
+  '{0} elementi vanno in {1} su «{2}».': ['{0} items go to {1} on “{2}”.', '{0} Elemente kommen nach {1} auf „{2}“.'],
+  'Non chiederlo più quando si incolla in «{0}»': [
+    "Don't ask again when pasting in “{0}”",
+    'Nicht mehr fragen, wenn in „{0}“ eingefügt wird',
+  ],
+  'Chiedi prima di incollare qui file copiati in un altro archivio': [
+    'Ask before pasting files here that were copied in another vault',
+    'Nachfragen, bevor hier Dateien aus einem anderen Tresor eingefügt werden',
+  ],
+  '«{0}» è bloccato. Sbloccalo e copia di nuovo': [
+    '“{0}” is locked. Unlock it and copy again',
+    '„{0}“ ist gesperrt. Entsperre ihn und kopiere dort noch einmal',
+  ],
+  "«{0}» usa un'altra versione di Plancia. Riavvia tutte e due": [
+    '“{0}” is running another version of Plancia. Restart both',
+    '„{0}“ läuft mit einer anderen Plancia-Version. Starte beide neu',
+  ],
+  "L'altro archivio non è più aperto": ['The other vault is no longer open', 'Der andere Tresor ist nicht mehr offen'],
+  "L'altro archivio non risponde": ['The other vault does not answer', 'Der andere Tresor antwortet nicht'],
+  'Non è un nome valido': ['Not a valid name', 'Kein gültiger Name'],
+  'Da qui si può solo copiare': ['From here one can only copy', 'Von hier lässt sich nur kopieren'],
   'Windows non accetta questo nome': ['Windows does not accept this name', 'Windows nimmt diesen Namen nicht an'],
   "Nel frattempo è cambiato sul server: non l'ho sostituito": [
     'It has changed on the server in the meantime: I did not replace it',

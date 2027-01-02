@@ -17,6 +17,7 @@ Only the latest version gets fixes. This is a personal project: there is no guar
 - **AI**: it sees only the sessions you share and every command needs your approval. Risky commands also ask for a way back. A command starts only on a fresh, empty prompt, and commands that shells read in different ways are refused. AI panes cannot run programs, read or change files on your PC, reach other AI sessions or use your other MCP servers. The log is chained and signed, so changes show.
 - **Clipboard**: it is shared only with the remote desktop you are using, and you can turn it off per session. VNC gets it only when you paste.
 - **Local services** (MCP, remote desktop bridge) listen on `127.0.0.1` only and need a random token. The proxy for internal web pages and S3 only answers programs of your own user.
+- **Between vaults**: what you copy in one vault can be pasted in another one that is open. The two windows talk directly, over a channel that only programs of your own user on this PC can open, without a port and without a file. The vault you paste in asks first (that can be turned off for each vault), and it never learns from which server or folder the files came.
 - **Updates** are installed only if signed with the key of whoever built your copy.
 - **Interface**: it loads no external content, and its window cannot open other pages.
 
@@ -53,6 +54,7 @@ Si corregge solo l'ultima versione. È un progetto personale: nessun tempo di ri
 - **AI**: vede solo le sessioni che condividi e ogni comando va approvato. Per quelli rischiosi serve anche il modo di tornare indietro. Un comando parte solo su un prompt nuovo e vuoto, e quelli che le shell leggono in modi diversi vengono rifiutati. Dai riquadri AI non si avviano programmi, non si leggono né si cambiano file del tuo PC, non si raggiungono altre sessioni AI e non si usano gli altri tuoi server MCP. Il registro è concatenato e firmato: le modifiche si vedono.
 - **Appunti**: si condividono solo con il desktop remoto che stai usando e si spengono per singola sessione. Con VNC partono solo quando incolli.
 - **Servizi locali** (MCP, ponte dei desktop remoti): ascoltano solo su `127.0.0.1` e vogliono un gettone casuale. Il passaggio per le pagine interne e S3 risponde solo ai programmi del tuo utente.
+- **Fra archivi**: quello che copi in un archivio si può incollare in un altro aperto. Le due finestre si parlano direttamente, su un canale che solo i programmi del tuo utente su questo PC possono aprire, senza porte e senza file. L'archivio in cui incolli prima lo chiede (si può togliere, per ogni archivio), e non viene mai a sapere da quale server o cartella vengono i file.
 - **Aggiornamenti**: si installano solo se firmati con la chiave di chi ha compilato la tua copia.
 - **Interfaccia**: non carica niente da fuori e la sua finestra non può aprire altre pagine.
 

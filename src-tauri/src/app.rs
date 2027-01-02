@@ -43,6 +43,10 @@ pub struct Q {
     pub fields: Vec<(String, bool)>,
     /// The names that are already there, one to be decided after the other.
     pub clash: Option<Value>,
+    /// From one vault to another: both are shown with their colours.
+    pub vaults: Option<Value>,
+    /// A box to tick. The answer is then "1" or nothing.
+    pub check: Option<String>,
     pub ok: String,
     /// A second way of doing it: whoever chooses this one answers with a word.
     pub other: Option<String>,
@@ -99,6 +103,7 @@ pub fn defaults() -> Map<String, Value> {
         "monitor": true,
         "pqc": false,
         "mcp": false,
+        "pasteFromVaults": false,
         "desks": {},
         "certFiles": {},
     })
@@ -209,8 +214,10 @@ impl App {
         if !q.fields.is_empty() {
             v["fields"] = q.fields.into_iter().map(|(l, x)| json!({ "label": l, "secret": x })).collect()
         }
-        if let Some(c) = q.clash {
-            v["clash"] = c
+        for (k, x) in [("clash", q.clash), ("vaults", q.vaults), ("check", q.check.map(Value::from))] {
+            if let Some(x) = x {
+                v[k] = x
+            }
         }
         if let Some(t) = q.other {
             v["other"] = json!(t)
