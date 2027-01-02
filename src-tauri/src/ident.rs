@@ -76,16 +76,17 @@ pub fn set_level(app: &App, x: &Value, l: &str) {
 pub fn known(app: &App, x: &Value) -> Option<String> {
     find(&app.store.items("session"), saved_fingerprints(app), x)
 }
-/// The user let a CA take the place of this fingerprint: from now on that key raises the alarm again, here and in the
-/// sessions that share it.
-pub fn forget(app: &App, x: &Value, fp: &str) {
-    let (all, saved) = (app.store.items("session"), saved_fingerprints(app));
-    let shared = same_address(&all, x).filter(|y| together(x, y)).map(own_id);
-    for id in shared.chain([own_id(x), old_id(x)]) {
-        if saved(&id).as_deref() == Some(fp) {
-            let _ = app.remove(&id);
-        }
+/// A CA answers for this key: from now on any other raises the alarm again, here and in the sessions that share the
+/// fingerprint.
+pub fn only(app: &App, x: &Value, fp: &str) {
+    for id in others(&app.store.items("session"), saved_fingerprints(app), x, fp) {
+        let _ = app.remove(&id);
     }
+}
+/// The entries that would still let another key in.
+fn others(all: &[Value], saved: impl Fn(&str) -> Option<String>, x: &Value, fp: &str) -> Vec<String> {
+    let shared = same_address(all, x).filter(|y| together(x, y)).map(own_id);
+    shared.chain([own_id(x), old_id(x)]).filter(|id| saved(id).is_some_and(|k| k != fp)).collect()
 }
 pub fn twin(app: &App, x: &Value, fp: &str) -> Option<String> {
     server_with_same_identity(&app.store.items("session"), saved_fingerprints(app), x, fp)
@@ -126,6 +127,12 @@ mod tests {
         assert_eq!(get(&m, &all, &a).as_deref(), Some("di-a"));
         assert_eq!(get(&m, &all, &files).as_deref(), Some("di-a"));
         assert_eq!(get(&m, &all, &b), None);
+        // A CA answers for another key: the old ones go, also from the session that shares it, but not the other customer's.
+        m.insert(own_id(&files), "di-c".into());
+        let o = |fp: &str| others(&all, |k| m.get(k).cloned(), &a, fp);
+        assert_eq!(o("nuova"), [own_id(&files), own_id(&a), old_id(&a)]);
+        assert_eq!(o("di-a"), [own_id(&files), old_id(&a)]);
+        m.remove(&own_id(&files));
         let d = |x: &Value, fp: &str| server_with_same_identity(&all, |k| m.get(k).cloned(), x, fp);
         assert_eq!(d(&b, "di-a").as_deref(), Some("A / DC-a"));
         assert_eq!(d(&b, "altra"), None);
