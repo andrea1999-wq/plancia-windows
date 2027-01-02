@@ -3,8 +3,12 @@ import type { RefObject } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import * as S from '../shared/select'
 
-/** On the picture or the name of a row begins a drag of the files, beside them a rectangle. */
-const onName = (e: Event) => !!(e.target as Element).closest('.row > .ico, .row .grab, input')
+/**
+ * On the picture or the name of a row begins a drag of the files, beside them a rectangle. What is marked already can be
+ * taken anywhere: whoever has just marked it means the files.
+ */
+const onFile = (e: MouseEvent) =>
+  !!(e.target as Element).closest('.row > .ico, .row .grab, input' + (e.ctrlKey || e.shiftKey ? '' : ', .row.sel'))
 
 type Band = Record<'left' | 'top' | 'width' | 'height', string>
 /** So far the mouse moves also during an ordinary click. */
@@ -30,7 +34,7 @@ export function useBand(list: RefObject<HTMLDivElement | null>, marks: S.Marks, 
   const onMouseDown = (e: MouseEvent) => {
     end.current?.()
     beside.current = false
-    if (e.button || onName(e)) return
+    if (e.button || onFile(e)) return
     beside.current = true
     const el = list.current!,
       at = el.getBoundingClientRect(),

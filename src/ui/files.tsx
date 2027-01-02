@@ -109,7 +109,8 @@ export function Files({
     trail = useRef<HTMLDivElement>(null),
     req = useRef(0),
     /** The folder asked for last: it may still be on its way. */ wanted = useRef(''),
-    /** The new marks don't come from the mouse: the list has to follow them. */ follow = useRef(false)
+    /** The new marks don't come from the mouse: the list has to follow them. */ follow = useRef(false),
+    /** The list read last was another one than before. */ other = useRef(false)
   const shown = useMemo(() => visible(rows ?? [], hidden), [rows, hidden]),
     ids = useMemo(() => walk(dir, shown), [dir, shown]),
     chosen = useMemo(() => shown.filter(e => marks.marked.has(idOf(e))), [shown, marks]),
@@ -156,6 +157,7 @@ export function Files({
         next = p === was.dir ? pick(was.marks, was.ids, after) : S.choose(after, new Set([left]))
       wanted.current = p
       const l = p === was.dir && was.rows ? kept(was.rows, r) : r
+      other.current = l !== was.rows
       if (unasked && l === was.rows) return true
       if (p !== was.dir) {
         const from = was.dir ? [was.dir] : [],
@@ -442,7 +444,11 @@ export function Files({
         locked() ||
         ui.menu?.back === list.current
       ),
-    () => go(dir, undefined, { unasked: true }),
+    async () => {
+      other.current = false
+      await go(dir, undefined, { unasked: true })
+      return other.current
+    },
   )
 
   useEffect(() => {
