@@ -160,8 +160,11 @@ export function TermView({
       e.preventDefault()
       void paste()
     })
-    const a = term.onData(d => void call('write', id, d).catch(() => {})),
-      b = term.onResize(({ cols, rows }) => void call('resize', id, cols, rows).catch(() => {}))
+    // Each waits for the one before: the engine handles calls side by side, and two keys pressed quickly would swap.
+    let last: Promise<unknown> = Promise.resolve()
+    const then = (f: () => Promise<unknown>) => void (last = last.then(f).catch(() => {})),
+      a = term.onData(d => then(() => call('write', id, d))),
+      b = term.onResize(({ cols, rows }) => then(() => call('resize', id, cols, rows)))
     let gone = false,
       drawn = 0
     /** The engine hears how much of the long texts was drawn: a server that writes faster than this has to wait. */
