@@ -340,7 +340,23 @@ pub fn mark(app: &App, w: &tauri::WebviewWindow) {
         badge::taskbar(w, color(app).as_deref())
     }
 }
-/// This window has the keyboard. While it is being made it hears that even if it stays behind the others.
+/// Keeps the taskbar right. A window that was made behind the others believes it has the keyboard already, and isn't told
+/// when it really comes to the front.
+#[cfg(windows)]
+pub fn watch(app: &'static App) {
+    std::thread::spawn(move || {
+        let mut was = 0;
+        loop {
+            std::thread::sleep(Duration::from_millis(300));
+            let now = badge::front();
+            if now != was && now != 0 {
+                app.h.webview_windows().values().for_each(|w| ahead(app, w))
+            }
+            was = now
+        }
+    });
+}
+/// This window has the keyboard.
 pub fn ahead(_app: &App, _w: &tauri::WebviewWindow) {
     #[cfg(windows)]
     if badge::in_front(_w) {

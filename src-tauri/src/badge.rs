@@ -67,6 +67,16 @@ pub fn in_front(w: &WebviewWindow) -> bool {
     // SAFETY: only asks for a number.
     w.hwnd().is_ok_and(|h| h.0 as usize == unsafe { GetForegroundWindow() } as usize)
 }
+/// This Plancia's window in front, 0 if it is somebody else's.
+#[cfg(windows)]
+pub fn front() -> usize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut p = 0;
+    // SAFETY: asks for a number, and writes one here.
+    let h = unsafe { GetForegroundWindow() };
+    unsafe { GetWindowThreadProcessId(h, &mut p) };
+    if p == std::process::id() { h as usize } else { 0 }
+}
 /// The window of a Plancia just started comes to the front. Windows leaves it behind if a key is pressed in the meantime,
 /// and the password typed for it would go nowhere. The program in front may hand its place over.
 #[cfg(windows)]

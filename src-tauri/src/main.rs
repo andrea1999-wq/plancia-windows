@@ -351,6 +351,8 @@ fn main() {
             let _ = APP.set(App::new(t.handle().clone(), places, hold)?);
             vaults::begin(app());
             open_window(t)?;
+            #[cfg(windows)]
+            vaults::watch(app());
             tauri::async_runtime::spawn(async {
                 if heavy(|| app().hello.look()).await {
                     app().push()
