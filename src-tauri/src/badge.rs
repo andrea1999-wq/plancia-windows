@@ -77,47 +77,48 @@ pub fn front() -> usize {
     unsafe { GetWindowThreadProcessId(h, &mut p) };
     if p == std::process::id() { h as usize } else { 0 }
 }
-/// The window of a Plancia just started comes to the front. Windows leaves it behind if a key is pressed in the meantime,
-/// and the password typed for it would go nowhere. The program in front may hand its place over.
+/// The window with this title, of another vault, comes to the front as soon as it is there. Windows leaves it behind if a
+/// key is pressed in the meantime, and the password typed for it would go nowhere. The program in front may hand its
+/// place over.
 #[cfg(windows)]
-pub fn bring(kid: &mut std::process::Child) {
-    use std::time::{Duration, Instant};
+pub fn bring(title: &str) {
+    use std::time::Duration;
     use windows_sys::Win32::{
         Foundation::{HWND, LPARAM},
         UI::WindowsAndMessaging::{
-            EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
+            EnumWindows, GetClassNameW, GetWindowTextW, IsIconic, IsWindowVisible, SetForegroundWindow,
         },
     };
-    fn owner(h: HWND) -> u32 {
-        let mut p = 0;
-        // SAFETY: writes one number, here.
-        unsafe { GetWindowThreadProcessId(h, &mut p) };
-        p
-    }
-    /// `at` = whose window is looked for, and then the window.
+    /// `at` = the title looked for, and then the window.
     unsafe extern "system" fn look(h: HWND, at: LPARAM) -> windows_sys::core::BOOL {
         // SAFETY: `bring` gives the address of its own pair, and waits for the end of the search.
-        let at = unsafe { &mut *(at as *mut (u32, HWND)) };
-        let found = owner(h) == at.0 && unsafe { IsWindowVisible(h) } != 0;
+        let at = unsafe { &mut *(at as *mut (String, HWND)) };
+        let (mut text, mut class) = ([0u16; 128], [0u16; 32]);
+        // SAFETY: Windows writes at most as many letters as there is room for, and says how many.
+        let (n, m) = unsafe { (GetWindowTextW(h, text.as_mut_ptr(), 128), GetClassNameW(h, class.as_mut_ptr(), 32)) };
+        let said = |t: &[u16], n: i32| String::from_utf16_lossy(&t[..n.max(0) as usize]);
+        // Minimised it is brought back by its own Plancia first.
+        let found = said(&class, m) == "Tauri Window"
+            && said(&text, n) == at.0
+            && unsafe { IsWindowVisible(h) != 0 && IsIconic(h) == 0 };
         if found {
             at.1 = h
         }
         !found as _
     }
-    let end = Instant::now() + Duration::from_secs(20);
-    // If that vault was open already, this one only tells the other, which comes by itself, and ends.
-    while Instant::now() < end && matches!(kid.try_wait(), Ok(None)) {
-        let mut at: (u32, HWND) = (kid.id(), std::ptr::null_mut());
-        // SAFETY: see `look`.
-        unsafe { EnumWindows(Some(look), &raw mut at as LPARAM) };
-        if !at.1.is_null() {
-            // SAFETY: only window numbers, which Windows checks. Not if the user has gone to another program.
-            unsafe {
-                if owner(GetForegroundWindow()) == std::process::id() {
-                    SetForegroundWindow(at.1);
-                }
-            }
+    // Not if the user has gone to another program in the meantime.
+    for _ in 0..600 {
+        if front() == 0 {
             return;
+        }
+        let mut at: (String, HWND) = (title.into(), std::ptr::null_mut());
+        // SAFETY: see `look`. The rest is a window's number, which Windows checks.
+        unsafe {
+            EnumWindows(Some(look), &raw mut at as LPARAM);
+            if !at.1.is_null() {
+                SetForegroundWindow(at.1);
+                return;
+            }
         }
         std::thread::sleep(Duration::from_millis(30))
     }

@@ -1,5 +1,5 @@
 /** The settings, the updates and the assistants outside Plancia. */
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { getLang, LANGS, tr } from '../shared/i18n'
 import { Field, Modal } from './dialogs'
 import { useDrives } from './gate'
@@ -143,10 +143,17 @@ export function Settings({ vaults }: { vaults?: boolean }) {
   const [joining, setJoining] = useState(false),
     /** One at a time: reading the file takes a moment, and there may be a question. */
     join = async (...a: [string, string?]) => {
+      pressed.current = document.activeElement as HTMLElement | null
       setJoining(true)
       await attempt(() => call(...a))
       setJoining(false)
-    }
+    },
+    pressed = useRef<HTMLElement | null>(null)
+  // A button that is off loses the keyboard, and then Esc no longer closes the settings.
+  useEffect(() => {
+    if (joining || !pressed.current || (document.activeElement ?? document.body) !== document.body) return
+    ;(pressed.current.isConnected ? pressed.current : document.querySelector<HTMLElement>('.modal'))?.focus()
+  }, [joining])
   const drives = useDrives(),
     where = app!.vaults.length > 1 || !!s.syncNo?.length || new Set(drives.map(d => d.name)).size < drives.length
   // Starting with the PC can be changed outside Plancia, for example from Task Manager.

@@ -318,11 +318,14 @@ pub fn refresh(app: &App) -> bool {
 pub fn list(app: &App) -> Vec<Value> {
     app.vaults.seen.lock().unwrap().1.clone()
 }
+fn called(name: &str) -> String {
+    format!("{name} – Plancia")
+}
 /// The name tells two windows apart. With one vault there is nothing to tell apart.
 pub fn title(app: &App) -> String {
     let l = list(app);
     match l.iter().find(|v| v["me"] == true) {
-        Some(v) if l.len() > 1 => format!("{} – Plancia", v["name"].as_str().unwrap_or("")),
+        Some(v) if l.len() > 1 => called(v["name"].as_str().unwrap_or("")),
         _ => "Plancia".into(),
     }
 }
@@ -401,18 +404,16 @@ pub fn open(app: &App, id: &str) -> Result<(), String> {
     if app.updater.installing() {
         return Err(tr!("Plancia si sta aggiornando: riprova tra poco"));
     }
-    if load(&app.places).of(id).is_none_or(|e| e.hidden) {
+    let Some(_name) = load(&app.places).of(id).filter(|e| !e.hidden).map(|e| e.name.clone()) else {
         return Err(tr!("Questo archivio non è più nell'elenco"));
-    }
+    };
     let mut c = Command::new(program());
     c.args([ARG, outside(id)]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut kid = c.spawn().map_err(|e| e.to_string())?;
-    std::thread::spawn(move || {
-        #[cfg(windows)]
-        badge::bring(&mut kid);
-        // On Linux whoever started it has to collect it at the end.
-        kid.wait()
-    });
+    // On Linux whoever started it has to collect it at the end.
+    std::thread::spawn(move || kid.wait());
+    #[cfg(windows)]
+    std::thread::spawn(move || badge::bring(&called(&_name)));
     Ok(())
 }
 fn good_name(b: &Book, id: &str, name: &str) -> Result<String, String> {
