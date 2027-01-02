@@ -157,25 +157,25 @@ impl Client {
             if !trust_but(app, &self.win, x, fp, &tr!("la chiave SSH"), None).await {
                 return false;
             }
-        } else if let Some(old) = ident::known(app, x).filter(|k| k != fp)
-            && !self.had_certificate()
-        {
-            let q = Q {
-                title: tr!("La CA \"{0}\" garantisce per {1}, ma la chiave è cambiata", self.cas.names, label(x)),
-                danger: true,
-                ok: tr!("Mi fido, continua"),
-                text: Some(tr!(
-                    "Se accetti, per questo server conta da ora in poi la CA. Se non ti aspettavi un certificato, annulla: potresti essere nella rete sbagliata.\n\nPrima: {0}\nAdesso: {1}",
-                    old,
-                    fp
-                )),
-                ..Q::default()
-            };
-            if app.ask(&self.win, q).await.is_none() {
-                return false;
+        } else if let Some(old) = ident::known(app, x).filter(|k| k != fp) {
+            if !self.had_certificate() {
+                let q = Q {
+                    title: tr!("La CA \"{0}\" garantisce per {1}, ma la chiave è cambiata", self.cas.names, label(x)),
+                    danger: true,
+                    ok: tr!("Mi fido, continua"),
+                    text: Some(tr!(
+                        "Se accetti, per questo server conta da ora in poi la CA. Se non ti aspettavi un certificato, annulla: potresti essere nella rete sbagliata.\n\nPrima: {0}\nAdesso: {1}",
+                        old,
+                        fp
+                    )),
+                    ..Q::default()
+                };
+                if app.ask(&self.win, q).await.is_none() {
+                    return false;
+                }
             }
             // Perhaps the key was changed because someone had stolen it.
-            ident::forget(app, x, &old);
+            ident::only(app, x, fp);
         }
         ident::set_level(app, x, "ca");
         true
