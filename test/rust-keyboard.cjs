@@ -51,6 +51,26 @@ const arrives = async (p, n) => {
     await until(async () => (await screen(A)).includes(`\n${n}${line}`), 'in ordine, riga ' + n, 5000)
   }
   ok('i tasti arrivano in ordine')
+  await press(A, '.term-box')
+  for (let n = 0; n < 8; n++) {
+    await A.val('copy', `echo incolla${n}$((1+1))`)
+    x('key', '--delay', '0', 'ctrl+shift+v', 'Return')
+    await until(async () => (await screen(A)).includes(`\nincolla${n}2`), 'incollato, poi Invio: ' + n, 5000)
+  }
+  // But nothing waits for the answer to a question: the terminal itself may have something to say to the server.
+  type("bind 'set enable-bracketed-paste off'")
+  await sleep(600)
+  await A.val('copy', 'echo uno\necho due\n')
+  await sleep(400)
+  x('key', 'ctrl+shift+v')
+  await until(() => A.has('Incollare 2 righe?'), 'domanda')
+  await sleep(700)
+  await A.ev('() => Object.values(window.__terms)[0].input("echo durante$((1+1))\\r")')
+  await until(async () => (await screen(A)).includes('\ndurante2'), 'durante la domanda', 5000)
+  await A.click('Annulla')
+  await sleep(400)
+  assert(!/\nuno/.test(await screen(A)))
+  ok('Invio subito dopo aver incollato arriva dopo, ma nessuno aspetta una risposta')
 
   await press(A, '.term-box')
   await arrives(A, 10)

@@ -117,9 +117,23 @@ export function TermView({
       const x = term.getSelection()
       if (x) void call('copy', x)
     }
+    // Keys pressed right after a paste wait for it, an Enter for example. Not for long: there may be a question, or a
+    // program that doesn't hand over the clipboard, and the terminal's own answers to the server pass here too.
+    let held: string | undefined
+    const release = () => {
+      const d = held
+      held = undefined
+      if (d) type(d)
+    }
     const paste = async () => {
+      held ??= ''
+      const timer = setTimeout(release, 500)
       const x = await attempt(() => call<string>('paste', term.modes.bracketedPasteMode))
+      clearTimeout(timer)
+      const after = held
+      held = undefined
       if (x) term.paste(x)
+      if (after) type(after)
       term.focus()
     }
     term.attachCustomKeyEventHandler(e => {
@@ -170,10 +184,14 @@ export function TermView({
         typed = ''
         return call('write', id, text)
       },
-      a = term.onData(d => {
+      type = (d: string) => {
         const waiting = !!typed
         typed += d
         if (!waiting) then(send)
+      },
+      a = term.onData(d => {
+        if (held === undefined) type(d)
+        else held += d
       }),
       b = term.onResize(({ cols, rows }) => then(() => call('resize', id, cols, rows)))
     let gone = false,
