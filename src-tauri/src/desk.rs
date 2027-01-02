@@ -150,6 +150,7 @@ pub fn open(a: &'static App, id: &str) -> Result<(), String> {
         .inner_size(1300., 820.)
         .min_inner_size(640., 420.)
         .decorations(false)
+        .background_color(crate::app::paper(&a.settings()))
         .disable_drag_drop_handler()
         .on_navigation(crate::at_home);
     // On Windows WebView2 would ask for permission to use the clipboard at the first connection.

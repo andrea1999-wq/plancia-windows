@@ -141,7 +141,7 @@ export const ui = {
     | { type: 'tunnels' }
     | { type: 'vpn' }
     | { type: 'hostca' }
-    | { type: 'vault'; vault?: VaultEntry }
+    | { type: 'vault'; vault?: VaultEntry; gate?: boolean }
     | { type: 'snippets'; tabId?: string }
     | { type: 'multi'; command?: string }
     | { type: 'file'; tabId: string; path: string; text: string; mtime: number },

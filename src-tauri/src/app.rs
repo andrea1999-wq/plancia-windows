@@ -333,6 +333,14 @@ impl App {
         self.last.store(vault::now(), SeqCst)
     }
 }
+/// What a window shows before its page is there: the page's own background, see `--bg` in src/ui/styles/base.css.
+pub fn paper(set: &Value) -> tauri::window::Color {
+    if s(set, "theme") == "chiaro" {
+        tauri::window::Color(0xf4, 0xf5, 0xf8, 255)
+    } else {
+        tauri::window::Color(0x0c, 0x0e, 0x14, 255)
+    }
+}
 pub fn language(set: &Value) -> String {
     let l = s(set, "lang");
     if !l.is_empty() && l != "auto" {

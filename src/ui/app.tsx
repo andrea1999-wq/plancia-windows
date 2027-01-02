@@ -650,7 +650,7 @@ function App() {
         {isOpen && u.modal?.type === 'tunnels' && <Tunnels />}
         {isOpen && u.modal?.type === 'vpn' && <VpnView />}
         {isOpen && u.modal?.type === 'hostca' && <HostCaView />}
-        {isOpen && u.modal?.type === 'vault' && <VaultEditor vault={u.modal.vault} />}
+        {isOpen && u.modal?.type === 'vault' && <VaultEditor vault={u.modal.vault} gate={u.modal.gate} />}
         {isOpen && u.modal?.type === 'snippets' && <Snippets tabId={u.modal.tabId} />}
         {isOpen && u.modal?.type === 'multi' && <Multi command={u.modal.command} />}
         {isOpen && u.modal?.type === 'palette' && <Palette />}
@@ -658,6 +658,11 @@ function App() {
         {isOpen && u.asks[0] && <AskDialog key={u.asks[0].id} q={u.asks[0]} />}
       </div>
       {!isOpen && <Gate />}
+      {!isOpen && u.modal?.type === 'vault' && u.modal.gate && (
+        <div class="on-gate">
+          <VaultEditor gate />
+        </div>
+      )}
       <div class="toasts" role="status">
         {u.toasts.map(t => (
           <div key={t.id} class={t.bad ? 'bad' : ''}>

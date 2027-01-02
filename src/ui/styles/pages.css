@@ -233,21 +233,29 @@
   position: relative;
   display: grid;
 }
-.vault-menu.corner {
+.gate-vaults {
   position: absolute;
   right: 14px;
   bottom: 12px;
+  display: flex;
+  align-items: end;
+  gap: 4px;
+}
+.vault-menu.corner {
   justify-items: end;
   gap: 8px;
 }
-.vault-menu.corner > .ib {
+.gate-vaults .ib {
   color: var(--dim);
   opacity: 0.6;
 }
-.vault-menu.corner > .ib:hover,
-.vault-menu.corner > .ib:focus-visible,
-.vault-menu.corner > .ib[aria-expanded='true'] {
+.gate-vaults .ib:hover,
+.gate-vaults .ib:focus-visible,
+.gate-vaults .ib[aria-expanded='true'] {
   opacity: 1;
+}
+.on-gate .veil {
+  z-index: 50;
 }
 .vault-list {
   display: grid;

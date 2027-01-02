@@ -29,15 +29,25 @@ fn disc(rgba: &mut [u8], side: u32, at: f32, radius: f32, color: [u8; 3]) {
         }
     }
 }
-fn named(color: Option<&str>) -> Option<[u8; 3]> {
-    color.and_then(|c| COLORS.iter().find(|x| x.0 == c)).map(|x| x.1)
+/// A name of the list or the user's own, `#rrggbb`.
+pub fn rgb(c: &str) -> Option<[u8; 3]> {
+    if let Some(x) = COLORS.iter().find(|x| x.0 == c) {
+        return Some(x.1);
+    }
+    let h = c.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let n = u32::from_str_radix(h, 16).ok()?.to_be_bytes();
+    Some([n[1], n[2], n[3]])
+}
+/// As the interface writes it; empty = none.
+pub fn valid(c: &str) -> bool {
+    c.is_empty() || rgb(c).is_some()
 }
 /// The taskbar of Windows takes its picture from the program, and has a place of its own for this. It puts the windows
 /// of all vaults behind one picture, where the last mark that was set wins: only for the window in front. Without any
 /// mark the one of another window would come back, so a vault without a colour has a grey one.
 #[cfg(windows)]
 pub fn taskbar(w: &WebviewWindow, color: Option<&str>) {
-    let mark = color.map(|c| named(Some(c)).unwrap_or([0x8d, 0x96, 0xaa])).map(|c| {
+    let mark = color.map(|c| rgb(c).unwrap_or([0x8d, 0x96, 0xaa])).map(|c| {
         let mut p = vec![0; 32 * 32 * 4];
         disc(&mut p, 32, 0.5, 0.48, c);
         Image::new_owned(p, 32, 32)
@@ -50,7 +60,7 @@ pub fn show(w: &WebviewWindow, color: Option<&str>) {
     let Some(icon) = w.app_handle().default_window_icon().cloned() else { return };
     #[cfg(windows)]
     plain(w);
-    let icon = match named(color) {
+    let icon = match color.and_then(rgb) {
         Some(c) if icon.width() == icon.height() => {
             let mut p = icon.rgba().to_vec();
             disc(&mut p, icon.width(), 0.73, 0.26, c);
@@ -160,6 +170,14 @@ mod tests {
         let l: Vec<String> = ts.lines().filter(|l| l.contains(": '#")).map(|l| l.trim().into()).collect();
         let mine = COLORS.map(|(n, [r, g, b])| format!("{n}: '#{r:02x}{g:02x}{b:02x}',"));
         assert_eq!(l, mine)
+    }
+    #[test]
+    fn own_colours() {
+        assert_eq!((rgb("blu"), rgb("#3e7bfa"), rgb("#0A0b0c")), (rgb("#3E7BFA"), rgb("blu"), Some([10, 11, 12])));
+        for c in ["", "#", "#12345", "#1234567", "#+12345", "123456", "#12345é", "red", "url(x)"] {
+            assert!(rgb(c).is_none(), "{c}");
+            assert_eq!(valid(c), c.is_empty())
+        }
     }
     #[test]
     fn only_in_its_corner() {

@@ -2466,10 +2466,11 @@ export const TEXTS: Record<string, [string, string]> = {
   'Aggiungi e apri': ['Add and open', 'Hinzufügen und öffnen'],
   "Togli dall'elenco": ['Remove from the list', 'Aus der Liste nehmen'],
   'es. Lavoro, Privato': ['e.g. Work, Private', 'z. B. Arbeit, Privat'],
-  'Nome e colore si leggono anche con Plancia bloccata. Il nome può diventare quello di una cartella nel tuo drive.': [
-    'Name and colour can be read even with Plancia locked. The name may become that of a folder in your drive.',
-    'Name und Farbe sind auch bei gesperrtem Plancia zu sehen. Der Name kann auch als Ordnername in deinem Cloudspeicher stehen.',
-  ],
+  'Nome e colore sono gli stessi su tutti i tuoi dispositivi e si leggono anche con Plancia bloccata. Il nome può diventare quello di una cartella nel tuo drive.':
+    [
+      'Name and colour are the same on all your devices and can be read with Plancia locked too. The name may become that of a folder in your drive.',
+      'Name und Farbe sind auf allen deinen Geräten gleich und auch bei gesperrtem Plancia zu sehen. Der Name kann auch als Ordnername in deinem Cloudspeicher stehen.',
+    ],
   "Si apre una finestra nuova: lì scegli se creare l'archivio o aprire il file di uno che hai già.": [
     'A new window opens: there you choose whether to create the vault or open the file of one you already have.',
     'Ein neues Fenster geht auf: Dort legst du den Tresor an oder öffnest die Datei eines vorhandenen.',
@@ -2512,10 +2513,13 @@ export const TEXTS: Record<string, [string, string]> = {
     'Type the main password of this vault, then choose its file archivio.plancia in your drive.',
     'Gib das Hauptpasswort dieses Tresors ein und wähle dann seine Datei archivio.plancia in deinem Cloudspeicher.',
   ],
-  'Nome e colore si leggono anche con Plancia bloccata. Restano su questo telefono.': [
-    'Name and colour can be read even with Plancia locked. They stay on this phone.',
-    'Name und Farbe sind auch bei gesperrtem Plancia zu sehen. Sie bleiben auf diesem Telefon.',
+  'Nome e colore sono gli stessi su tutti i tuoi dispositivi e si leggono anche con Plancia bloccata.': [
+    'Name and colour are the same on all your devices and can be read with Plancia locked too.',
+    'Name und Farbe sind auf allen deinen Geräten gleich und auch bei gesperrtem Plancia zu sehen.',
   ],
+  'Apri un altro archivio': ['Open another vault', 'Weiteren Tresor öffnen'],
+  "Apri l'archivio {0}": ['Open the vault {0}', 'Tresor „{0}“ öffnen'],
+  "Nome dell'archivio": ['Name of the vault', 'Name des Tresors'],
   'Aprire {0}?': ['Open {0}?', '{0} öffnen?'],
   'Sul telefono è aperto un archivio alla volta. Quello che in questo è ancora collegato si chiude: sessioni, trasferimenti e VPN.':
     [
@@ -2524,6 +2528,7 @@ export const TEXTS: Record<string, [string, string]> = {
     ],
   'Chiudi e apri': ['Close and open', 'Schließen und öffnen'],
   'Aperto adesso': ['Open now', 'Jetzt offen'],
+  'Un colore a scelta': ['A colour of your own', 'Eigene Farbe'],
   "Nome dell'archivio che hai già": ['Name of the vault you already have', 'Name deines bisherigen Tresors'],
   "Impronta, CA dei server e sincronizzazione valgono per l'archivio aperto, il resto per tutti.": [
     'Fingerprint, server CAs and sync belong to the open vault, everything else here applies to all of them.',

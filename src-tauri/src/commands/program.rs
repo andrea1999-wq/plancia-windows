@@ -92,12 +92,6 @@ pub async fn run(call: &Call<'_>) -> Answer {
             app.push();
             Value::Null
         }
-        "vaultAdd" => {
-            let (name, color) = (id.to_string(), call.text(1).to_string());
-            heavy(move || vaults::open(app, &vaults::add(app, &name, &color)?)).await?;
-            app.push();
-            Value::Null
-        }
         "vaultEdit" => {
             let (id, name, color) = (id.to_string(), call.text(1).to_string(), call.text(2).to_string());
             heavy(move || vaults::edit(app, &id, &name, &color)).await?;

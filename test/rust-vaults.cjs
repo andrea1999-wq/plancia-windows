@@ -187,7 +187,7 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await until(() => B.ev('() => document.querySelector(".vault-list")?.innerText.includes("già aperto")'), 'elenco')
   await sleep(300)
   shot('archivi-bloccato')
-  for (const c of ['vaultAdd', 'vaultEdit', 'vaultRemove']) assert.match(await B.err(c, '', 'x', ''), /bloccata/)
+  for (const c of ['vaultEdit', 'vaultRemove']) assert.match(await B.err(c, '', 'x', ''), /bloccata/)
   assert.match(await B.err('vaultOpen', '../..'), /elenco/)
   await B.val('unlock', PW)
   assert.deepEqual(await names(B), ['srv-privato'])
@@ -429,6 +429,57 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   assert.equal(await drive(B), own)
   await A.val('vaultEdit', id, 'Privato', 'viola')
 
+  // Elsewhere it is called the same, whatever it was called there when it was added. The newer name counts.
+  assert.match(await A.err('vaultEdit', id, 'Privato', 'url(x)'), /valid/i)
+  C = await pc('sesto-pc')
+  await until(() => C.has('Benvenuto'), 'sesto PC')
+  await C.val('create', PW)
+  // From the lock screen, where the way in has to be for whoever has just one vault.
+  await C.val('lock')
+  await C.click('Nuovo archivio')
+  await C.fill('Nome del nuovo archivio', 'Provvisorio')
+  await C.fill("Nome dell'archivio di questa finestra", 'Qui')
+  await C.click('Aggiungi e apri')
+  const there = await until(async () => (await vault(C, 'Provvisorio'))?.id, 'aggiunto')
+  await until(() => pids(there).length, 'aperto')
+  await until(() => C.ev('() => !document.querySelector(".modal") && !!document.querySelector(".gate")'), 'bloccato')
+  await C.val('unlock', PW)
+  process.kill(+pids(there)[0], 'SIGKILL')
+  const its = await launch({ ...env, PLANCIA_DATA: path.join(T, 'sesto-pc'), DBUS_SESSION_BUS_ADDRESS: undefined }, [
+    '--vault',
+    there,
+  ])
+  await until(() => its.has('Provvisorio'), 'il secondo del sesto PC')
+  const same = async (p, name, color) => {
+    await until(async () => (await vault(p, name))?.color === color, name + ' ' + color, 30000)
+  }
+  await its.val('adopt', PW, own)
+  await same(its, 'Privato', 'viola')
+  await same(C, 'Privato', 'viola')
+  await its.val('vaultEdit', there, 'Casa', '#12ab34')
+  await same(B, 'Casa', '#12ab34')
+  await same(A, 'Casa', '#12ab34')
+  // Named from the window of another vault, and with that one closed: it takes it along at the next unlocking.
+  await killed(its)
+  await C.val('vaultEdit', there, 'Ufficio', 'verde')
+  const later = await launch({ ...env, PLANCIA_DATA: path.join(T, 'sesto-pc'), DBUS_SESSION_BUS_ADDRESS: undefined }, [
+    '--vault',
+    there,
+  ])
+  await until(() => later.has('Ufficio è bloccato'), 'nome nuovo da bloccato')
+  await later.val('unlock', PW)
+  await same(B, 'Ufficio', 'verde')
+  // What another vault is called on this PC isn't taken.
+  await B.val('vaultEdit', id, 'Qui', 'rosa')
+  await same(later, 'Ufficio', 'rosa')
+  await B.val('vaultEdit', id, 'Privato', 'viola')
+  await same(later, 'Privato', 'viola')
+  await same(C, 'Privato', 'viola')
+  await same(C, 'Qui', 'blu')
+  await killed(later)
+  await killed(C)
+  ok('nome e colore uguali su tutti i dispositivi')
+
   // A damaged list is made again at the next start, whichever vault opens.
   fs.writeFileSync(path.join(DATA, 'archivi.json'), '{')
   await killed(A)
@@ -436,6 +487,8 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   await until(() => A.has('è bloccat'), 'avvio con la lista rovinata')
   await A.val('unlock', PW)
   assert.equal(book().vaults.length, 2)
+  // Its name comes back by itself.
+  await until(async () => (await vault(A, 'Lavoro'))?.me, 'di nuovo Lavoro')
   assert.match(await A.err('testSync', own), /già dell'archivio/)
   await A.val('vaultEdit', '', 'Lavoro', 'blu')
   await A.val('vaultEdit', id, 'Privato', 'viola')

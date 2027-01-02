@@ -35,6 +35,9 @@ pub struct Entry {
     name: String,
     #[serde(default)]
     color: String,
+    /** When name and colour were chosen: see `agree`. */
+    #[serde(default = "provisional")]
+    at: i64,
     /** Taken off the list. Its folder stays: adding a vault with the same name brings it back. */
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
@@ -99,8 +102,12 @@ pub struct Vaults {
 fn good(id: &str) -> bool {
     id.len() == 12 && id.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
+/// Only what it was called here when it was added: what the vault itself says counts more. 0 = nobody has named it.
+fn provisional() -> i64 {
+    1
+}
 fn entry(id: &str, name: String) -> Entry {
-    Entry { id: id.into(), name, color: String::new(), hidden: false, more: Map::new() }
+    Entry { id: id.into(), name, color: String::new(), at: 0, hidden: false, more: Map::new() }
 }
 impl Book {
     /// The first vault is always there, and no id is twice or invented.
@@ -274,11 +281,42 @@ pub fn share(app: &App, keys: &[String]) {
         refresh(app);
     }
 }
+/// Name and colour travel with the vault, so that it is called the same on every device. The list has them too, for when
+/// it is locked. The newer of the two counts.
+fn agree(app: &App) -> Result<(), String> {
+    let (p, id) = (&app.places, app.places.id());
+    if app.store.status() != "aperto" || !several(p) {
+        return Ok(());
+    }
+    let Some(here) = load(p).of(id).cloned() else { return Ok(()) };
+    let there = || app.store.get_as(vault::LABEL, vault::LABEL);
+    let mut own = there();
+    if here.at > own.as_ref().map_or(0, vault::at) && here.name != tr!("Principale") {
+        let item = json!({ "id": vault::LABEL, "type": vault::LABEL, "name": here.name, "color": here.color });
+        app.store.put(vec![item])?;
+        own = there()
+    }
+    let Some(own) = own.filter(|o| vault::at(o) > here.at) else { return Ok(()) };
+    change(p, |b| {
+        // Another vault may be called like that on this PC: then the name from here stays.
+        let name = good_name(b, id, own["name"].as_str().unwrap_or("")).ok().filter(|n| !given_up(b, n));
+        if let Some(e) = b.vaults.iter_mut().find(|e| e.id == id) {
+            e.at = vault::at(&own);
+            e.name = name.unwrap_or_else(|| e.name.clone());
+            if let Some(c) = own["color"].as_str().filter(|c| badge::valid(c)) {
+                e.color = c.into()
+            }
+        }
+        Ok(())
+    })
+}
 /// Looks at the list and at which vaults are open. True = something has changed.
 pub fn refresh(app: &App) -> bool {
+    // If the disk doesn't accept it now, it is tried again in a moment.
+    let _ = agree(app);
     let at = fs::metadata(app.places.registry()).and_then(|m| m.modified()).ok();
     let b = load(&app.places);
-    let now: Vec<Value> = b
+    let mut now: Vec<Value> = b
         .shown()
         .map(|e| {
             let me = e.id == app.places.id();
@@ -286,6 +324,14 @@ pub fn refresh(app: &App) -> bool {
             json!({ "id": e.id, "name": e.name, "color": e.color, "me": me, "open": open })
         })
         .collect();
+    if let [one] = &mut now[..]
+        && let Some(o) = app.store.get_as(vault::LABEL, vault::LABEL)
+    {
+        // With one vault nothing shows its name, but the second one brings it up.
+        for k in ["name", "color"] {
+            one[k] = o[k].clone()
+        }
+    }
     let (was, before) = std::mem::replace(&mut *app.vaults.seen.lock().unwrap(), (at, now.clone()));
     let set = common(&app.settings());
     let new = b.shared.iter().filter(|(k, v)| set.get(*k).is_some_and(|x| x != *v));
@@ -426,11 +472,27 @@ fn good_name(b: &Book, id: &str, name: &str) -> Result<String, String> {
     }
     Ok(n)
 }
-/// A new vault, still empty: its window asks whether to create it or to open the file of one that exists.
-pub fn add(app: &App, name: &str, color: &str) -> Result<String, String> {
+/// The name of a vault taken off the list: `add` would no longer find it.
+fn given_up(b: &Book, name: &str) -> bool {
+    b.vaults.iter().any(|e| e.hidden && e.name.to_lowercase() == name.to_lowercase())
+}
+/// A new vault, still empty: its window asks whether to create it or to open the file of one that exists. `first` = what
+/// the one that was alone until now is called, which nobody had to ask before.
+pub fn add(app: &App, name: &str, color: &str, first: Option<(&str, &str)>) -> Result<String, String> {
     let (p, set) = (&app.places, app.settings());
     let id = change(p, |b| {
+        if let (Some((name, color)), [e]) = (first, &b.vaults[..]) {
+            let (was, at) = (e.name.clone(), e.at);
+            rename(b, "", name, color)?;
+            // Only what was proposed: if this vault has a name of its own, that comes up with the next unlocking.
+            if b.vaults[0].name == was {
+                b.vaults[0].at = at
+            }
+        }
         let name = good_name(b, FIRST, name)?;
+        if !badge::valid(color) {
+            return Err(crate::app::invalid());
+        }
         if let Some(e) = b.vaults.iter_mut().find(|e| e.hidden && e.name.to_lowercase() == name.to_lowercase()) {
             (e.hidden, e.color) = (false, color.into());
             return Ok(e.id.clone());
@@ -442,7 +504,7 @@ pub fn add(app: &App, name: &str, color: &str) -> Result<String, String> {
         let like: Map<_, _> =
             ["lang", "theme", "fontSize", "shell"].iter().map(|k| (k.to_string(), set[*k].clone())).collect();
         write_atomic(&to.settings(), &serde_json::to_string_pretty(&like).unwrap()).map_err(|e| e.to_string())?;
-        b.vaults.push(Entry { color: color.into(), ..entry(&id, name) });
+        b.vaults.push(Entry { color: color.into(), at: provisional(), ..entry(&id, name) });
         b.shared = common(&set);
         Ok(id)
     })?;
@@ -450,18 +512,21 @@ pub fn add(app: &App, name: &str, color: &str) -> Result<String, String> {
     Ok(id)
 }
 pub fn edit(app: &App, id: &str, name: &str, color: &str) -> Result<(), String> {
-    change(&app.places, |b| {
-        let name = good_name(b, id, name)?;
-        // `add` would no longer find the one that was taken off.
-        if b.vaults.iter().any(|e| e.hidden && e.name.to_lowercase() == name.to_lowercase()) {
-            return Err(tr!("Questo nome è di un archivio tolto dall'elenco: scegline un altro"));
-        }
-        let e = b.vaults.iter_mut().find(|e| e.id == id && !e.hidden);
-        let e = e.ok_or_else(|| tr!("Questo archivio non è più nell'elenco"))?;
-        (e.name, e.color) = (name, color.into());
-        Ok(())
-    })?;
+    change(&app.places, |b| rename(b, id, name, color))?;
     refresh(app);
+    Ok(())
+}
+fn rename(b: &mut Book, id: &str, name: &str, color: &str) -> Result<(), String> {
+    let name = good_name(b, id, name)?;
+    if given_up(b, &name) {
+        return Err(tr!("Questo nome è di un archivio tolto dall'elenco: scegline un altro"));
+    }
+    if !badge::valid(color) {
+        return Err(crate::app::invalid());
+    }
+    let e = b.vaults.iter_mut().find(|e| e.id == id && !e.hidden);
+    let e = e.ok_or_else(|| tr!("Questo archivio non è più nell'elenco"))?;
+    (e.name, e.color, e.at) = (name, color.into(), vault::now().max(e.at + 1));
     Ok(())
 }
 /// Nothing was ever created in this vault. In doubt something was: without the vault's file the daily copies count most.

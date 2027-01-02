@@ -1,6 +1,6 @@
 /** The windows to create and change a session or a group. */
 import { useEffect, useState } from 'preact/hooks'
-import { type ColorName, COLORS, folderColor } from '../shared/colors'
+import { COLORS, folderColor, tintOf } from '../shared/colors'
 import { tr } from '../shared/i18n'
 import { close, Field, Modal } from './dialogs'
 import { Icon } from './icons'
@@ -560,6 +560,7 @@ const hueName = (c: string) =>
   )[c]
 /** The colours to choose from. `above`: the one it has without choosing. */
 export function Hues({ value, above, onPick }: { value: string; above?: string; onPick: (c: string) => void }) {
+  const own = value.startsWith('#')
   return (
     <div class="hues" role="radiogroup" aria-label={tr`Colore`}>
       {['', ...Object.keys(COLORS)].map(c => (
@@ -569,10 +570,24 @@ export function Hues({ value, above, onPick }: { value: string; above?: string; 
           aria-checked={value === c}
           title={c ? hueName(c) : above ? tr`Come il gruppo che lo contiene` : tr`Nessuno`}
           class={c ? '' : 'none'}
-          style={tinted(c ? COLORS[c as ColorName] : above)}
+          style={tinted(tintOf(c) ?? above)}
           onClick={() => onPick(c)}
         />
       ))}
+      {/* The system's own colour chooser. */}
+      <label class={own ? 'own on' : 'own'} title={tr`Un colore a scelta`} style={tinted(own ? value : undefined)}>
+        <input
+          type="color"
+          aria-label={tr`Un colore a scelta`}
+          value={tintOf(value) ?? above ?? '#3e7bfa'}
+          onInput={e => onPick(e.currentTarget.value)}
+          // Chosen again, the same colour is no change.
+          onClick={e => {
+            if (!own) onPick(e.currentTarget.value)
+          }}
+        />
+        {!own && <Icon n="plus" s={13} />}
+      </label>
     </div>
   )
 }

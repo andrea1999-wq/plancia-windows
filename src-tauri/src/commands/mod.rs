@@ -133,6 +133,19 @@ async fn locked(call: &Call<'_>) -> Answer {
             heavy(move || vaults::open(app, &id)).await?;
             Value::Null
         }
+        // Also from the lock screen: what is made is empty, and the others stay as they are. Only the one that was alone
+        // until now gets a name.
+        "vaultAdd" => {
+            let t = |i: usize| call.text(i).to_string();
+            let (name, color, first) = (t(0), t(1), (t(2), t(3)));
+            heavy(move || {
+                let first = (!first.0.is_empty()).then_some((&*first.0, &*first.1));
+                vaults::open(app, &vaults::add(app, &name, &color, first)?)
+            })
+            .await?;
+            app.push();
+            Value::Null
+        }
         // How much text of a terminal has been drawn since the last time.
         "drawn" => {
             if let Some(t) = tab(call.text(0)) {

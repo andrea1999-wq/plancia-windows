@@ -164,6 +164,7 @@ fn open_window(t: &tauri::App) -> tauri::Result<()> {
         .title(vaults::title(app()))
         .inner_size(1440., 900.)
         .min_inner_size(820., 520.)
+        .background_color(app::paper(&app().settings()))
         .disable_drag_drop_handler()
         .on_navigation(at_home)
         .focused(!quiet());

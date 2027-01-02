@@ -1,7 +1,7 @@
 /** The vaults of this PC: which one this window is, the others, their names and colours. */
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { type ColorName, COLORS } from '../shared/colors'
+import { type ColorName, tintOf } from '../shared/colors'
 import { tr } from '../shared/i18n'
 import type { VaultEntry } from '../shared/types'
 import { close, Field, Modal } from './dialogs'
@@ -9,7 +9,7 @@ import { Icon } from './icons'
 import { attempt, call, set, tinted, useUi } from './lib'
 import { Hues } from './session'
 
-const hue = (v: VaultEntry) => COLORS[v.color as ColorName] as string | undefined
+const hue = (v: VaultEntry) => tintOf(v.color)
 const Spot = ({ v }: { v: VaultEntry }) => <i class="vault-spot" style={tinted(hue(v))} />
 
 /** With one vault its name says nothing: it appears with the second. */
@@ -172,11 +172,23 @@ export function VaultName() {
     </VaultMenu>
   ) : null
 }
-/** On the lock screen: a small folder in the corner. */
+/** On the lock screen, small in the corner: the other vaults, and one more. */
 export const GateVaults = () => (
-  <VaultMenu kind="corner" title={tr`Altri archivi`}>
-    <Icon n="folder" s={17} />
-  </VaultMenu>
+  <div class="gate-vaults">
+    {useUi().app!.status === 'bloccato' && (
+      <button
+        type="button"
+        class="ib"
+        title={tr`Nuovo archivio`}
+        onClick={() => set({ modal: { type: 'vault', gate: true } })}
+      >
+        <Icon n="folderPlus" s={17} />
+      </button>
+    )}
+    <VaultMenu kind="corner" title={tr`Altri archivi`}>
+      <Icon n="folder" s={17} />
+    </VaultMenu>
+  </div>
 )
 /** For the quick search. */
 export const vaultActions = (l: VaultEntry[]) =>
@@ -249,7 +261,8 @@ export function VaultSettings({ first }: { first?: boolean }) {
 
 /** In the order in which they are proposed: next to each other they are easy to tell apart. */
 const PROPOSED: ColorName[] = ['blu', 'verde', 'arancio', 'viola', 'acqua', 'rosa', 'giallo', 'rosso']
-export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
+/** `gate` = on the lock screen, where there are no settings to go back to. */
+export function VaultEditor({ vault: v, gate }: { vault?: VaultEntry; gate?: boolean }) {
   const l = useUi().app!.vaults,
     // With the second vault the first needs a name too. Until then it was just "Plancia".
     first = !v && l.length === 1 ? l[0] : undefined,
@@ -262,20 +275,22 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
     // It may be closed while this is on the screen.
     open = l.find(x => x.id === v?.id)?.open,
     ready = !busy && !!name.trim() && (!first || !!mine.trim()),
-    back = () => set({ modal: { type: 'settings', vaults: true } })
+    back = () => (gate ? close() : set({ modal: { type: 'settings', vaults: true } }))
   const save = async () => {
     if (!ready) return
     setBusy(true)
+    let end = () => {}
     try {
       if (v) {
         await call('vaultEdit', v.id, name, color)
         return back()
       }
-      if (first) await call('vaultEdit', first.id, mine, first.color || PROPOSED[0])
-      await call('vaultAdd', name, color)
+      end = silence()
+      await call('vaultAdd', name, color, ...(first ? [mine, first.color || PROPOSED[0]] : []))
       // What comes next is in the new window.
       close()
     } catch (e: any) {
+      end()
       setErr(e.message)
       setBusy(false)
     }
@@ -323,7 +338,7 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
       <div class="field">
         <span>{tr`Colore`}</span>
         <Hues value={color} onPick={setColor} />
-        <small>{tr`Nome e colore si leggono anche con Plancia bloccata. Il nome può diventare quello di una cartella nel tuo drive.`}</small>
+        <small>{tr`Nome e colore sono gli stessi su tutti i tuoi dispositivi e si leggono anche con Plancia bloccata. Il nome può diventare quello di una cartella nel tuo drive.`}</small>
       </div>
       {first && (
         <Field label={tr`Nome dell'archivio di questa finestra`}>

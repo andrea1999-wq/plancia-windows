@@ -222,12 +222,9 @@ fn regroup(from: &str, to: &str, keep: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Names of the colours: the tints are in src/shared/colors.ts.
-const COLOURS: [&str; 8] = ["rosso", "arancio", "giallo", "verde", "acqua", "blu", "viola", "rosa"];
-
 /// Empty = no colour of its own: it takes that of the group that contains it.
 fn colour(path: &str, c: &str) -> Result<(), String> {
-    if !c.is_empty() && !COLOURS.contains(&c) {
+    if !crate::badge::valid(c) {
         return Err(invalid());
     }
     let Some(mut g) = app().store.get_as(&format!("gruppo:{path}"), "gruppo") else { return Ok(()) };
