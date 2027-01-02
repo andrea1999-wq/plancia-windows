@@ -246,6 +246,8 @@ export interface Settings {
   aiDir: string
   shell: string
   backupOnEdit: boolean
+  /** What was copied in another vault is pasted in this one without asking. */
+  pasteFromVaults?: boolean
   /** Remote desktops in a window of their own (default) or in a tab. */
   rdpTabs?: boolean
   /** Bar and dashboard with the status of the SSH servers. Missing = on. */

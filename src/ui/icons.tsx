@@ -24,6 +24,7 @@ const P: Record<string, string> = {
   refresh: 'M20 11a8 8 0 10-2 6M20 5v6h-6',
   edit: 'M4 20h4L19 9l-4-4L4 16z',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  right: 'M5 12h14M13 6l6 6-6 6',
   cut: 'M6 4l9 12M18 4L9 16M7 15.500a2.500 2.500 0 100 5 2.500 2.500 0 000-5zM17 15.500a2.500 2.500 0 100 5 2.500 2.500 0 000-5z',
   paste: 'M9 5H6v15h12V5h-3M9 3.500h6v3H9zM9 11h6M9 15h6',
   trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',

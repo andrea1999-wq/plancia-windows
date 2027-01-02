@@ -395,6 +395,16 @@ export function Settings({ vaults }: { vaults?: boolean }) {
         />
         {tr`Quando modifico un file sul server, lascia accanto una copia .bak`}
       </label>
+      {app!.vaults.length > 1 && (
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={!s.pasteFromVaults}
+            onChange={e => save({ pasteFromVaults: !e.currentTarget.checked })}
+          />
+          {tr`Chiedi prima di incollare qui file copiati in un altro archivio`}
+        </label>
+      )}
       <h3>{tr`Avanzate`}</h3>
       <div class="set">
         <div>

@@ -7,25 +7,27 @@ use super::{
 };
 use crate::{
     app,
-    app::{heavy, invalid, test},
+    app::{Q, heavy, invalid, test},
     clip::{self, Pasted},
     download::{self, download},
     explorer::{self, Behind},
     files::{self, Remote},
     jobs::Held,
-    pending::{Books, lines, some},
+    neighbour::{self, Offer, Say},
+    pending::{Books, lines, shown, some},
     relocate::relocate,
     store::Store,
     term::Tab,
     tr, transfer,
     transfer::{Coming, Dropped, Front, Item, Job, Node, Outcome, Question, Window},
+    vaults,
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::Manager;
 use tauri_plugin_opener::OpenerExt;
@@ -55,7 +57,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
             let tab = tab(id).ok_or_else(|| tr!("Sessione disconnessa"))?;
             let (from, items) = (tab.remote().await?, items(call.value(1))?);
             let picture = B64.decode(call.text(2)).ok().filter(|p| !p.is_empty());
-            let held = Held { tab: id.into(), from, items, cut: false, text: None };
+            let held = Held { tab: id.into(), from, items, cut: false, text: None, at: Instant::now() };
             return Ok(Some(json!(explorer::drag(held, picture).await)));
         }
         _ => {}
@@ -203,7 +205,14 @@ pub async fn run(call: &Call<'_>) -> Answer {
             let plain = |i: &Item| i.path.replace(|c: char| c.is_control(), "\u{fffd}");
             let text = items.iter().map(plain).collect::<Vec<_>>().join("\n");
             let t = text.clone();
-            let mut held = Held { tab: id.into(), from: arc.clone(), items, cut: call.flag(2), text: Some(text) };
+            let mut held = Held {
+                tab: id.into(),
+                from: arc.clone(),
+                items,
+                cut: call.flag(2),
+                text: Some(text),
+                at: Instant::now(),
+            };
             if !explorer::put(held.clone()).await && heavy(move || clip::with(|c| c.set_text(t))).await.is_none() {
                 // What was copied before is still there, and it would be pasted instead of this.
                 if !matches!(heavy(clip::pasted).await, Pasted::Closed) {
@@ -370,10 +379,50 @@ async fn target_folder() -> Option<PathBuf> {
     }
 }
 
+/// What was copied in another vault. Only its name and the files themselves come here, and only after a yes.
+async fn paste_from(front: &Window, books: &Books<'_>, to: &Arc<dyn Remote>, dir: &str, o: Offer) -> R {
+    let app = front.app;
+    let Say::Held { items, .. } = o.say else { return Err(invalid()) };
+    if app.settings()["pasteFromVaults"] != true {
+        let me = vaults::list(app).into_iter().find(|v| v["me"] == true).unwrap_or_default();
+        let (here, there) = (me["name"].as_str().unwrap_or(""), (shown(dir), front.server()));
+        let q = Q {
+            title: tr!("Copiare da un altro archivio?"),
+            text: Some(match items {
+                1 => tr!("1 elemento va in {0} su «{1}».", there.0, there.1),
+                n => tr!("{0} elementi vanno in {1} su «{2}».", n, there.0, there.1),
+            }),
+            ok: tr!("Copia"),
+            vaults: Some(json!([o.vault, me])),
+            check: Some(tr!("Non chiederlo più quando si incolla in «{0}»", here)),
+            ..Q::default()
+        };
+        let Ok(answer) = app.ask_within("main", q, Duration::MAX).await else {
+            return Err(tr!("Nessuno ha risposto alla domanda: non è stato fatto niente"));
+        };
+        let Some(answer) = answer else { return Ok(Value::Null) };
+        if answer.first().is_some_and(|a| a == "1") {
+            app.set(|o| drop(o.insert("pasteFromVaults".into(), json!(true))))?;
+            app.push()
+        }
+    }
+    let turn = app.jobs.start(&[&front.tab]);
+    let job = turn.job(front);
+    let copy = async {
+        let (l, items, failed) = job.unless_stopped(o.take()).await?;
+        let from: Arc<dyn Remote> = Arc::new(l);
+        let mut done = transfer::copy(&job, books, &from, &items, to, dir).await?;
+        if let Some(o) = &mut done {
+            o.skipped.extend(failed)
+        }
+        Ok(done)
+    };
+    Ok(json!(job.end(copy.await)?))
+}
+
 /// What was copied last: files of this PC, or files of a panel.
 async fn paste(front: &Window, books: &Books<'_>, to: &Arc<dyn Remote>, dir: &str) -> R {
     let app = front.app;
-    let nothing = || tr!("Non c'è niente da incollare");
     let text = match heavy(clip::pasted).await {
         Pasted::Files(l) if l.is_empty() => {
             return Err(tr!("Negli appunti non ci sono file che Plancia può leggere: salvali prima in una cartella"));
@@ -408,13 +457,37 @@ async fn paste(front: &Window, books: &Books<'_>, to: &Arc<dyn Remote>, dir: &st
         Pasted::Other => Some(String::new()),
         Pasted::Closed => None,
     };
+    // Paths that another vault may have copied: the same one can be another file there, and the last copy counts.
+    let paths = text.as_deref().filter(|t| t.starts_with('/'));
+    let near = match paths {
+        Some(t) => neighbour::look(app, t).await,
+        None => vec![],
+    };
+    let mine = |h: &Held| match (&h.text, &text) {
+        (Some(ours), Some(now)) => ours.replace("\r\n", "\n") == *now,
+        _ => true,
+    };
+    let age = app.held.lock().unwrap().as_ref().filter(|h| mine(h)).map(|h| h.at.elapsed().as_millis() as u64);
+    let (mut best, mut shut) = (None, None);
+    for o in near {
+        match o.say {
+            Say::Held { age: a, .. } if best.as_ref().is_none_or(|(b, _)| a < *b) => best = Some((a, o)),
+            Say::Locked => shut = Some(tr!("«{0}» è bloccato. Sbloccalo e copia di nuovo", o.name())),
+            Say::Version(_) => {
+                shut = Some(tr!("«{0}» usa un'altra versione di Plancia. Riavvia tutte e due", o.name()))
+            }
+            _ => {}
+        }
+    }
+    if let Some((_, o)) = best.take_if(|(a, _)| age.is_none_or(|mine| *a < mine)) {
+        return paste_from(front, books, to, dir, o).await;
+    }
+    let taken = paths.is_some() && age.is_some() && heavy(explorer::taken).await;
+    let nothing = || shut.clone().unwrap_or_else(|| tr!("Non c'è niente da incollare"));
     let held = {
         let mut held = app.held.lock().unwrap();
-        let current = held.as_ref().is_some_and(|h| match (&h.text, &text) {
-            (Some(ours), Some(now)) => ours.replace("\r\n", "\n") == *now,
-            _ => true,
-        });
-        if !current {
+        // `taken`: a vault that has gone since may have had the same path.
+        if !held.as_ref().is_some_and(mine) || taken {
             return Err(nothing());
         }
         let copy = held.clone().ok_or_else(nothing)?;

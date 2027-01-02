@@ -35,7 +35,7 @@ mod shell;
 #[cfg(windows)]
 mod watch;
 #[cfg(windows)]
-pub use shell::{drag, offer, ready, start, withdraw};
+pub use shell::{drag, offer, ready, start, taken, withdraw};
 
 #[cfg(not(windows))]
 mod nothing {
@@ -46,6 +46,9 @@ mod nothing {
     }
     /// False: the text has to go to the clipboard in the usual way.
     pub fn offer(_: Held) -> bool {
+        false
+    }
+    pub fn taken() -> bool {
         false
     }
     pub fn withdraw() -> std::thread::JoinHandle<bool> {
