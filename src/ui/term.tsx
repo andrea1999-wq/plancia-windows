@@ -110,6 +110,7 @@ export function TermView({
     term.loadAddon(new WebLinksAddon(follow))
     term.open(box.current!)
     f.fit()
+    let gone = false
     t.current = term
     fit.current = f
     find.current = s
@@ -117,10 +118,33 @@ export function TermView({
       const x = term.getSelection()
       if (x) void call('copy', x)
     }
+    // One call after the other: the engine handles them side by side, and two keys pressed quickly would swap. What is
+    // typed while one is under way goes together in the next.
+    let last: Promise<unknown> = Promise.resolve(),
+      batch: { text: string } | undefined,
+      pasted: string | undefined
+    const then = (f: () => Promise<unknown>) => void (last = last.then(f).catch(() => {}))
+    const type = (d: string) => {
+      if (batch) return void (batch.text += d)
+      const b = (batch = { text: d })
+      then(() => {
+        if (batch === b) batch = undefined
+        return call('write', id, b.text)
+      })
+    }
+    // What is typed after it also has to arrive after it: an Enter, for example.
     const paste = async () => {
-      const x = await attempt(() => call<string>('paste', term.modes.bracketedPasteMode))
-      if (x) term.paste(x)
-      term.focus()
+      batch = undefined
+      then(async () => {
+        const x = await attempt(() => call<string>('paste', term.modes.bracketedPasteMode))
+        if (gone) return
+        pasted = ''
+        if (x) term.paste(x)
+        const text = pasted
+        pasted = undefined
+        term.focus()
+        if (text) await call('write', id, text)
+      })
     }
     term.attachCustomKeyEventHandler(e => {
       if (e.type !== 'keydown') return true
@@ -160,13 +184,25 @@ export function TermView({
       e.preventDefault()
       void paste()
     })
-    // Each waits for the one before: the engine handles calls side by side, and two keys pressed quickly would swap.
-    let last: Promise<unknown> = Promise.resolve()
-    const then = (f: () => Promise<unknown>) => void (last = last.then(f).catch(() => {})),
-      a = term.onData(d => then(() => call('write', id, d))),
-      b = term.onResize(({ cols, rows }) => then(() => call('resize', id, cols, rows)))
-    let gone = false,
-      drawn = 0
+    const a = term.onData(d => {
+      if (pasted === undefined) type(d)
+      else pasted += d
+    })
+    // The same for the size, but on its own: a paste may be waiting for an answer. Only the last one counts.
+    let size: [number, number] | undefined
+    const b = term.onResize(({ cols, rows }) => {
+      const waiting = !!size
+      size = [cols, rows]
+      if (waiting) return
+      void (async () => {
+        for (let sent; size && sent !== size;) {
+          sent = size
+          await call('resize', id, ...sent).catch(() => {})
+        }
+        size = undefined
+      })()
+    })
+    let drawn = 0
     /** The engine hears how much of the long texts was drawn: a server that writes faster than this has to wait. */
     const draw = (text: string | Uint8Array) => {
       if (gone) return
