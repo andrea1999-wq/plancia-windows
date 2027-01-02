@@ -31,7 +31,14 @@ function VaultMenu({ kind, title, children }: { kind: 'corner' | 'name'; title: 
     others = app!.vaults.filter(v => !v.me),
     [open, setOpen] = useState(false),
     box = useRef<HTMLDivElement>(null),
-    button = useRef<HTMLButtonElement>(null)
+    button = useRef<HTMLButtonElement>(null),
+    // Where the keyboard was: whoever comes back to this window goes on typing there.
+    was = useRef<Element | null>(null),
+    back = () => {
+      setOpen(false)
+      const e = was.current
+      ;(e?.isConnected && e !== document.body ? (e as HTMLElement) : button.current)?.focus()
+    }
   useEffect(() => {
     if (!open) return
     const inside = (n: EventTarget | null) => !!box.current?.contains(n as Node)
@@ -46,8 +53,9 @@ function VaultMenu({ kind, title, children }: { kind: 'corner' | 'name'; title: 
         })
       if (e.key !== 'Escape') return
       e.stopPropagation()
-      setOpen(false)
-      button.current?.focus()
+      // Otherwise the terminal, which has the keyboard again, would get this key too.
+      e.preventDefault()
+      back()
     }
     window.addEventListener('mousedown', press)
     window.addEventListener('keydown', key, true)
@@ -58,7 +66,7 @@ function VaultMenu({ kind, title, children }: { kind: 'corner' | 'name'; title: 
   }, [open])
   if (!others.length) return null
   const pick = (f: () => void) => () => {
-    setOpen(false)
+    back()
     f()
   }
   return (
@@ -69,7 +77,15 @@ function VaultMenu({ kind, title, children }: { kind: 'corner' | 'name'; title: 
         ref={button}
         title={title}
         aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        // The mouse takes the keyboard away before the click.
+        onMouseDown={() => {
+          if (!open) was.current = document.activeElement
+        }}
+        onClick={e => {
+          if (open) return back()
+          if (!e.detail) was.current = button.current
+          setOpen(true)
+        }}
       >
         {children}
       </button>
@@ -197,9 +213,10 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
     [busy, setBusy] = useState(false),
     // It may be closed while this is on the screen.
     open = l.find(x => x.id === v?.id)?.open,
+    ready = !busy && !!name.trim() && (!first || !!mine.trim()),
     back = () => set({ modal: { type: 'settings', vaults: true } })
   const save = async () => {
-    if (busy) return
+    if (!ready) return
     setBusy(true)
     try {
       if (v) {
@@ -237,7 +254,7 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
             >{tr`Togli dall'elenco`}</button>
           )}
           <span class="grow" />
-          <button class="btn main" disabled={busy || !name.trim() || (!!first && !mine.trim())} onClick={save}>
+          <button class="btn main" disabled={!ready} onClick={save}>
             {v ? tr`Salva` : tr`Aggiungi e apri`}
           </button>
         </>
@@ -251,7 +268,7 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
           value={name}
           onInput={e => setName(e.currentTarget.value)}
           onKeyDown={e => {
-            if (e.key === 'Enter' && name.trim()) void save()
+            if (e.key === 'Enter') void save()
           }}
         />
       </Field>
@@ -262,7 +279,14 @@ export function VaultEditor({ vault: v }: { vault?: VaultEntry }) {
       </div>
       {first && (
         <Field label={tr`Nome dell'archivio di questa finestra`}>
-          <input maxLength={40} value={mine} onInput={e => setMine(e.currentTarget.value)} />
+          <input
+            maxLength={40}
+            value={mine}
+            onInput={e => setMine(e.currentTarget.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') void save()
+            }}
+          />
         </Field>
       )}
       {!v && (

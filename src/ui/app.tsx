@@ -10,7 +10,7 @@ import './styles/pages.css'
 import './styles/lists.css'
 import './styles/dashboard.css'
 import { render } from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { tr } from '../shared/i18n'
 import { DeskView, DeskWindow } from './desk'
 import { AskDialog, FileEditor } from './dialogs'
@@ -244,7 +244,7 @@ function TabBody({ t }: { t: TabUi }) {
           key={t.run}
           id={t.id}
           visible={visible && t.state !== 'chiusa'}
-          focused={focus === t.group}
+          focused={focus === t.group && app!.status === 'aperto'}
           start={start}
           theme={app!.settings.theme}
           fontSize={app!.settings.fontSize}
@@ -495,7 +495,8 @@ function App() {
   useEffect(() => {
     if (app) document.documentElement.dataset.theme = app.settings.theme
   }, [app?.settings.theme])
-  useEffect(() => {
+  // Before the lock screen takes the keyboard, otherwise it would lose it here.
+  useLayoutEffect(() => {
     if (app?.status !== 'aperto') {
       ;(document.activeElement as HTMLElement)?.blur()
       if (ui.full) fullTab(null)

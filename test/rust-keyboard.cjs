@@ -1,0 +1,120 @@
+// Where the keyboard goes, with real keys and a real mouse: what is typed arrives in order, and after the start, a lock or
+// a change of vault nobody has to click first. Usage: node test/rust-keyboard.cjs (Linux)
+const { launch, T, kids, x, ok, shot, until, sleep, fs, path } = require('./rust-base.cjs')
+const PW = 'password-di-prova',
+  env = { HOME: path.join(T, 'casa') },
+  screen = p =>
+    p.ev(
+      '() => { const b = Object.values(window.__terms ?? {}).at(-1)?.buffer.active; return b ? [...Array(b.length)].map((_, i) => b.getLine(i).translateToString(true)).join("\\n") : "" }',
+    ),
+  // A window that is only now appearing can make xdotool stumble.
+  front = async name => {
+    await until(() => x('windowactivate', '--sync', x('search', '--name', name).split('\n').at(-1)) === '', name)
+    await sleep(400)
+  }
+/** A real click in the middle of an element of the window in front. */
+const press = async (p, selector, text = '') => {
+  const at = await p.ev(
+    '(s, t) => { const r = [...document.querySelectorAll(s)].find(e => e.innerText.includes(t)).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2].map(Math.round) }',
+    [selector, text],
+  )
+  x('mousemove', '--window', x('getactivewindow'), ...at.map(String), 'click', '1')
+  await sleep(300)
+}
+const type = (t, enter = true) => {
+  x('type', '--delay', '15', t)
+  if (enter) x('key', 'Return')
+}
+const arrives = async (p, n) => {
+  type(`echo "qui"$((${n}+1))`)
+  await until(async () => (await screen(p)).includes('\nqui' + (n + 1)), 'scritto nel terminale: ' + n)
+}
+;(async () => {
+  let A = await launch(env)
+  await until(() => A.has('Benvenuto'), 'avvio', 30000)
+  await front('^Plancia$')
+  // Both fields and the button, without the mouse.
+  type(PW, false)
+  x('key', 'Tab')
+  type(PW)
+  await until(() => A.has('Non hai ancora server.'), 'archivio creato dalla tastiera')
+  ok('la password si scrive subito, al primo avvio')
+
+  await A.click('Terminale locale')
+  await until(async () => /[$#>] ?$/.test((await screen(A)).trimEnd()), 'prompt')
+  // Faster than any finger, as a program that types passwords does.
+  const line = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(2)
+  for (let n = 0; n < 10; n++) {
+    await A.ev('t => { const e = Object.values(window.__terms).at(-1); for (const c of t) e.input(c) }', [
+      `echo ${n}${line}\r`,
+    ])
+    await until(async () => (await screen(A)).includes(`\n${n}${line}`), 'in ordine, riga ' + n, 5000)
+  }
+  ok('i tasti arrivano in ordine')
+
+  await press(A, '.term-box')
+  await arrives(A, 10)
+  await press(A, 'button[title="Blocca"]')
+  await until(() => A.has('Plancia è bloccata'), 'bloccata')
+  await sleep(300)
+  type(PW)
+  await until(async () => (await A.val('state')).status === 'aperto', 'sbloccata dalla tastiera')
+  await sleep(500)
+  await arrives(A, 20)
+  ok('bloccata e sbloccata senza mouse, e si continua nel terminale')
+
+  await A.val('vaultEdit', '', 'Lavoro', 'blu')
+  await A.val('vaultAdd', 'Privato', 'verde')
+  await until(() => x('search', '--name', '^Privato – Plancia$'), 'secondo archivio')
+  await front('^Lavoro – Plancia$')
+  await press(A, '.term-box')
+  await press(A, '.vault-name')
+  await until(() => A.has('Gestisci gli archivi'), 'elenco')
+  x('key', 'Escape')
+  await sleep(300)
+  await arrives(A, 30)
+  await press(A, '.vault-name')
+  await press(A, '.vault-name')
+  await arrives(A, 40)
+  await press(A, '.vault-name')
+  await press(A, '.vault-list button', 'Privato')
+  await until(() => x('getwindowname', x('getactivewindow')) === 'Privato – Plancia', 'davanti il secondo')
+  await front('^Lavoro – Plancia$')
+  await arrives(A, 50)
+  ok('dopo l’elenco degli archivi si continua nel terminale')
+  // By keyboard alone it goes back to the name.
+  await A.ev('() => document.querySelector(".vault-name").focus()')
+  x('key', 'Return')
+  await until(() => A.has('Gestisci gli archivi'), 'elenco dalla tastiera')
+  x('key', 'Escape')
+  await until(() => A.ev('() => document.activeElement.classList.contains("vault-name")'), 'di nuovo sul nome')
+  ok('anche solo con la tastiera')
+
+  A.app.kill()
+  await until(() => A.gone, 'chiusa')
+  await sleep(500)
+  A = await launch(env, ['--vault', '0'])
+  await until(() => A.has('Lavoro è bloccato'), 'di nuovo')
+  await front('^Lavoro – Plancia$')
+  type(PW)
+  await until(async () => (await A.val('state')).status === 'aperto', 'sbloccata all’avvio')
+  ok('anche dopo l’avvio la password si scrive subito')
+})()
+  .then(
+    () => console.log('Tutto bene'),
+    e => {
+      console.error('FALLITO', e)
+      shot('errore-tastiera')
+      process.exitCode = 1
+    },
+  )
+  .finally(() => {
+    for (const k of kids) k.kill('SIGKILL')
+    try {
+      require('child_process').execFileSync('pkill', ['-9', '-f', '[p]lancia --vault'])
+    } catch {}
+    setTimeout(() => {
+      if (!process.exitCode && !process.env.SHOTS) fs.rmSync(T, { recursive: true, force: true })
+      process.exit()
+    }, 500)
+  })
