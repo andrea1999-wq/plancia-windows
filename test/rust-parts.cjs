@@ -251,6 +251,22 @@ const STEPCA = process.env.STEPCA
       await click('Chiudi')
       ok('versione, proprietario, licenze e log senza segreti')
     })
+    // The window for names that are already there: the same answer for each of them.
+    const overwriting = async p => {
+      let over = false
+      const end = () => (over = true)
+      p.then(end, end)
+      while (!over) {
+        const shown = await ev(
+          '() => { const q = document.querySelector(".clash"); if (!q) return 0; [...q.querySelectorAll(".seg button")].find(b => b.innerText.trim() === "Sovrascrivi")?.click(); return 1 }',
+        )
+        await sleep(120)
+        // Not before "Sovrascrivi" has been chosen: the window proposes to keep both.
+        if (shown) await ev('() => { document.querySelector(".clash footer button:last-child")?.click(); return 1 }')
+        await sleep(120)
+      }
+      return p
+    }
     await part('file', async () => {
       const F = T + '/remoto'
       fs.mkdirSync(F)
@@ -310,9 +326,7 @@ const STEPCA = process.env.STEPCA
       ok(`cartella con 60 MB scaricata in ${Date.now() - t0} ms`)
       assert.equal(await val('sftpUpload', a, F, null), 1)
       assert.equal(fs.readFileSync(F + '/carica.txt', 'utf8'), 'dal PC')
-      const over = val('sftpUpload', a, F, null)
-      await click('Sovrascrivi')
-      assert.equal(await over, 1)
+      assert.equal(await overwriting(val('sftpUpload', a, F, null)), 1)
       ok('caricamento, e domanda prima di sovrascrivere')
       // The same steps as dragging: content in pieces from inside the window.
       await ev(
@@ -342,9 +356,7 @@ const STEPCA = process.env.STEPCA
       assert(!fs.existsSync(F + '/mai') && fs.readFileSync(F + '/trascinato').equals(five))
       ok('caricamento interrotto: resta il file di prima, nessun avanzo')
       const again = async d => {
-        const p = val('sftpUpload', a, d, null)
-        await click('Sovrascrivi')
-        assert.equal(await p, 1)
+        assert.equal(await overwriting(val('sftpUpload', a, d, null)), 1)
       }
       fs.writeFileSync(F + '/carica.txt', 'vecchio')
       fs.chmodSync(F + '/carica.txt', 0o751)
@@ -832,7 +844,7 @@ const STEPCA = process.env.STEPCA
       for (const f of ['altra', 'host2', 'utente']) execFileSync('ssh-add', ['-q', `${T}/${f}`], { env: agent })
       await server(22976, 'MaxAuthTries 2\n')
       await add({ name: 'Agente', port: 22976, auth: 'agent' })
-      assert.match(await says('Agente'), /^Prima connessione[^]*continua$/)
+      assert.match(await says('Agente'), /^Prima connessione[^]*continua\s*$/)
       ok('agente: i certificati prima delle chiavi, che esaurirebbero i tentativi')
 
       // The servers' certificates. Without a CA nothing changes: one connection and the usual key.
