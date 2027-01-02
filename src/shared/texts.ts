@@ -1212,6 +1212,284 @@ export const TEXTS: Record<string, [string, string]> = {
     '{0} verwendet nur veraltete Verschlüsselung. Ist es ein altes Gerät, aktiviere "Alte Verschlüsselung erlauben" in der Sitzung',
   ],
   'Identità di {0} non accettata': ['Identity of {0} not accepted', 'Identität von {0} nicht akzeptiert'],
+  'Certificato (facoltativo)': ['Certificate (optional)', 'Zertifikat (optional)'],
+  'Il file -cert.pub firmato dalla tua CA. Plancia lo rilegge a ogni connessione.': [
+    'The -cert.pub file signed by your CA. Plancia reads it again at every connection.',
+    'Die von deiner CA signierte Datei -cert.pub. Plancia liest sie bei jeder Verbindung neu.',
+  ],
+  "Copia nell'archivio": ['Copy in the vault', 'Kopie im Tresor'],
+  "Qui c'è solo la copia salvata. Se il certificato viene rinnovato su questo PC, scegli il file.": [
+    'Only the saved copy is available here. If the certificate is renewed on this PC, choose the file.',
+    'Hier gibt es nur die gespeicherte Kopie. Wird das Zertifikat auf diesem PC erneuert, wähle die Datei aus.',
+  ],
+  Togli: ['Remove', 'Entfernen'],
+  'Scegli il certificato della chiave': ["Choose the key's certificate", 'Zertifikat des Schlüssels auswählen'],
+  'Il file non è un certificato SSH: serve quello che finisce con -cert.pub': [
+    'The file is not an SSH certificate: you need the one ending in -cert.pub',
+    'Die Datei ist kein SSH-Zertifikat: Gebraucht wird die mit der Endung -cert.pub',
+  ],
+  'Questo è il certificato di un server, non di un utente': [
+    "This is a server's certificate, not a user's",
+    'Das ist das Zertifikat eines Servers, nicht eines Benutzers',
+  ],
+  "Il certificato è di un'altra chiave. Se il tuo programma crea ogni volta una chiave nuova, usa l'agente SSH.": [
+    'The certificate belongs to another key. If your tool creates a new key every time, use the SSH agent.',
+    'Das Zertifikat gehört zu einem anderen Schlüssel. Wenn dein Programm jedes Mal einen neuen Schlüssel erzeugt, nutze den SSH-Agenten.',
+  ],
+  'Il certificato "{0}" è scaduto il {1}': [
+    'The certificate "{0}" expired on {1}',
+    'Das Zertifikat "{0}" ist am {1} abgelaufen',
+  ],
+  'Il certificato "{0}" vale solo dal {1}: controlla l\'orologio di questo PC': [
+    'The certificate "{0}" is only valid from {1}: check this PC\'s clock',
+    'Das Zertifikat "{0}" gilt erst ab {1}: Prüfe die Uhr dieses PCs',
+  ],
+  'Il server non accetta il certificato "{0}", che vale per: {1}': [
+    'The server does not accept the certificate "{0}", which is valid for: {1}',
+    'Der Server akzeptiert das Zertifikat "{0}" nicht. Es gilt für: {1}',
+  ],
+  'Usa ML-DSA: i server meno recenti non lo conoscono': [
+    'It uses ML-DSA, which older servers do not know',
+    'Es nutzt ML-DSA, das ältere Server nicht kennen',
+  ],
+  'Accesso rifiutato da {0}. {1}': ['Access denied by {0}. {1}', 'Zugriff von {0} verweigert. {1}'],
+  'CA dei server': ['Server CAs', 'Server-CAs'],
+  'Nessuna CA salvata: Plancia chiede conferma per ogni server': [
+    'No CA saved: Plancia asks you to confirm each server',
+    'Keine CA gespeichert: Plancia fragt bei jedem Server nach',
+  ],
+  Gestisci: ['Manage', 'Verwalten'],
+  'Aggiungi CA': ['Add CA', 'CA hinzufügen'],
+  'Chiave pubblica della CA': ['Public key of the CA', 'Öffentlicher Schlüssel der CA'],
+  'Per quali server': ['For which servers', 'Für welche Server'],
+  'Separati da virgola, per esempio *.example.com. Chi ha questa CA può garantire per tutti questi server: scrivi solo i suoi.':
+    [
+      'Separated by commas, for example *.example.com. Whoever holds this CA can vouch for all of these servers: list only its own.',
+      'Durch Komma getrennt, zum Beispiel *.example.com. Wer diese CA besitzt, kann für alle diese Server bürgen: Trage nur ihre eigenen ein.',
+    ],
+  'Tutti i gruppi': ['All groups', 'Alle Gruppen'],
+  'Scegli un gruppo se altri clienti usano gli stessi indirizzi. Li distingue solo se ogni cliente ha la sua CA.': [
+    'Choose a group if other customers use the same addresses. This tells them apart only if each customer has their own CA.',
+    'Wähle eine Gruppe, wenn andere Kunden dieselben Adressen verwenden. Auseinanderhalten lassen sie sich so nur, wenn jeder Kunde eine eigene CA hat.',
+  ],
+  'Questo gruppo non esiste più: la CA non conta': [
+    'This group no longer exists: the CA does not count',
+    'Diese Gruppe gibt es nicht mehr: Die CA zählt nicht',
+  ],
+  'Scrivi per quali server vale la CA': [
+    'Enter which servers the CA is valid for',
+    'Gib an, für welche Server die CA gilt',
+  ],
+  'Questa non è la chiave pubblica di una CA SSH': [
+    'This is not the public key of an SSH CA',
+    'Das ist kein öffentlicher Schlüssel einer SSH-CA',
+  ],
+  'Fidarti di questa CA?': ['Trust this CA?', 'Dieser CA vertrauen?'],
+  "Impronta:\n{0}\n\nPlancia accetterà senza chiedere i server con un certificato di questa CA, se l'indirizzo è tra questi:\n{1}\n\nGruppo: {2}":
+    [
+      'Fingerprint:\n{0}\n\nPlancia will accept servers with a certificate from this CA without asking, if their address is one of these:\n{1}\n\nGroup: {2}',
+      'Fingerabdruck:\n{0}\n\nPlancia akzeptiert Server mit einem Zertifikat dieser CA ohne Rückfrage, wenn ihre Adresse hier dabei ist:\n{1}\n\nGruppe: {2}',
+    ],
+  'ATTENZIONE: {0} dovrebbe presentarsi con un certificato della CA "{1}", ma {2}. Potrebbe rispondere qualcun altro al posto del server: se non sai perché, annulla.':
+    [
+      'WARNING: {0} should present a certificate from the CA "{1}", but {2}. Someone else may be answering instead of the server: if you do not know why, cancel.',
+      'ACHTUNG: {0} müsste sich mit einem Zertifikat der CA "{1}" ausweisen, aber {2}. Vielleicht antwortet jemand anderes: Wenn du den Grund nicht kennst, brich ab.',
+    ],
+  'non ne ha mandato nessuno': ['it sent none', 'es wurde keines geschickt'],
+  'quello che ha mandato non vale: {0}': ['the one it sent is not valid: {0}', 'das geschickte ist nicht gültig: {0}'],
+  'Le altre volte ne aveva uno valido.': ['It had a valid one before.', 'Bisher gab es ein gültiges.'],
+  'La CA "{0}" qui non conta: lo stesso indirizzo è salvato anche in "{1}" e Plancia non sa quale dei due risponde. Se sono gruppi diversi, limita la CA a un gruppo.':
+    [
+      'The CA "{0}" does not count here: the same address is also saved in "{1}", and Plancia cannot tell which of the two is answering. If the groups differ, limit the CA to one group.',
+      'Die CA "{0}" zählt hier nicht: Dieselbe Adresse ist auch in "{1}" gespeichert, und Plancia weiß nicht, welcher der beiden Server antwortet. Wenn es verschiedene Gruppen sind, beschränke die CA auf eine Gruppe.',
+    ],
+  'La CA "{0}" garantisce per {1}, ma la chiave è cambiata': [
+    'The CA "{0}" vouches for {1}, but the key has changed',
+    'Die CA "{0}" bürgt für {1}, aber der Schlüssel ist ein anderer',
+  ],
+  'Se accetti, per questo server conta da ora in poi la CA. Se non ti aspettavi un certificato, annulla: potresti essere nella rete sbagliata.\n\nPrima: {0}\nAdesso: {1}':
+    [
+      'If you accept, the CA counts for this server from now on. If you did not expect a certificate, cancel: you may be on the wrong network.\n\nBefore: {0}\nNow: {1}',
+      'Wenn du zustimmst, zählt für diesen Server ab jetzt die CA. Wenn du kein Zertifikat erwartet hast, brich ab: Vielleicht bist du im falschen Netz.\n\nVorher: {0}\nJetzt: {1}',
+    ],
+  "lo ha firmato un'altra CA": ['another CA signed it', 'es wurde von einer anderen CA signiert'],
+  'non è per questo indirizzo': ['it is not for this address', 'es gilt nicht für diese Adresse'],
+  'non rispetta le regole di OpenSSH': [
+    "it does not follow OpenSSH's rules",
+    'es entspricht nicht den Regeln von OpenSSH',
+  ],
+  'la firma non è valida': ['the signature is not valid', 'die Signatur ist ungültig'],
+  '{0} si presenta solo con un certificato: aggiungi la sua CA nelle impostazioni, in "CA dei server"': [
+    '{0} only presents a certificate: add its CA in the settings, under "Server CAs"',
+    '{0} weist sich nur mit einem Zertifikat aus: Füge seine CA in den Einstellungen unter "Server-CAs" hinzu',
+  ],
+  'Il certificato di {0} non è valido: {1}': [
+    'The certificate of {0} is not valid: {1}',
+    'Das Zertifikat von {0} ist ungültig: {1}',
+  ],
+  // On the phone.
+  'Il certificato "{0}" vale solo dal {1}: controlla data e ora': [
+    'The certificate "{0}" is only valid from {1}: check the date and time',
+    'Das Zertifikat "{0}" gilt erst ab {1}: Prüfe Datum und Uhrzeit',
+  ],
+  "Il certificato è di un'altra chiave": [
+    'The certificate belongs to another key',
+    'Das Zertifikat gehört zu einem anderen Schlüssel',
+  ],
+  "Il file -cert.pub firmato dalla tua CA. Plancia ne tiene una copia nell'archivio: quando scade, scegli quello nuovo.":
+    [
+      'The -cert.pub file signed by your CA. Plancia keeps a copy in the vault: when it expires, choose the new one.',
+      'Die von deiner CA signierte Datei -cert.pub. Plancia behält eine Kopie im Tresor: Wenn sie abläuft, wähle die neue aus.',
+    ],
+  'Vale fino al {0}, per: {1}': ['Valid until {0}, for: {1}', 'Gültig bis {0}, für: {1}'],
+  'Vale per: {0}': ['Valid for: {0}', 'Gültig für: {0}'],
+  'Certificato da step-ca': ['Certificate from step-ca', 'Zertifikat von step-ca'],
+  'Plancia chiede alla tua CA un certificato di breve durata ogni volta che serve.': [
+    'Plancia asks your CA for a short-lived certificate whenever it needs one.',
+    'Plancia holt bei Bedarf ein kurzlebiges Zertifikat von deiner CA.',
+  ],
+  No: ['No', 'Nein'],
+  'Configura…': ['Set up…', 'Einrichten…'],
+  'Indirizzo della CA': ['CA address', 'Adresse der CA'],
+  "Scrivi l'indirizzo come nella configurazione della CA, senza alias.": [
+    "Use the address from the CA's configuration, not an alias.",
+    'Nutze die Adresse aus der Konfiguration der CA, keinen Alias.',
+  ],
+  'Impronta della CA radice': ['Root CA fingerprint', 'Fingerabdruck der Root-CA'],
+  "Lo dice chi gestisce la CA: step certificate fingerprint root_ca.crt. Vuota solo se l'indirizzo ha un certificato valido per i browser.":
+    [
+      "Whoever runs the CA gets it with: step certificate fingerprint root_ca.crt. Leave it empty only if browsers already trust the address's certificate.",
+      'Der Betreiber der CA findet ihn mit: step certificate fingerprint root_ca.crt. Lass das Feld nur leer, wenn Browser dem Zertifikat der Adresse schon vertrauen.',
+    ],
+  Provisioner: ['Provisioner', 'Provisioner'],
+  '{0} (password)': ['{0} (password)', '{0} (Passwort)'],
+  '{0} (browser)': ['{0} (browser)', '{0} (Browser)'],
+  "Il certificato vale per l'utente della sessione, se il provisioner non decide diversamente.": [
+    "The certificate is for the session's user, unless the provisioner decides otherwise.",
+    'Das Zertifikat gilt für den Benutzer der Sitzung, sofern der Provisioner nichts anderes festlegt.',
+  ],
+  "L'indirizzo della CA deve iniziare con https://": [
+    'The CA address must start with https://',
+    'Die Adresse der CA muss mit https:// beginnen',
+  ],
+  "L'impronta deve avere 64 cifre esadecimali": [
+    'The fingerprint must have 64 hexadecimal digits',
+    'Der Fingerabdruck muss 64 Hexadezimalziffern haben',
+  ],
+  'Questa CA non ha provisioner per certificati SSH con password o browser': [
+    'This CA has no provisioner for SSH certificates with a password or browser',
+    'Diese CA hat keinen Provisioner für SSH-Zertifikate mit Passwort oder Browser',
+  ],
+  'Password del provisioner {0}': ['Password of the provisioner {0}', 'Passwort des Provisioners {0}'],
+  'CA: {0}': ['CA: {0}', 'CA: {0}'],
+  'Serve per il certificato SSH. Resta su questo PC e Plancia la dimentica quando si blocca.': [
+    'It is needed for the SSH certificate. It stays on this PC, and Plancia forgets it when it locks.',
+    'Es wird für das SSH-Zertifikat gebraucht. Es bleibt auf diesem PC, und Plancia vergisst es beim Sperren.',
+  ],
+  'Il certificato non basta: il server chiede altro. Non scrivere qui la password del provisioner.': [
+    'The certificate is not enough: the server wants more. Do not type the password of the provisioner here.',
+    'Das Zertifikat reicht nicht: Der Server verlangt noch etwas. Gib hier nicht das Passwort des Provisioners ein.',
+  ],
+  'Password del provisioner (facoltativa)': [
+    'Password of the provisioner (optional)',
+    'Passwort des Provisioners (optional)',
+  ],
+  "Se la scrivi, resta nell'archivio. Vuota = te la chiede una volta, finché Plancia non si blocca.": [
+    'If you enter it, it stays in the vault. Empty = asks once, until Plancia locks.',
+    'Wenn du es eingibst, bleibt es im Tresor. Leer = wird einmal abgefragt, bis Plancia sperrt.',
+  ],
+  'La password salvata non va più bene: cambiala nella sessione, in "Altre opzioni".': [
+    'The saved password no longer works: change it in the session, under "More options".',
+    'Das gespeicherte Passwort stimmt nicht mehr: Ändere es in der Sitzung unter "Weitere Optionen".',
+  ],
+  'Password sbagliata: riprova.': ['Wrong password: try again.', 'Falsches Passwort: Versuche es noch einmal.'],
+  'La password del provisioner {0} è sbagliata': [
+    'The password of the provisioner {0} is wrong',
+    'Das Passwort des Provisioners {0} ist falsch',
+  ],
+  'Accedi nel browser': ['Sign in with the browser', 'Im Browser anmelden'],
+  "Il provisioner {0} ti fa accedere su:\n{1}\n\nDopo l'accesso torna qui: Plancia continua da sola.": [
+    'The provisioner {0} signs you in at:\n{1}\n\nAfterwards come back here: Plancia continues by itself.',
+    'Der Provisioner {0} meldet dich hier an:\n{1}\n\nKomm danach zurück: Plancia macht von selbst weiter.',
+  ],
+  "ATTENZIONE: l'accesso passa da indirizzi diversi. Continua solo se li riconosci tutti:\n{0}": [
+    'WARNING: the sign-in goes through different addresses. Continue only if you recognise all of them:\n{0}',
+    'ACHTUNG: Die Anmeldung läuft über verschiedene Adressen. Mach nur weiter, wenn du alle kennst:\n{0}',
+  ],
+  'Accesso completato: puoi tornare a Plancia.': [
+    'Signed in: you can go back to Plancia.',
+    'Anmeldung abgeschlossen: Du kannst zu Plancia zurückkehren.',
+  ],
+  'La porta {0}, richiesta dal provisioner, è occupata su questo PC': [
+    'Port {0}, required by the provisioner, is in use on this PC',
+    'Der vom Provisioner verlangte Port {0} ist auf diesem PC belegt',
+  ],
+  "L'accesso nel browser non è riuscito: {0}": [
+    'The browser sign-in failed: {0}',
+    'Die Anmeldung im Browser ist fehlgeschlagen: {0}',
+  ],
+  'La CA {0} non risponde: controlla rete o VPN': [
+    'The CA {0} does not answer: check the network or VPN',
+    'Die CA {0} antwortet nicht: Prüfe Netzwerk oder VPN',
+  ],
+  "Quella che risponde su {0} non è la CA con questa impronta. Forse sei in un'altra rete e risponde un altro computer. Se la CA è stata rifatta, chiedi la nuova impronta a chi la gestisce.":
+    [
+      'What answers at {0} is not the CA with this fingerprint. You may be on another network, with another computer answering. If the CA was rebuilt, ask whoever runs it for the new fingerprint.',
+      'Unter {0} antwortet nicht die CA mit diesem Fingerabdruck. Vielleicht bist du in einem anderen Netz, und ein anderer Rechner antwortet. Wenn die CA neu aufgesetzt wurde, frage den Betreiber nach dem neuen Fingerabdruck.',
+    ],
+  "L'impronta è giusta, ma il certificato di {0} viene da un'altra radice, non vale per questo indirizzo o è scaduto. Usa l'indirizzo della configurazione della CA e controlla l'ora. Se la CA ha una radice nuova, chiedi la nuova impronta. Se davanti c'è un proxy con un certificato valido per i browser, lascia vuota l'impronta.":
+    [
+      "The fingerprint is right, but the certificate of {0} comes from another root, is not valid for this address or has expired. Use the address from the CA's configuration and check the time. If the CA has a new root, ask for the new fingerprint. If there is a proxy in front whose certificate browsers trust, leave the fingerprint empty.",
+      'Der Fingerabdruck stimmt, aber das Zertifikat von {0} kommt von einer anderen Root-CA, gilt nicht für diese Adresse oder ist abgelaufen. Nutze die Adresse aus der Konfiguration der CA und prüfe die Uhrzeit. Hat die CA eine neue Root-CA, frage nach dem neuen Fingerabdruck. Wenn davor ein Proxy steht, dessen Zertifikat Browser vertrauen, lass den Fingerabdruck leer.',
+    ],
+  "Questo PC non conosce il certificato di {0}: scrivi l'impronta della CA radice": [
+    'This PC does not know the certificate of {0}: enter the root CA fingerprint',
+    'Dieser PC kennt das Zertifikat von {0} nicht: Gib den Fingerabdruck der Root-CA ein',
+  ],
+  'Su {0} non risponde una CA step-ca': ['What answers at {0} is not a step-ca', 'Unter {0} antwortet keine step-ca'],
+  // On the phone.
+  'Serve per il certificato SSH. Resta sul telefono e Plancia la dimentica quando si blocca.': [
+    'It is needed for the SSH certificate. It stays on the phone, and Plancia forgets it when it locks.',
+    'Es wird für das SSH-Zertifikat gebraucht. Es bleibt auf dem Telefon, und Plancia vergisst es beim Sperren.',
+  ],
+  'La porta {0}, richiesta dal provisioner, è occupata sul telefono': [
+    'Port {0}, required by the provisioner, is in use on the phone',
+    'Der vom Provisioner verlangte Port {0} ist auf dem Telefon belegt',
+  ],
+  "Il telefono non conosce il certificato di {0}: scrivi l'impronta della CA radice": [
+    'The phone does not know the certificate of {0}: enter the root CA fingerprint',
+    'Das Telefon kennt das Zertifikat von {0} nicht: Gib den Fingerabdruck der Root-CA ein',
+  ],
+  "L'ora del telefono e quella della CA non vanno d'accordo: correggi l'ora": [
+    "The phone's clock and the CA's clock do not agree: correct the time",
+    'Die Uhren des Telefons und der CA stimmen nicht überein: Stelle die Zeit richtig',
+  ],
+  "L'orologio di questo PC e quello della CA non vanno d'accordo: correggi l'ora": [
+    "This PC's clock and the CA's clock do not agree: correct the time",
+    'Die Uhren dieses PCs und der CA stimmen nicht überein: Stelle die Zeit richtig',
+  ],
+  'Il provisioner {0} non esiste più sulla CA: modificalo nella sessione': [
+    'The provisioner {0} no longer exists on the CA: change it in the session',
+    'Den Provisioner {0} gibt es auf der CA nicht mehr: Ändere ihn in der Sitzung',
+  ],
+  'Plancia non sa usare la chiave del provisioner {0}': [
+    'Plancia cannot use the key of the provisioner {0}',
+    'Plancia kann den Schlüssel des Provisioners {0} nicht verwenden',
+  ],
+  "La CA ha rifiutato la richiesta. Controlla l'indirizzo e che il provisioner {0} possa firmare certificati SSH. Il motivo preciso è nel registro della CA.":
+    [
+      "The CA refused the request. Check the address and that the provisioner {0} may sign SSH certificates. The exact reason is in the CA's log.",
+      'Die CA hat die Anfrage abgelehnt. Prüfe die Adresse und ob der Provisioner {0} SSH-Zertifikate signieren darf. Der genaue Grund steht im Log der CA.',
+    ],
+  'La CA ha rifiutato la richiesta ({0})': [
+    'The CA refused the request ({0})',
+    'Die CA hat die Anfrage abgelehnt ({0})',
+  ],
+  'Risposta di {0}: {1}': ['Answer from {0}: {1}', 'Antwort von {0}: {1}'],
+  'La CA ha mandato un certificato che non va bene per questa chiave': [
+    'The CA sent a certificate that does not fit this key',
+    'Die CA hat ein Zertifikat geschickt, das nicht zu diesem Schlüssel passt',
+  ],
   'Esiste già un archivio su questo PC': [
     'A vault already exists on this PC',
     'Auf diesem PC gibt es schon einen Tresor',

@@ -1,5 +1,5 @@
-// Tests in Rust the parts that talk to a real server: SFTP, dragging, tunnels, several servers, AI, X11, import, VPN,
-// updates. Linux only.
+// Tests in Rust the parts that talk to a real server: SFTP, dragging, tunnels, several servers, AI, SSH certificates,
+// X11, import, VPN, updates. Linux only.
 const {
     launch,
     T,
@@ -30,6 +30,8 @@ const only = process.env.SOLO?.split(','),
     }
   }
 const OVPN = process.env.OPENVPN
+// The folder with step-ca and step, both from smallstep.
+const STEPCA = process.env.STEPCA
 ;(async () => {
   let code = 0
   try {
@@ -95,6 +97,7 @@ const OVPN = process.env.OPENVPN
         PLANCIA_SALVA: T + '/salva',
         PLANCIA_CARICA: T + '/carica.txt',
         APPIMAGE: T + '/Plancia.AppImage',
+        SSH_AUTH_SOCK: T + '/agente',
         PLANCIA_UPDATE: JSON.stringify({
           base: 'http://localhost:22950',
           kind: 'appimage',
@@ -757,6 +760,293 @@ const OVPN = process.env.OPENVPN
       await val('ai', a, false)
       await m.c.close()
       ok('MCP spento di nuovo: il vecchio gettone non vale più')
+    })
+    await part('certificati', async () => {
+      const valid = '-1m:+1h',
+        expired = '-2h:-1h',
+        sign = (ca, f, names, when, ...more) =>
+          execFileSync('ssh-keygen', [
+            ...['-q', '-s', `${T}/${ca}`, '-I', 'prova', '-n', names, '-V', when],
+            ...more,
+            `${T}/${f}.pub`,
+          ]),
+        log = p => (fs.existsSync(`${T}/log${p}`) ? fs.readFileSync(`${T}/log${p}`, 'utf8') : ''),
+        many = (p, what) => log(p).split(what).length - 1,
+        servers = {},
+        // Starts the server of a port, or starts it again with other lines.
+        server = async (p, more = '') => {
+          const n = many(p, 'Server listening')
+          servers[p]?.kill()
+          await sleep(300)
+          conf(p, `TrustedUserCAKeys ${T}/ca.pub\nLogLevel VERBOSE\n${more}`)
+          servers[p] = run('/usr/sbin/sshd', ['-D', '-E', `${T}/log${p}`, '-f', `${T}/sshd${p}`])
+          await until(() => many(p, 'Server listening') > n, 'server ' + p)
+        },
+        // Opens a session, says yes to everything and closes it: returns what Plancia asked ("!" = in red) and the
+        // error, or nothing if it went straight in.
+        says = async name => {
+          const n = (await tabs()).length,
+            // An earlier part may have left a tab with an error behind.
+            cards = await ev('() => document.querySelectorAll(".over-card").length')
+          let said = ''
+          await open(name)
+          for (;;) {
+            const [q, end] = await until(async () => {
+              const [q, red, error] = await ev(
+                'n => { const q = document.querySelector(".modal.ask"); return [q?.innerText, q?.classList.contains("danger"), [...document.querySelectorAll(".over-card")].slice(n).at(-1)?.innerText] }',
+                [cards],
+              )
+              if (q) return !said.endsWith(q) && [(red ? '!' : '') + q]
+              const l = await tabs()
+              return error ? [error, true] : l.length > n && /[$#>] ?$/.test(await text(l.at(-1))) && ['', true]
+            }, name)
+            said += q
+            if (end) break
+            await click('Mi fido, continua')
+          }
+          await click('Chiudi ' + name)
+          await until(async () => (await tabs()).length === n, 'scheda chiusa')
+          return said
+        }
+      for (const f of ['ca', 'hostca', 'utente', 'altra', 'host2'])
+        execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', `${T}/${f}`])
+      // The certificate next to the key comes along with it. The file is read again at every connection.
+      sign('ca', 'utente', me, expired)
+      await server(22975)
+      fs.writeFileSync(
+        T + '/c.mxtsessions',
+        `[Bookmarks]\r\nSubRep=\r\nImgNum=42\r\nFirmata=#109#0%127.0.0.1%22975%${me}%%-1%-1%%%%%0%0%0%${T}/utente%%-1#x\r\n`,
+      )
+      await val('testImport', T + '/c.mxtsessions')
+      const { keyId } = (await val('state')).sessions.find(s => s.name === 'Firmata')
+      assert.match(await says('Firmata'), /^Prima connessione[^]*Accesso rifiutato[^]*"utente" è scaduto il/)
+      sign('ca', 'utente', 'qualcunaltro', valid)
+      assert.match(await says('Firmata'), /^Accesso rifiutato[^]*vale per: qualcunaltro/)
+      sign('ca', 'utente', me, valid)
+      assert.equal(await says('Firmata'), '')
+      ok('certificato della chiave: scaduto o di un altro lo dice, rinnovato vale senza riavviare')
+
+      const agent = { ...process.env, SSH_AUTH_SOCK: T + '/agente' }
+      run('ssh-agent', ['-D', '-a', agent.SSH_AUTH_SOCK])
+      await until(() => fs.existsSync(agent.SSH_AUTH_SOCK), 'agente')
+      for (const f of ['altra', 'host2', 'utente']) execFileSync('ssh-add', ['-q', `${T}/${f}`], { env: agent })
+      await server(22976, 'MaxAuthTries 2\n')
+      await add({ name: 'Agente', port: 22976, auth: 'agent' })
+      assert.match(await says('Agente'), /^Prima connessione[^]*continua$/)
+      ok('agente: i certificati prima delle chiavi, che esaurirebbero i tentativi')
+
+      // The servers' certificates. Without a CA nothing changes: one connection and the usual key.
+      const cert = `HostCertificate ${T}/host-cert.pub\n`,
+        calls = async (p, f) => {
+          const n = many(p, 'Connection from')
+          await f()
+          return many(p, 'Connection from') - n
+        }
+      sign('hostca', 'host', '127.0.0.1', expired, '-h')
+      await server(22975, cert)
+      assert.equal(await calls(22975, async () => assert.equal(await says('Firmata'), '')), 1)
+      const trustCa = async o => {
+          const l = { name: 'CA', publicKey: fs.readFileSync(T + '/hostca.pub', 'utf8'), hosts: '127.*', ...o },
+            saved = val('hostCaSave', l)
+          await click('Mi fido')
+          return saved
+        },
+        ca = await trustCa()
+      // Not valid, but the key is the one already accepted: once more without certificates, and no question.
+      assert.equal(await calls(22975, async () => assert.equal(await says('Firmata'), '')), 2)
+      await add({ name: 'Coperto', port: 22977, keyId })
+      await server(22977, cert)
+      assert.match(await says('Coperto'), /^!Prima connessione[^]*non vale: [^]*è scaduto il/)
+      // Signed without -h: russh doesn't even show it to Plancia.
+      sign('hostca', 'host', '127.0.0.1', valid)
+      await server(22975, cert)
+      assert.equal(await calls(22975, async () => assert.equal(await says('Firmata'), '')), 2)
+      ok('certificato del server non valido: avviso in rosso, ma non per una chiave già accettata')
+      sign('hostca', 'host', '127.0.0.1', valid, '-h')
+      await add({ name: 'Garantito', port: 22978, keyId })
+      await server(22978, cert)
+      assert.equal(await says('Garantito'), '')
+      await server(22978)
+      assert.match(await says('Garantito'), /^!Prima connessione[^]*non ne ha mandato nessuno[^]*Le altre volte/)
+      ok('garantito dalla CA: nessuna domanda; se poi il certificato manca, avviso in rosso')
+      sign('hostca', 'host2', '127.0.0.1', valid, '-h')
+      const only2 = `HostKey ${T}/host2\nHostKeyAlgorithms ssh-ed25519-cert-v01@openssh.com\nHostCertificate ${T}/host2-cert.pub\n`
+      await server(22975, only2)
+      assert.match(await says('Firmata'), /^!La CA "CA" garantisce per/)
+      assert.equal(await says('Firmata'), '')
+      // The key whose place the CA took no longer opens the door by itself: someone may have stolen it.
+      await server(22975)
+      assert.match(await says('Firmata'), /^!Prima connessione[^]*Le altre volte/)
+      await server(22975, only2)
+      assert.match(await says('Firmata'), /^!La CA "CA" garantisce per/)
+      // The plain key of this one was confirmed by hand after the certificate: that counts too.
+      await server(22978, only2)
+      assert.match(await says('Garantito'), /^!La CA "CA" garantisce per/)
+
+      // Once the CA counts, a new key needs no question. The earlier one goes all the same, even if it was accepted by hand.
+      await add({ name: 'Ruotato', port: 22979, keyId })
+      await server(22979)
+      assert.match(await says('Ruotato'), /^!Prima connessione/)
+      await server(22979, cert)
+      assert.equal(await says('Ruotato'), '')
+      await server(22979, only2)
+      assert.equal(await says('Ruotato'), '')
+      await server(22979)
+      assert.match(await says('Ruotato'), /^!Prima connessione[^]*Le altre volte/)
+      ok('chiave rinnovata con la CA: quella vecchia non vale più')
+
+      // Only for a group: it follows a new name, but not into another group. What stays behind no longer counts.
+      const folder = async () => (await val('state')).hostCas[0].folder
+      for (const g of ['Uno', 'Altro']) await val('groupSave', '', g)
+      await trustCa({ id: ca, folder: 'Uno' })
+      await val('groupSave', 'Uno', 'Due')
+      assert.equal(await folder(), 'Due')
+      await val('groupSave', 'Due', 'Altro')
+      assert.equal(await folder(), 'Due')
+      await val('groupSave', '', 'Due')
+      const gone = val('groupDelete', 'Due')
+      await click('Elimina')
+      await gone
+      assert.equal(await folder(), 'Due')
+      ok('la CA di un gruppo lo segue se cambia nome, ma non finisce mai in un gruppo più grande')
+      // The same address in another group: a valid certificate doesn't say which of the two answers.
+      await trustCa({ id: ca, folder: 'Altro' })
+      await add({ name: 'Omonimo', folder: 'Altro', port: 22977, keyId })
+      sign('hostca', 'host', '127.0.0.1', valid, '-h')
+      await server(22977, cert)
+      assert.match(
+        await says('Omonimo'),
+        /^!ATTENZIONE: sta rispondendo[^]*"Coperto"|^!Prima[^]*sta rispondendo[^]*"Coperto"/,
+      )
+      assert.equal(await says('Omonimo'), '')
+      ok('certificato valido, ma del server salvato altrove: avviso in rosso')
+      await val('hostCaDelete', ca)
+      assert.match(await says('Firmata'), /aggiungi la sua CA/)
+      ok('chiave già accettata ma diversa: la CA la sostituisce solo dopo averlo chiesto')
+    })
+    await part('step-ca', async () => {
+      if (!STEPCA) return console.log('  --  step-ca saltata (manca STEPCA=cartella con step e step-ca)')
+      const home = T + '/stepca',
+        env = { ...process.env, STEPPATH: home },
+        step = (...a) => execFileSync(STEPCA + '/step', a, { env, stdio: ['ignore', 'pipe', 'ignore'] }).toString(),
+        pw = f => ['--password-file', `${T}/${f}`],
+        log = p => (fs.existsSync(`${T}/log${p}`) ? fs.readFileSync(`${T}/log${p}`, 'utf8') : '')
+      fs.writeFileSync(T + '/ca-pw', 'della-ca')
+      fs.writeFileSync(T + '/prov-pw', 'del-provisioner')
+      // As many set it up: whoever asks, the certificate is only for this principal.
+      fs.writeFileSync(
+        T + '/fisso.tpl',
+        '{"type":"user","keyId":{{ toJson .KeyID }},"principals":["solo-questo"],"extensions":{"permit-pty":""}}',
+      )
+      step(
+        ...['ca', 'init', '--name', 'Prova', '--dns', '127.0.0.1', '--address', '127.0.0.1:22990', '--ssh'],
+        ...['--provisioner', 'primo', '--deployment-type', 'standalone', ...pw('ca-pw')],
+        ...['--provisioner-password-file', T + '/prov-pw'],
+      )
+      step(
+        ...['ca', 'provisioner', 'add', 'fisso', '--type', 'JWK', '--create', '--ssh', ...pw('prov-pw')],
+        ...['--ssh-template', T + '/fisso.tpl', '--ssh-user-default-dur', '30m'],
+      )
+      run(STEPCA + '/step-ca', [...pw('ca-pw'), home + '/config/ca.json'], { env })
+      const ca = {
+          url: 'https://127.0.0.1:22990',
+          fingerprint: step('certificate', 'fingerprint', home + '/certs/root_ca.crt'),
+        },
+        list = await until(() => val('stepCaList', ca), 'step-ca')
+      assert.deepEqual(
+        list.map(p => p.name),
+        ['primo', 'fisso'],
+      )
+      assert.match(await err('stepCaList', { ...ca, fingerprint: '0'.repeat(64) }), /non è la CA con questa impronta/)
+      const keyId = await val('stepCaSave', { ...ca, provisioner: 'fisso', name: '' })
+      for (const [p, who] of [
+        [22991, 'solo-questo'],
+        [22992, 'qualcunaltro'],
+      ]) {
+        fs.writeFileSync(`${T}/chi${p}`, who)
+        conf(p, `TrustedUserCAKeys ${home}/certs/ssh_user_ca_key.pub\nAuthorizedPrincipalsFile ${T}/chi${p}\n`)
+        // For sshd the first value wins. It takes a password too: after a certificate that isn't wanted nobody must be
+        // asked for one.
+        const f = `${T}/sshd${p}`
+        fs.writeFileSync(f, 'PasswordAuthentication yes\nLogLevel VERBOSE\n' + fs.readFileSync(f, 'utf8'))
+        run('/usr/sbin/sshd', ['-D', '-E', `${T}/log${p}`, '-f', f])
+        await until(() => log(p).includes('Server listening'), 'server ' + p)
+        await add({ name: 'step ' + who, port: p, keyId })
+      }
+      // Opens a session and closes it: the questions about the certificate, and the error if there is one.
+      const says = async (name, answers = []) => {
+        const n = (await tabs()).length,
+          cards = await ev('() => document.querySelectorAll(".over-card").length'),
+          said = []
+        await open(name)
+        for (;;) {
+          const [q, end] = await until(async () => {
+            const [q, error] = await ev(
+              'n => [document.querySelector(".modal.ask")?.innerText, [...document.querySelectorAll(".over-card")].slice(n).at(-1)?.innerText]',
+              [cards],
+            )
+            if (q) return q !== said.at(-1) && [q]
+            const l = await tabs()
+            return error ? [error, true] : l.length > n && /[$#>] ?$/.test(await text(l.at(-1))) && ['', true]
+          }, name)
+          said.push(q)
+          if (end) break
+          if (q.startsWith('Prima connessione')) await click('Mi fido, continua')
+          else {
+            assert(answers.length, q)
+            await fill('Password', answers.shift())
+            await click('Continua')
+          }
+        }
+        await click('Chiudi ' + name)
+        await until(async () => (await tabs()).length === n, 'scheda chiusa')
+        return said.filter(q => !q.startsWith('Prima connessione'))
+      }
+      const asks = /^Password del provisioner fisso[^]*Sessione: step solo-questo[^]*CA: 127\.0\.0\.1:22990/,
+        good = 'del-provisioner'
+      let l = await says('step solo-questo', ['sbagliata', good])
+      assert.equal(l.length, 3)
+      assert.match(l[0], asks)
+      assert.match(l[1], /Password sbagliata/)
+      assert.match(log(22991), /Accepted publickey[^\n]*ED25519-CERT/)
+      assert.deepEqual(await says('step solo-questo'), [''])
+      ok('step-ca: la password si chiede una volta, poi entra con il certificato')
+      l = await says('step qualcunaltro')
+      assert.equal(l.length, 1)
+      assert.match(l[0], /^Accesso rifiutato[^]*vale per: solo-questo/)
+      assert.match(log(22992), /Failed publickey[^\n]*ED25519-CERT/)
+      assert.doesNotMatch(log(22992), /Failed password|ED25519 SHA256/)
+      ok('certificato non accettato: niente password e niente chiave semplice')
+      await val('lock')
+      await val('unlock', 'password-di-prova')
+      // Without a server there is no question: a tunnel must be able to go on trying by itself.
+      await add({ name: 'step spento', port: 22993, keyId })
+      l = await says('step spento')
+      assert.equal(l.length, 1)
+      assert.match(l[0], /rifiuta la connessione/)
+      ok('server spento: nessuna domanda sul certificato')
+      assert.match((await says('step solo-questo', [good]))[0], asks)
+      ok('bloccata, Plancia dimentica la chiave del provisioner')
+      // Saved in the vault: no more questions, not even after a lock, and the interface doesn't see it.
+      const keep = async password => {
+        await val('stepCaSave', { ...ca, id: keyId, provisioner: 'fisso', name: '', password })
+        await val('lock')
+        await val('unlock', 'password-di-prova')
+      }
+      await keep(good)
+      assert.deepEqual(await says('step solo-questo'), [''])
+      await keep()
+      assert.deepEqual(await says('step solo-questo'), [''])
+      const state = await val('state')
+      assert.equal(state.keys.find(k => k.id === keyId).hasPassword, true)
+      assert(!JSON.stringify(state).includes(good))
+      await keep('vecchia')
+      assert.match((await says('step solo-questo', [good]))[0], /La password salvata non va più bene/)
+      await keep('')
+      l = await says('step solo-questo', [good])
+      assert.match(l[0], asks)
+      assert.doesNotMatch(l[0], /salvata/)
+      ok('password del provisioner salvata: nessuna domanda; se non vale più lo dice')
     })
     await part('x11', async () => {
       fs.writeFileSync(

@@ -3,6 +3,7 @@
 mod ai;
 mod app;
 mod audit;
+mod cert;
 mod clip;
 mod commands;
 mod desk;
@@ -25,6 +26,7 @@ mod peer;
 mod rdp;
 mod s3;
 mod ssh;
+mod stepca;
 mod term;
 mod trace;
 mod tunnels;

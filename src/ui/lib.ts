@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import type {
   AuditRow,
+  HostCa,
   MultiResult,
   Proposal,
   PublicKey,
@@ -30,6 +31,7 @@ export interface AppState {
   version: string
   sessions: PublicSession[]
   keys: PublicKey[]
+  hostCas: HostCa[]
   tunnels: PublicTunnel[]
   snippets: Snippet[]
   x11: boolean
@@ -132,6 +134,7 @@ export const ui = {
     | { type: 'palette' }
     | { type: 'tunnels' }
     | { type: 'vpn' }
+    | { type: 'hostca' }
     | { type: 'snippets'; tabId?: string }
     | { type: 'multi'; command?: string }
     | { type: 'file'; tabId: string; path: string; text: string; mtime: number },

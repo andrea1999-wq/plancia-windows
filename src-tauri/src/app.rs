@@ -8,6 +8,7 @@ use crate::{
     i18n,
     rdp::Bridge,
     ssh::s,
+    stepca,
     store::{Store, write_atomic},
     term::Tab,
     tr,
@@ -58,6 +59,7 @@ pub struct App {
     pub desks: Desks,
     pub updater: Updater,
     pub hello: Hello,
+    pub stepca: stepca::Certs,
     soon: AtomicBool,
 }
 
@@ -83,6 +85,7 @@ pub fn defaults() -> Map<String, Value> {
         "pqc": false,
         "mcp": false,
         "desks": {},
+        "certFiles": {},
     })
     .as_object()
     .unwrap()
@@ -131,6 +134,7 @@ impl App {
             drops: Default::default(),
             desks: Default::default(),
             updater: Default::default(),
+            stepca: Default::default(),
             soon: false.into(),
         };
         a.apply_lang();
@@ -233,7 +237,14 @@ impl App {
             "autostart": autostart,
             "quiet": crate::quiet(),
             "sessions": sessions,
-            "keys": l("key").iter().map(|k| json!({ "id": k["id"], "name": k["name"] })).collect::<Vec<_>>(),
+            "keys": l("key")
+                .iter()
+                .map(|k| {
+                    let (c, p) = (k["certificate"].is_string(), k["password"].is_string());
+                    json!({ "id": k["id"], "name": k["name"], "certificate": c, "stepCa": k["stepCa"], "hasPassword": p })
+                })
+                .collect::<Vec<_>>(),
+            "hostCas": l("hostca"),
             "tunnels": l("tunnel")
                 .into_iter()
                 .map(|mut t| {
@@ -286,6 +297,7 @@ impl App {
     pub fn lock(&self) {
         if self.store.status() == "aperto" {
             self.store.lock();
+            self.stepca.clear();
             self.drops.clear();
             self.drop_asks(None);
             self.all("ask-clear", Value::Null);

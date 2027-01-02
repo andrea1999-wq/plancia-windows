@@ -153,6 +153,44 @@ module.exports = async ({ val, add, open, has, click, last, ready, tabs, conf, e
   shot('v-rete-sbagliata')
   await click('Annulla')
   ok('stesso indirizzo senza VPN: avviso con il nome del cliente che risponde')
+  // Known only through a CA: the VPN stays off if a valid certificate has been seen before and is there again.
+  const sign = when =>
+      execFileSync('ssh-keygen', [
+        ...['-q', '-s', `${T}/vpnca`, '-I', 'prova', '-h', '-n', '127.0.0.1', '-V', when],
+        `${T}/host.pub`,
+      ]),
+    restart = async (when, old) => {
+      sign(when)
+      old?.kill()
+      await sleep(500)
+      const k = conf(22970, `HostCertificate ${T}/host-cert.pub\n`)()
+      await sleep(500)
+      return k
+    },
+    through = async () => {
+      await open('Firmato')
+      await until(async () => (await live(id)).state === 'accesa', 'VPN per il server con certificato')
+      await until(async () => (await live(id)).state === 'spenta', 'spenta', 90000)
+    }
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', T + '/vpnca'])
+  const signed = await restart('-1m:+1h'),
+    ca = val('hostCaSave', { name: 'CA', publicKey: fs.readFileSync(T + '/vpnca.pub', 'utf8'), hosts: '127.*' })
+  await click('Mi fido')
+  await ca
+  const firm = await add({ name: 'Firmato', port: 22970, keyId, vpnId: id })
+  await through()
+  await add({ id: firm, name: 'Firmato', port: 22970, keyId })
+  h = await enter('Firmato')
+  await ready(h)
+  await val('close', h)
+  await add({ id: firm, name: 'Firmato', port: 22970, keyId, vpnId: id })
+  h = await enter('Firmato')
+  await ready(h)
+  assert.equal((await live(id)).state, 'spenta')
+  await val('close', h)
+  await restart('-2h:-1h', signed)
+  await through()
+  ok('server conosciuto da una CA: VPN spenta solo se ne ha già mostrato il certificato ed è valido')
   if (process.env.RDP !== '0') {
     const sid = async n => (await val('state')).sessions.find(s => s.name === n).id,
       quit = async i => {

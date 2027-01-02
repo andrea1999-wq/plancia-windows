@@ -270,6 +270,17 @@ export function Settings() {
           }
         >{tr`Importa chiave`}</button>
       </div>
+      <div class="set">
+        <div>
+          <b>{tr`CA dei server`}</b>
+          <p>
+            {app!.hostCas.length
+              ? app!.hostCas.map(c => c.name).join(', ')
+              : tr`Nessuna CA salvata: Plancia chiede conferma per ogni server`}
+          </p>
+        </div>
+        <button class="btn" onClick={() => set({ modal: { type: 'hostca' } })}>{tr`Gestisci`}</button>
+      </div>
       <h3>{tr`AI`}</h3>
       <div class="set">
         <div>

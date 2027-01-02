@@ -16,6 +16,7 @@ import { DeskView, DeskWindow } from './desk'
 import { AskDialog, FileEditor } from './dialogs'
 import { Files } from './files'
 import { Gate } from './gate'
+import { HostCaView } from './hostca'
 import { Icon, Logo } from './icons'
 import { AuditView, InfoView, LogButton } from './info'
 import { kindOf, target } from './kinds'
@@ -629,6 +630,7 @@ function App() {
         {isOpen && u.modal?.type === 'audit' && <AuditView />}
         {isOpen && u.modal?.type === 'tunnels' && <Tunnels />}
         {isOpen && u.modal?.type === 'vpn' && <VpnView />}
+        {isOpen && u.modal?.type === 'hostca' && <HostCaView />}
         {isOpen && u.modal?.type === 'snippets' && <Snippets tabId={u.modal.tabId} />}
         {isOpen && u.modal?.type === 'multi' && <Multi command={u.modal.command} />}
         {isOpen && u.modal?.type === 'palette' && <Palette />}

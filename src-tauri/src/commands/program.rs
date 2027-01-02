@@ -79,9 +79,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
             let d = defaults();
             app.set(|o| {
                 for (k, x) in call.value(0).as_object().into_iter().flatten() {
-                    if k != "syncFile"
-                        && k != "desks"
-                        && k != "mcp"
+                    if !["syncFile", "desks", "certFiles", "mcp"].contains(&&**k)
                         && d.get(k).is_some_and(|y| std::mem::discriminant(y) == std::mem::discriminant(x))
                     {
                         o.insert(k.clone(), x.clone());
