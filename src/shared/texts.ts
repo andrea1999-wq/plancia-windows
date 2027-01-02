@@ -2534,6 +2534,20 @@ export const TEXTS: Record<string, [string, string]> = {
       'The file on the drive and the copy on this phone stay. To get it back, add a vault with the same name, then connect the drive again.',
       'Die Datei im Cloudspeicher und die Kopie auf diesem Telefon bleiben. Um ihn zurückzuholen, füge einen Tresor mit demselben Namen hinzu und verbinde den Cloudspeicher neu.',
     ],
+  "Un archivio con questo nome è stato tolto dall'elenco. Puoi riprenderlo con la password che aveva, poi ricolleghi il suo file. Per un altro archivio scegli un altro nome.":
+    [
+      'A vault with this name was removed from the list. You can bring it back with the password it had, then connect its file again. For a different vault choose another name.',
+      'Ein Tresor mit diesem Namen wurde aus der Liste genommen. Du kannst ihn mit seinem damaligen Passwort zurückholen und danach seine Datei neu wählen. Für einen anderen Tresor nimm einen anderen Namen.',
+    ],
+  Riprendi: ['Bring back', 'Zurückholen'],
+  "Il primo archivio resta sempre nell'elenco: lo usano anche le versioni precedenti di Plancia.": [
+    'The first vault always stays on the list: earlier versions of Plancia use it too.',
+    'Der erste Tresor bleibt immer in der Liste: Auch ältere Versionen von Plancia benutzen ihn.',
+  ],
+  "Per toglierlo dall'elenco apri prima un altro archivio.": [
+    'To remove it from the list, open another vault first.',
+    'Um ihn aus der Liste zu nehmen, öffne zuerst einen anderen Tresor.',
+  ],
   'Nessun file scelto sul drive.': ['No file chosen on the drive.', 'Keine Datei im Cloudspeicher gewählt.'],
   'Apri da {0}: {1}': ['Open from {0}: {1}', 'Aus {0} öffnen: {1}'],
   "Questo archivio è già aperto in un'altra Plancia": [

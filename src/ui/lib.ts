@@ -234,8 +234,11 @@ export function patchTab(id: string, p: Partial<TabUi>) {
   set({ tabs: ui.tabs.map(t => (t.id === id ? { ...t, ...p } : t)) })
 }
 
-/** Lock asked for by hand: whoever asked for it doesn't want to be offered the unlock straight away. */
-export const lock = { hand: false, first: true }
+/**
+ * `hand`: lock asked for by hand, whoever asked for it doesn't want to be offered the unlock straight away. `half`: the
+ * password is being typed, and the rest of it must not end up elsewhere if something else unlocks.
+ */
+export const lock = { hand: false, first: true, half: false }
 export const lockNow = () => {
   lock.hand = true
   void call('lock').catch(() => {})

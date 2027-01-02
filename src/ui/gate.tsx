@@ -41,7 +41,8 @@ export function Gate() {
   // As soon as the window is in front the password can already be typed.
   useEffect(() => {
     const f = () => {
-      if (!document.activeElement || document.activeElement === document.body) first.current?.focus()
+      const e = document.activeElement
+      if (!e || e === document.body || e.closest('[inert]')) first.current?.focus()
     }
     f()
     window.addEventListener('focus', f)
@@ -84,6 +85,7 @@ export function Gate() {
     setErr('')
     if (creating && a !== b) return setErr(tr`Le due password non coincidono`)
     setBusy(true)
+    lock.half = false
     try {
       await call(!fresh ? 'unlock' : mode === 'crea' ? 'create' : 'adopt', a, file)
     } catch (x: any) {
@@ -117,7 +119,10 @@ export function Gate() {
           placeholder={tr`Password principale`}
           aria-label={tr`Password principale`}
           value={a}
-          onInput={e => setA(e.currentTarget.value)}
+          onInput={e => {
+            setA(e.currentTarget.value)
+            lock.half = !!e.currentTarget.value
+          }}
         />
         {creating && (
           <input

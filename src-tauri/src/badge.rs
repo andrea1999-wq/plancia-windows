@@ -33,11 +33,11 @@ fn named(color: Option<&str>) -> Option<[u8; 3]> {
     color.and_then(|c| COLORS.iter().find(|x| x.0 == c)).map(|x| x.1)
 }
 /// The taskbar of Windows takes its picture from the program, and has a place of its own for this. It puts the windows
-/// of all vaults behind one picture, where the last mark that was set wins: to be called for the window that comes to
-/// the front too.
+/// of all vaults behind one picture, where the last mark that was set wins: only for the window in front. Without any
+/// mark the one of another window would come back, so a vault without a colour has a grey one.
 #[cfg(windows)]
 pub fn taskbar(w: &WebviewWindow, color: Option<&str>) {
-    let mark = named(color).map(|c| {
+    let mark = color.map(|c| named(Some(c)).unwrap_or([0x8d, 0x96, 0xaa])).map(|c| {
         let mut p = vec![0; 32 * 32 * 4];
         disc(&mut p, 32, 0.5, 0.48, c);
         Image::new_owned(p, 32, 32)
@@ -49,10 +49,7 @@ pub fn show(w: &WebviewWindow, color: Option<&str>) {
     use tauri::Manager;
     let Some(icon) = w.app_handle().default_window_icon().cloned() else { return };
     #[cfg(windows)]
-    {
-        taskbar(w, color);
-        plain(w)
-    }
+    plain(w);
     let icon = match named(color) {
         Some(c) if icon.width() == icon.height() => {
             let mut p = icon.rgba().to_vec();

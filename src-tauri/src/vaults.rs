@@ -326,14 +326,18 @@ pub fn title(app: &App) -> String {
         _ => "Plancia".into(),
     }
 }
+/// None = there is only one vault; empty = it has no colour.
 fn color(app: &App) -> Option<String> {
     let l = list(app);
-    let me = l.iter().find(|v| v["me"] == true).filter(|_| l.len() > 1);
-    me.and_then(|v| v["color"].as_str()).map(String::from)
+    let me = l.iter().find(|v| v["me"] == true).filter(|_| l.len() > 1)?;
+    Some(me["color"].as_str().unwrap_or("").into())
 }
-/// The colour on the window's icon, for the taskbar.
+/// The colour on the window's icon, and in the taskbar if no other vault's window is in front.
 pub fn mark(app: &App, w: &tauri::WebviewWindow) {
-    badge::show(w, color(app).as_deref())
+    badge::show(w, color(app).as_deref());
+    if w.is_focused().unwrap_or(false) || !list(app).iter().any(|v| v["open"] == true && v["me"] != true) {
+        ahead(app, w)
+    }
 }
 /// This window has come to the front.
 pub fn ahead(_app: &App, _w: &tauri::WebviewWindow) {

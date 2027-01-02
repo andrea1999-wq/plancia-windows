@@ -27,6 +27,7 @@ import {
   closeTab,
   fullTab,
   getState,
+  lock,
   lockNow,
   moveTab,
   on,
@@ -244,7 +245,7 @@ function TabBody({ t }: { t: TabUi }) {
           key={t.run}
           id={t.id}
           visible={visible && t.state !== 'chiusa'}
-          focused={focus === t.group && app!.status === 'aperto'}
+          focused={focus === t.group}
           start={start}
           theme={app!.settings.theme}
           fontSize={app!.settings.fontSize}
@@ -495,12 +496,20 @@ function App() {
   useEffect(() => {
     if (app) document.documentElement.dataset.theme = app.settings.theme
   }, [app?.settings.theme])
-  // Before the lock screen takes the keyboard, otherwise it would lose it here.
+  // Before the lock screen takes the keyboard, otherwise it would lose it here. Whoever unlocks goes on where they
+  // were: in a server's terminal, or next to it with the AI.
+  const kept = useRef<HTMLElement | null>(null)
   useLayoutEffect(() => {
-    if (app?.status !== 'aperto') {
-      ;(document.activeElement as HTMLElement)?.blur()
-      if (ui.full) fullTab(null)
-    }
+    if (app?.status === 'aperto') return
+    kept.current = document.activeElement as HTMLElement | null
+    kept.current?.blur()
+    if (ui.full) fullTab(null)
+  }, [app?.status])
+  useEffect(() => {
+    if (app?.status !== 'aperto') return
+    const free = !document.activeElement || document.activeElement === document.body
+    if (free && !lock.half && kept.current?.isConnected) kept.current.focus()
+    lock.half = false
   }, [app?.status])
   const vaultHue = useVaultHue()
   if (!app) return null
@@ -584,7 +593,8 @@ function App() {
               <button class="ib" title={tr`Impostazioni`} onClick={() => set({ modal: { type: 'settings' } })}>
                 <Icon n="gear" />
               </button>
-              <button class="ib" title={tr`Blocca`} onClick={lockNow}>
+              {/* The keyboard stays where it is, and is there again after unlocking. */}
+              <button class="ib" title={tr`Blocca`} onMouseDown={e => e.preventDefault()} onClick={lockNow}>
                 <Icon n="lock" />
               </button>
             </>

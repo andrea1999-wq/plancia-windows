@@ -219,13 +219,18 @@ async fn stay(f: String, refused: bool) -> Result<(), String> {
     Ok(())
 }
 async fn sync_to(f: String) -> Result<(), String> {
+    // A double click: the first one is already at it, and may be asking.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let Ok(_one) = ONE.try_lock() else { return Ok(()) };
     let g = f.clone();
     heavy(move || vaults::claim(app(), &g)).await?;
     connect(f.clone()).await;
     let state = || app().store.sync_state()["state"].clone();
     let place = PathBuf::from(&f).parent().unwrap_or(Path::new("")).display().to_string();
     // A drive may put yet another one there while the user is thinking: then it is asked again.
-    while state() == "estraneo" {
+    while state() == "estraneo"
+        && let Some(who) = app().store.stranger()
+    {
         let what = tr!(
             "In questo file c'è un archivio che non ha niente in comune con quello aperto: sembra un altro. Se unisci, i contenuti si mescolano qui e nel file."
         );
@@ -236,8 +241,12 @@ async fn sync_to(f: String) -> Result<(), String> {
         if says != Some(true) || app().store.status() != "aperto" {
             return stay(f, says == Some(false)).await;
         }
-        app().store.welcome();
+        app().store.welcome(who);
         heavy(|| app().store.sync()).await;
+        // Locked just now: the yes still holds, and the next sync after unlocking carries it out.
+        if app().store.status() != "aperto" {
+            break;
+        }
     }
     // Nobody has looked into the file yet, because Plancia was locked at this very moment.
     if state() == "off" && !f.is_empty() {

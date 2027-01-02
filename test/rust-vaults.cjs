@@ -245,7 +245,7 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
       shared = path.join(path.dirname(own), '.archivio.plancia.4242.tmp'),
       writing = path.join(path.dirname(own), '.archivio.plancia.77.tmp')
     for (const f of [local, shared, writing]) fs.writeFileSync(f, 'x')
-    fs.utimesSync(shared, new Date(Date.now() - 2 * 3600e3), new Date(Date.now() - 2 * 3600e3))
+    fs.utimesSync(shared, new Date(Date.now() - 25 * 3600e3), new Date(Date.now() - 25 * 3600e3))
     C = await pc('altro-pc')
     await until(() => C.has('Plancia è bloccata'), "di nuovo l'altro PC")
     assert(!fs.existsSync(local))
@@ -267,7 +267,10 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
   // Empty as it is, it would become the other one. Plancia ends while it asks: that is no yes.
   await connect(C, usual)
   await until(() => C.has('Unire con questo file?'), 'domanda')
-  // Nor is it one if it is locked: nobody has said anything about this place.
+  // A double click is one: the second neither takes the question away nor asks again.
+  await C.val('syncDrive', usual)
+  assert.equal(await C.ev('() => document.querySelectorAll(".modal").length'), 1)
+  // Nor is it an answer if it is locked: nobody has said anything about this place.
   await C.val('lock')
   await until(async () => !(await state(C)).settings.syncNext, 'domanda ritirata')
   await C.val('unlock', PW)

@@ -23,7 +23,45 @@ export function useVaultHue() {
   return v && tinted(hue(v))
 }
 
-const openVault = (v: VaultEntry) => attempt(() => call('vaultOpen', v.id))
+/**
+ * Until the other window is in front, what is typed may already be meant for it, its password above all: here it would
+ * end up in a server's terminal. Returns how to end it.
+ */
+function silence() {
+  const kinds = ['keydown', 'keypress', 'beforeinput', 'paste'],
+    stop = (e: Event) => {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    },
+    end = () => {
+      kinds.forEach(k => window.removeEventListener(k, stop, true))
+      window.removeEventListener('focus', here)
+      window.removeEventListener('blur', away)
+      window.removeEventListener('mousedown', end, true)
+    }
+  // On the way to the other window this one can get the keyboard back for a moment.
+  let timer = 0
+  const here = () => (timer = window.setTimeout(end, 250)),
+    away = () => clearTimeout(timer)
+  kinds.forEach(k => window.addEventListener(k, stop, true))
+  window.addEventListener('focus', here)
+  window.addEventListener('blur', away)
+  // Or the user goes on here.
+  window.addEventListener('mousedown', end, true)
+  return end
+}
+const openVault = (v: VaultEntry) =>
+  attempt(async () => {
+    const end = silence()
+    try {
+      await call('vaultOpen', v.id)
+      // If the system leaves it behind this window, the keys belong to this one again.
+      setTimeout(end, 5000)
+    } catch (e) {
+      end()
+      throw e
+    }
+  })
 
 /** A button that opens the list of the vaults. `children` is what is written on it. */
 function VaultMenu({ kind, title, children }: { kind: 'corner' | 'name'; title: string; children: ComponentChildren }) {
