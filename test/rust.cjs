@@ -141,6 +141,15 @@ const {
       x('key', 'Return')
       await until(async () => /som42 perché\n\d+ \d+/.test(await screen()), 'tastiera')
       ok('terminale locale, tastiera vera con accenti')
+      // Faster than any finger, as a program that types passwords does: every character is a key of its own.
+      const line = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(2)
+      for (let n = 0; n < 5; n++) {
+        await ev('t => { const e = Object.values(window.__terms).at(-1); for (const c of t) e.input(c) }', [
+          `echo ${n}${line}\r`,
+        ])
+        await until(async () => (await screen()).includes(`\n${n}${line}`), 'in ordine, riga ' + n, 5000)
+      }
+      ok('tasti in ordine anche se velocissimi')
       shot('03-terminale')
       x('type', 'seq 1 300000 | tail -c 1900000; echo FINE$((1+1))')
       x('key', 'Return')
