@@ -4,7 +4,7 @@ import { getLang, tr } from '../shared/i18n'
 import type { HostCa } from '../shared/types'
 import { Field, Modal } from './dialogs'
 import { Icon } from './icons'
-import { attempt, call, groupsOf, useUi } from './lib'
+import { attempt, call, groupsOf, set, useUi } from './lib'
 
 export function HostCaView() {
   const { app } = useUi(),
@@ -16,6 +16,7 @@ export function HostCaView() {
       title={tr`CA dei server`}
       icon="shield"
       wide
+      onClose={() => set({ modal: { type: 'settings', tab: 'security' } })}
       foot={
         <>
           <span class="grow" />

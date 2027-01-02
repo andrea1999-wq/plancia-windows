@@ -114,13 +114,28 @@ pub async fn run(call: &Call<'_>) -> Answer {
         "wslList" => json!(lines::distros().await),
         "copy" => {
             let text = call.text(0);
+            if text.len() >= 5 << 20 {
+                return Err(tr!("È troppo testo per gli appunti: il massimo è {0} MB", 5));
+            }
+            let text = text.to_string();
+            json!(heavy(move || clip::with(|c| c.set_text(text))).await.is_some())
+        }
+        // Linux has a second clipboard with what was marked last, for the middle button.
+        "marked" => {
+            let text = call.text(0).to_string();
             if text.len() < 5 << 20 {
-                let text = text.to_string();
-                heavy(move || clip::with(|c| c.set_text(text))).await;
+                heavy(move || clip::mark(text)).await
             }
             Value::Null
         }
-        "paste" => paste(call.flag(0)).await?,
+        // With a second value: what was marked last in this window, unless the system knows better.
+        "paste" => {
+            let text = match call.value(1).as_str().map(String::from) {
+                Some(here) => heavy(move || clip::marked().unwrap_or(here)).await,
+                None => heavy(|| clip::with(|c| c.get_text())).await.unwrap_or_default(),
+            };
+            paste(text, call.flag(0)).await?
+        }
         "openUrl" => {
             let url = call.text(0);
             if url.starts_with("https://") || url.starts_with("http://") {
@@ -184,10 +199,8 @@ fn multi(ids: &Value, command: &str, backup: bool, run: &str) -> R {
     Ok(json!(run))
 }
 
-async fn paste(bracketed: bool) -> R {
-    let t: String = heavy(|| clip::with(|c| c.get_text()))
-        .await
-        .unwrap_or_default()
+async fn paste(text: String, bracketed: bool) -> R {
+    let t: String = text
         .replace("\r\n", "\n")
         .replace('\r', "\n")
         .chars()

@@ -293,7 +293,7 @@ fn bad_host(h: &str) -> bool {
     h.is_empty() || h.contains(|c: char| c.is_whitespace() || c == '/')
 }
 
-fn tab(id: &str) -> Option<Arc<term::Tab>> {
+pub fn tab(id: &str) -> Option<Arc<term::Tab>> {
     app().tabs.lock().unwrap().get(id).cloned()
 }
 

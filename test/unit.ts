@@ -17,6 +17,8 @@ import * as S from '../src/shared/select'
 import { clear, renamed, shown } from '../src/shared/names'
 import { spawnSync } from 'node:child_process'
 
+/** Also of the files in the folders inside. */
+const names = (d: string) => fs.readdirSync(d, { recursive: true }) as string[]
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'plancia-t-'))
 const s = (id: string, name: string, updatedAt = 1): any => ({
   id,
@@ -130,7 +132,7 @@ test('comandi che mostrano segreti', () => {
 test('misure con unità', () => {
   // Preact 11 doesn't add "px" to numbers: without a unit the size isn't valid, and there is no error.
   for (const d of ['src/ui'])
-    for (const f of fs.readdirSync(d).filter(f => f.endsWith('.tsx')))
+    for (const f of names(d).filter(f => f.endsWith('.tsx')))
       for (const [x] of fs.readFileSync(`${d}/${f}`, 'utf8').matchAll(/style=\{\{[\s\S]*?\}\}/g))
         for (const [m] of x.matchAll(/\b(width|height|left|top|right|bottom): [^,}]*/g))
           assert(/['`]/.test(m), `${f}: ${m}`)
@@ -181,7 +183,7 @@ test('lingue: ogni testo ha inglese e tedesco', () => {
     return i
   }
   for (const d of ['src/ui', 'src/shared'])
-    for (const f of fs.readdirSync(d))
+    for (const f of names(d))
       if (/\.tsx?$/.test(f) && f !== 'i18n.ts' && f !== 'testi.ts') {
         const t = fs.readFileSync(`${d}/${f}`, 'utf8')
         for (const m of t.matchAll(/\btr`/g)) keys.add(read(t, m.index + 3)[0])
@@ -731,4 +733,20 @@ test('file trascinati: un file rifiutato non ferma gli altri, nemmeno con Planci
   assert.equal((await dropped(l, [], locked, 'bloccato')).outcome!.done, 2)
   // Not locked, the same answer means that the connection is gone.
   assert.equal((await dropped(l, [], locked)).outcome!.done, 0)
+})
+test('impostazioni: quelle per tutti gli archivi sono proprio quelle', () => {
+  const shared = JSON.parse(
+      /const SHARED: .*? = (\[.*?\]);/.exec(fs.readFileSync('src-tauri/src/vaults.rs', 'utf8'))![1],
+    ),
+    all: string[] = [],
+    own: string[] = []
+  for (const f of fs.readdirSync('src/ui/settings'))
+    for (const group of fs
+      .readFileSync('src/ui/settings/' + f, 'utf8')
+      .split('<Group')
+      .slice(1))
+      for (const [, k] of group.split('</Group>')[0].matchAll(/\bk="(\w+)"/g))
+        (/^[^>]*scope="all"/.test(group) ? all : own).push(k)
+  assert(own.length > 3)
+  assert.deepEqual(all.sort(), shared.sort())
 })

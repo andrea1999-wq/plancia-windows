@@ -74,7 +74,7 @@ fs.writeFileSync(T + '/hello', 'chiave')
   await until(
     () =>
       P.ev(
-        '() => [...document.querySelectorAll(".set")].find(d => d.innerText.includes("Avvia all\'accensione"))?.querySelector("button").innerText === "Spegni"',
+        '() => [...document.querySelectorAll(".set")].find(d => d.innerText.includes("Avvia all\'accensione"))?.querySelector("button").getAttribute("aria-checked") === "true"',
       ),
     'cambiato da fuori',
   )

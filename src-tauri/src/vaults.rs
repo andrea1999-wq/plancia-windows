@@ -21,7 +21,7 @@ use std::{
 use tauri::Manager;
 
 /// Settings that are the same in every vault.
-const SHARED: [&str; 3] = ["lang", "theme", "fontSize"];
+const SHARED: [&str; 4] = ["lang", "theme", "fontSize", "terminalKeys"];
 /// In each vault's own settings: what they were the last time all agreed.
 const COMMON: &str = "comuni";
 /// `plancia --vault <id>`. The first vault has no id of its own: from outside it is called `0`.
@@ -252,9 +252,7 @@ pub fn begin(app: &App) {
     // An earlier version, which doesn't know the list, may have changed what is in common: that is the newest.
     let set = app.settings();
     if let Some(was) = set[COMMON].as_object() {
-        let now = common(&set);
-        let keys: Vec<String> = now.iter().filter(|(k, v)| was.get(*k) != Some(v)).map(|(k, _)| k.clone()).collect();
-        share(app, &keys)
+        share(app, &changed(was, &common(&set)))
     }
     refresh(app);
 }
@@ -266,6 +264,10 @@ pub fn last(app: &App) {
             Ok(())
         });
     }
+}
+/// What an earlier version didn't know at all hasn't been changed there.
+fn changed(was: &Map<String, Value>, now: &Map<String, Value>) -> Vec<String> {
+    now.iter().filter(|(k, v)| was.get(*k).is_some_and(|w| w != *v)).map(|(k, _)| k.clone()).collect()
 }
 fn common(set: &Value) -> Map<String, Value> {
     SHARED.iter().map(|k| (k.to_string(), set[*k].clone())).collect()
@@ -501,8 +503,7 @@ pub fn add(app: &App, name: &str, color: &str, first: Option<(&str, &str)>) -> R
         let to = p.beside(&id);
         to.create().map_err(|e| e.to_string())?;
         // It starts with this PC's habits, not with what this vault allows.
-        let like: Map<_, _> =
-            ["lang", "theme", "fontSize", "shell"].iter().map(|k| (k.to_string(), set[*k].clone())).collect();
+        let like: Map<_, _> = SHARED.iter().chain(&["shell"]).map(|k| (k.to_string(), set[*k].clone())).collect();
         write_atomic(&to.settings(), &serde_json::to_string_pretty(&like).unwrap()).map_err(|e| e.to_string())?;
         b.vaults.push(Entry { color: color.into(), at: provisional(), ..entry(&id, name) });
         b.shared = common(&set);
@@ -1124,6 +1125,13 @@ mod tests {
         fs::write(d.join("plancia"), "").unwrap();
         assert_eq!((replaced(gone), replaced(d.join("x"))), (d.join("plancia"), d.join("x")));
         fs::remove_dir_all(d).unwrap()
+    }
+    #[test]
+    fn new_settings_are_no_change() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        let was = m(json!({ "lang": "it", "theme": "scuro" }));
+        let now = m(json!({ "lang": "it", "theme": "chiaro", "terminalKeys": "mobaxterm" }));
+        assert_eq!(changed(&was, &now), ["theme"])
     }
     #[test]
     fn taken_off() {

@@ -19,6 +19,7 @@ import { kindOf, target } from './kinds'
 import { folderColor } from '../shared/colors'
 import { getLang, setLang, tr } from '../shared/i18n'
 import { clear } from '../shared/names'
+import type { SettingsTab } from './settings'
 
 export interface AppState {
   status: 'nuovo' | 'bloccato' | 'aperto'
@@ -56,6 +57,8 @@ export interface AskQ {
   danger?: boolean
   fields?: { label: string; secret: boolean }[]
   ok: string
+  /** From one vault to another, to be shown with their colours. */ vaults?: { name: string; color: string }[]
+  /** A box to tick. */ check?: string
   /** A second way of doing it. */ other?: string
   /** Names that are already there. */ clash?: { at: string; list: Clash[] }
   /** The page itself is asking, and not the engine. */ reply?: (yes: boolean) => void
@@ -184,8 +187,8 @@ export const ui = {
     | null
     | { type: 'session'; session?: Partial<PublicSession> }
     | { type: 'group'; path: string; parent?: string }
-    /** `vaults`: to begin with that part. */
-    | { type: 'settings'; vaults?: boolean }
+    | { type: 'settings'; tab?: SettingsTab }
+    | { type: 'password' }
     | { type: 'info' }
     | { type: 'audit' }
     | { type: 'palette' }

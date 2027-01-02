@@ -1,9 +1,10 @@
 import { ComponentChildren, FunctionComponent } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { tintOf } from '../shared/colors'
 import { tr } from '../shared/i18n'
 import { clear, shown } from '../shared/names'
 import { Icon } from './icons'
-import { AskQ, call, type Report, set, ui } from './lib'
+import { AskQ, call, type Report, set, tinted, ui } from './lib'
 
 export const close = () => set({ modal: null })
 export interface OpenFile {
@@ -157,11 +158,15 @@ export const Field = ({
 
 export function AskDialog({ q }: { q: AskQ }) {
   const [v, setV] = useState((q.fields ?? []).map(() => '')),
+    [ticked, setTicked] = useState(false),
     box = useKeyboardBack<HTMLFormElement>(),
     guard = useUnasked(q.id, !!q.fields)
   // The first field, or the button that changes nothing. Otherwise the keys would go on to whatever is behind.
   // With two ways of doing it the question is not whether: there the usual one has the keyboard.
-  useLayoutEffect(() => box.current!.querySelector<HTMLElement>(q.other ? '.main' : 'input,button')!.focus(), [])
+  useLayoutEffect(
+    () => box.current!.querySelector<HTMLElement>(q.other ? '.main' : 'input:not([type=checkbox]),button')!.focus(),
+    [],
+  )
   // What is at stake is written large, if the text begins with it: a few short lines, for example how many files.
   const text = clear(q.text ?? ''),
     [stake, ...rest] = text.split('\n\n'),
@@ -188,7 +193,7 @@ export function AskDialog({ q }: { q: AskQ }) {
         {...guard}
         onSubmit={e => {
           e.preventDefault()
-          done(v)
+          done(q.check ? [ticked ? '1' : ''] : v)
         }}
         onKeyDown={e => {
           goRound(e, box.current!)
@@ -199,10 +204,23 @@ export function AskDialog({ q }: { q: AskQ }) {
         }}
       >
         <header>
-          <Icon n={q.danger ? 'warn' : q.fields ? 'key' : 'shield'} s={q.danger ? 22 : 18} />
+          <Icon n={q.danger ? 'warn' : q.fields ? 'key' : q.vaults ? 'copy' : 'shield'} s={q.danger ? 22 : 18} />
           <h2>{shown(q.title)}</h2>
         </header>
         <div class="body">
+          {q.vaults && (
+            <div class="from-to">
+              {q.vaults.map((v, i) => (
+                <>
+                  {i > 0 && <Icon n="right" s={18} />}
+                  <b>
+                    <i class="vault-spot" style={tinted(tintOf(v.color))} />
+                    {shown(v.name)}
+                  </b>
+                </>
+              ))}
+            </div>
+          )}
           {large && (
             <p class="pre stake" id="ask-stake">
               {stake}
@@ -226,6 +244,12 @@ export function AskDialog({ q }: { q: AskQ }) {
               />
             </Field>
           ))}
+          {q.check && (
+            <label class="check">
+              <input type="checkbox" checked={ticked} onChange={e => setTicked(e.currentTarget.checked)} />
+              {q.check}
+            </label>
+          )}
         </div>
         <footer>
           <button type="button" class="btn" onClick={() => done(null)}>{tr`Annulla`}</button>

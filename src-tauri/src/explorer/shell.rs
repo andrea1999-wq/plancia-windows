@@ -122,6 +122,18 @@ pub fn offer(held: Held) -> bool {
         done
     })
 }
+/// Something else has been copied since, also if it looks the same: another vault can have the same path, and there it is
+/// another file. Only if that is certain.
+pub fn taken() -> bool {
+    let (tx, rx) = channel();
+    let sent = on_main(move || {
+        // SAFETY: on the thread that has initialised OLE, with an object that is still ours.
+        let current =
+            |d: &IDataObject| unsafe { windows_sys::Win32::System::Ole::OleIsCurrentClipboard(d.as_raw()) == S_OK.0 };
+        let _ = tx.send(OURS.with_borrow(|ours| ours.as_ref().is_some_and(|o| !current(&o.1))));
+    });
+    sent && rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)
+}
 /// What was copied can't be pasted any more, or Plancia closes: only the text stays, if nothing else has been copied.
 pub fn withdraw() -> std::thread::JoinHandle<bool> {
     let number = LAST.load(SeqCst);

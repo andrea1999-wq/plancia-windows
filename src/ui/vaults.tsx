@@ -10,7 +10,7 @@ import { attempt, call, set, tinted, useUi } from './lib'
 import { Hues } from './session'
 
 const hue = (v: VaultEntry) => tintOf(v.color)
-const Spot = ({ v }: { v: VaultEntry }) => <i class="vault-spot" style={tinted(hue(v))} />
+export const Spot = ({ v }: { v: VaultEntry }) => <i class="vault-spot" style={tinted(hue(v))} />
 
 /** With one vault its name says nothing: it appears with the second. */
 export function useVault(): VaultEntry | undefined {
@@ -61,7 +61,7 @@ function silence() {
   return end
 }
 let silent = () => {}
-const openVault = (v: VaultEntry) =>
+export const openVault = (v: VaultEntry) =>
   attempt(async () => {
     silent()
     const end = (silent = silence())
@@ -149,7 +149,11 @@ function VaultMenu({ kind, title, children }: { kind: 'corner' | 'name'; title: 
           ))}
           {/* On the lock screen the settings are closed. */}
           {app!.status === 'aperto' && (
-            <button type="button" class="more" onClick={pick(() => set({ modal: { type: 'settings', vaults: true } }))}>
+            <button
+              type="button"
+              class="more"
+              onClick={pick(() => set({ modal: { type: 'settings', tab: 'vaults' } }))}
+            >
               <Icon n="gear" s={14} />
               <span>{tr`Gestisci gli archivi`}</span>
             </button>
@@ -203,60 +207,6 @@ export const vaultActions = (l: VaultEntry[]) =>
       },
     }))
 
-/** In the settings. */
-export function VaultSettings({ first }: { first?: boolean }) {
-  const { app } = useUi(),
-    l = app!.vaults,
-    title = useRef<HTMLHeadingElement>(null)
-  // Whoever comes from the list of the vaults doesn't have to look for them here.
-  useEffect(() => {
-    if (first) title.current?.scrollIntoView({ block: 'start' })
-  }, [])
-  return (
-    <>
-      <h3 ref={title}>{tr`Archivi`}</h3>
-      {l.length > 1 &&
-        l.map(v => (
-          <div class="set vault-row">
-            <div>
-              <b>
-                <Spot v={v} />
-                {v.name}
-              </b>
-              <p>{v.me ? tr`Questa finestra` : v.open ? tr`Aperto in un'altra finestra` : tr`Chiuso`}</p>
-            </div>
-            <div class="inline">
-              <button
-                class="btn"
-                aria-label={tr`Modifica` + ' ' + v.name}
-                onClick={() => set({ modal: { type: 'vault', vault: v } })}
-              >{tr`Modifica`}</button>
-              {!v.me && (
-                <button
-                  class="btn main"
-                  aria-label={(v.open ? tr`Mostra` : tr`Apri`) + ' ' + v.name}
-                  onClick={() => openVault(v)}
-                >
-                  {v.open ? tr`Mostra` : tr`Apri`}
-                </button>
-              )}
-            </div>
-          </div>
-        ))}
-      {l.length > 1 && (
-        <p class="muted">{tr`Lingua, tema e carattere valgono per tutti gli archivi. Tutto il resto qui vale solo per quello di questa finestra.`}</p>
-      )}
-      <div class="set">
-        <div>
-          <b>{tr`Un altro archivio`}</b>
-          <p>{tr`Per esempio Lavoro e Privato. Ognuno ha la sua password, la sua finestra e il suo file sul drive: restano separati e possono stare aperti insieme.`}</p>
-        </div>
-        <button class="btn" onClick={() => set({ modal: { type: 'vault' } })}>{tr`Aggiungi`}</button>
-      </div>
-    </>
-  )
-}
-
 /** In the order in which they are proposed: next to each other they are easy to tell apart. */
 const PROPOSED: ColorName[] = ['blu', 'verde', 'arancio', 'viola', 'acqua', 'rosa', 'giallo', 'rosso']
 /** `gate` = on the lock screen, where there are no settings to go back to. */
@@ -273,7 +223,7 @@ export function VaultEditor({ vault: v, gate }: { vault?: VaultEntry; gate?: boo
     // It may be closed while this is on the screen.
     open = l.find(x => x.id === v?.id)?.open,
     ready = !busy && !!name.trim() && (!first || !!mine.trim()),
-    back = () => (gate ? close() : set({ modal: { type: 'settings', vaults: true } }))
+    back = () => (gate ? close() : set({ modal: { type: 'settings', tab: 'vaults' } }))
   const save = async () => {
     if (!ready) return
     setBusy(true)

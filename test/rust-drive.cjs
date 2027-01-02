@@ -25,6 +25,7 @@ const { launch, T, kids, ok, shot, until, sleep, fs, path, assert } = require('.
     assert.match(await P.err('syncDrive', path.join(home, 'altrove.plancia')), /non c'è più/)
     ok("l'interfaccia non può scegliere un percorso qualunque")
     await P.click('Impostazioni')
+    await P.click('Archivi')
     await until(() => P.has('Usa Google Drive'), 'pulsanti dei drive')
     await sleep(300)
     shot('drive-1-impostazioni')

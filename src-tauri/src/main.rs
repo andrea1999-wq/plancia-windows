@@ -23,10 +23,12 @@ mod ident;
 mod jobs;
 mod keyboard;
 mod lines;
+mod listed;
 mod mcp;
 mod mirror;
 mod moba;
 mod mon;
+mod neighbour;
 mod oldtls;
 #[cfg(any(windows, target_os = "linux"))]
 mod peer;
@@ -379,6 +381,7 @@ fn main() {
             #[cfg(windows)]
             vaults::watch(app());
             explorer::start();
+            neighbour::begin(app());
             tauri::async_runtime::spawn(async {
                 if heavy(|| app().hello.look()).await {
                     app().push()

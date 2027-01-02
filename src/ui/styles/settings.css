@@ -1,0 +1,86 @@
+/* The window of the settings: the subjects on the left, the page on the right. Only the page scrolls. */
+.body:has(> .set-tabs) {
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 0;
+  height: min(600px, 78vh);
+  padding: 4px 0 0;
+  overflow: hidden;
+}
+.set-tabs {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 6px 10px;
+  border-right: 1px solid var(--line);
+}
+.set-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  color: var(--dim);
+  font-weight: 550;
+  text-align: left;
+}
+.set-tabs button:hover {
+  color: var(--text);
+}
+.set-tabs button[aria-selected='true'] {
+  background: var(--hover);
+  color: var(--text);
+}
+.set-tabs button[aria-selected='true'] .ico {
+  color: var(--accent);
+}
+.set-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 18px;
+  padding: 6px 20px 22px;
+  overflow: auto;
+}
+.set-group h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 2px 7px;
+}
+.set-group h3 small {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 450;
+}
+.set-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+}
+.set-card > * {
+  padding: 10px 14px;
+}
+.set-card > * + * {
+  border-top: 1px solid var(--line);
+}
+.set-card > .set {
+  min-height: 52px;
+}
+.set-card .set > .grow {
+  min-width: 0;
+}
+.set-card .set > :is(select, input) {
+  flex: none;
+  width: 190px;
+}
+.set-card .drives {
+  justify-content: flex-start;
+}
+label.set {
+  cursor: pointer;
+}

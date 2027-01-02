@@ -12,7 +12,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering::SeqCst},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -108,6 +108,8 @@ pub struct Held {
     /// The paths as they are in the clipboard: if there is something else there now, that is what counts. `None` = they
     /// could not be put there.
     pub text: Option<String>,
+    /// When. Another vault may have copied the same path later.
+    pub at: Instant,
 }
 impl App {
     pub fn hold(&self, held: Option<Held>) {

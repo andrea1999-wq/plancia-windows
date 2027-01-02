@@ -200,6 +200,22 @@ select option {
 .modal.danger h2 {
   color: #fff;
 }
+.from-to {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.from-to b {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
 /* Something with this name is already there. */
 .clash .body {
   gap: 16px;

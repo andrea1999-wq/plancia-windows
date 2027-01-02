@@ -239,11 +239,15 @@ export interface Settings {
   lockMinutes: number
   theme: 'scuro' | 'chiaro'
   fontSize: number
+  /** Copying and pasting in the terminal as in MobaXterm, in Windows or in Linux: see src/ui/termkeys.ts. */
+  terminalKeys: 'mobaxterm' | 'windows' | 'linux'
   claudeCmd: string
   codexCmd: string
   aiDir: string
   shell: string
   backupOnEdit: boolean
+  /** What was copied in another vault is pasted in this one without asking. */
+  pasteFromVaults?: boolean
   /** Remote desktops in a window of their own (default) or in a tab. */
   rdpTabs?: boolean
   /** Bar and dashboard with the status of the SSH servers. Missing = on. */
