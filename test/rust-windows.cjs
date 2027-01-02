@@ -244,7 +244,7 @@ const ps = c =>
         await until(
           () =>
             fs.existsSync(path.join(save, 'giù', 'grande')) &&
-            !fs.existsSync(path.join(save, 'giù', 'grande.parziale')),
+            !fs.existsSync(path.join(save, 'giù', 'grande.part')),
           'scaricamento',
           60000,
         )

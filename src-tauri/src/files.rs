@@ -1526,7 +1526,7 @@ mod tests {
         assert_eq!((join("/", "a"), join("/x/", "a"), base("/x/y/")), ("/a".into(), "/x/a".into(), "y"));
         assert_eq!((up("/x/y/"), up("/x"), up("/")), ("/x", "/", "/"));
         let long = partial(&format!("/x/{}", "è".repeat(120)), "12345678");
-        assert!(base(&long).len() <= NAME && long.ends_with(".12345678.parziale"), "{long}");
+        assert!(base(&long).len() <= NAME && long.ends_with(".12345678.part"), "{long}");
         let l = ["", ".", "..", "a/b", "a\0b", "a"].map(|n| Entry { name: n.into(), ..Entry::default() });
         assert_eq!(tidy(l.to_vec()).into_iter().map(|e| e.name).collect::<Vec<_>>(), ["a"])
     }
@@ -2238,10 +2238,10 @@ mod small_server {
     /// The user's own file may end like a temporary one.
     #[tokio::test]
     async fn a_name_like_ours() {
-        let s = server(&["/", "/bilancio.parziale=vecchio@600"], Ways::default());
+        let s = server(&["/", "/bilancio.part=vecchio@600"], Ways::default());
         let (r, d) = (s.remote().await, Desk::new());
-        d.run(async |_, books| write_text(&*r, books, "/bilancio.parziale", "nuovo", 9, false).await).await.unwrap();
-        assert_eq!((s.at("/bilancio.parziale").text, s.names().len()), (b"nuovo".to_vec(), 2))
+        d.run(async |_, books| write_text(&*r, books, "/bilancio.part", "nuovo", 9, false).await).await.unwrap();
+        assert_eq!((s.at("/bilancio.part").text, s.names().len()), (b"nuovo".to_vec(), 2))
     }
     /// Another user of the server may write in the folder where the new file goes. As soon as something temporary is there
     /// he puts a link in its place, to what belongs to somebody else.
@@ -2863,7 +2863,7 @@ mod real_server {
             fs::create_dir(t.at("pub")).unwrap();
             let place = crate::pending::Place { folders: vec![t.at("pub")], ..Default::default() };
             let id = books.open(&*r, Step::Copy, place).await.unwrap().id().to_string();
-            let evil = t.at(&format!("pub/x.{id}.parziale"));
+            let evil = t.at(&format!("pub/x.{id}.part"));
             fs::create_dir_all(format!("{evil}/c")).unwrap();
             let (c, link) = (format!("{evil}/c"), etc.clone());
             let swap = when(libc::IN_CLOSE_NOWRITE, &evil, move || {

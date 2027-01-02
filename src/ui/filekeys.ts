@@ -11,7 +11,7 @@ export interface Actions {
   download(l: Entry[]): unknown
   /** Remembers these for pasting. */ hold(l: Entry[], cut: boolean): unknown
   paste(): unknown
-  remove(l: Entry[]): unknown
+  /** `unasked`: without the question. */ remove(l: Entry[], unasked?: boolean): unknown
   rename(e: Entry): unknown
   newFolder(): unknown
   reload(): unknown
@@ -93,7 +93,10 @@ export function useKeys({ list, shown, ids, marks, chosen, mark }: Rows, a: Acti
       x: () => chosen.length && a.hold(chosen, true),
       v: a.paste,
     },
-    withShift: Record<string, () => unknown> = { F10: a.menu },
+    withShift: Record<string, () => unknown> = {
+      F10: a.menu,
+      Delete: () => chosen.length && a.remove(chosen, true),
+    },
     withAlt: Record<string, () => unknown> = {
       ArrowUp: a.up,
       ArrowLeft: () => a.step(-1),

@@ -66,7 +66,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 ## Good to know
 
 - The AI risk rating and the masking of secrets help, but they are no guarantee: always read the command.
-- When you paste or drop files from Plancia in File Explorer, Explorer never writes them itself: for a moment it creates an empty-looking file called `Plancia.….parziale`, which shows Plancia the folder and goes away at once. The download then runs in Plancia, so stopping it or a crash can't cost you the file that was there before.
+- When you paste or drop files from Plancia in File Explorer, Explorer never writes them itself: for a moment it creates an empty-looking file called `Plancia.….part`, which shows Plancia the folder and goes away at once. The download then runs in Plancia, so stopping it or a crash can't cost you the file that was there before.
 - While files are on their way, `in-corso.json` in the program's folder notes what isn't finished yet. After a crash Plancia removes exactly that: on the PC at the next start, on a server when you open its files again, and once more ten minutes later. What a server can't promise to have on its disk (FTP) waits next to it for as long: the earlier text of a file you have edited. That text is encrypted, and so are the names of servers and their folders.
 - OpenVPN works for the whole PC, WireGuard and Headscale only for Plancia.
 - Headscale: VPN → "Add Headscale", then your server's `https` address and an optional access key. The engine is Tailscale's own open source library, without logging or telemetry; it only talks to the server you choose and to the relays that server lists.
@@ -181,7 +181,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 ## Da sapere
 
 - La valutazione del rischio dell'AI e l'oscuramento dei segreti aiutano, ma non sono una garanzia: leggi sempre il comando.
-- Quando incolli o rilasci in Esplora file dei file presi da Plancia, non è mai Esplora file a scriverli: crea per un attimo un file quasi vuoto, `Plancia.….parziale`, che mostra a Plancia la cartella e sparisce subito. Lo scaricamento avviene poi in Plancia, così né un'interruzione né un blocco ti costano il file che c'era prima.
+- Quando incolli o rilasci in Esplora file dei file presi da Plancia, non è mai Esplora file a scriverli: crea per un attimo un file quasi vuoto, `Plancia.….part`, che mostra a Plancia la cartella e sparisce subito. Lo scaricamento avviene poi in Plancia, così né un'interruzione né un blocco ti costano il file che c'era prima.
 - Mentre i file sono in viaggio, `in-corso.json` nella cartella del programma tiene nota di ciò che non è finito. Dopo un blocco Plancia toglie proprio quello: sul PC al prossimo avvio, su un server quando ne riapri i file, e ancora una volta dieci minuti dopo. Quello che un server non sa garantire di avere sul disco (FTP) aspetta lì accanto altrettanto: il testo di prima di un file che hai modificato. Quel testo è cifrato, e così i nomi dei server e delle loro cartelle.
 - OpenVPN vale per tutto il PC, WireGuard e Headscale solo per Plancia.
 - Headscale: VPN → "Aggiungi Headscale", poi l'indirizzo `https` del tuo server e, se vuoi, una chiave di accesso. Il motore è la libreria open source di Tailscale, senza registri né telemetria; parla solo con il server che scegli e con i ponti che quel server elenca.
