@@ -883,6 +883,18 @@ const STEPCA = process.env.STEPCA
       await server(22978, only2)
       assert.match(await says('Garantito'), /^!La CA "CA" garantisce per/)
 
+      // Once the CA counts, a new key needs no question. The earlier one goes all the same, even if it was accepted by hand.
+      await add({ name: 'Ruotato', port: 22979, keyId })
+      await server(22979)
+      assert.match(await says('Ruotato'), /^!Prima connessione/)
+      await server(22979, cert)
+      assert.equal(await says('Ruotato'), '')
+      await server(22979, only2)
+      assert.equal(await says('Ruotato'), '')
+      await server(22979)
+      assert.match(await says('Ruotato'), /^!Prima connessione[^]*Le altre volte/)
+      ok('chiave rinnovata con la CA: quella vecchia non vale più')
+
       // Only for a group: it follows a new name, but not into another group. What stays behind no longer counts.
       const folder = async () => (await val('state')).hostCas[0].folder
       for (const g of ['Uno', 'Altro']) await val('groupSave', '', g)
