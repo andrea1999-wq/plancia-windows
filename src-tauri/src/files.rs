@@ -2,11 +2,13 @@
 use crate::{
     pending::{BEFORE, Books, Op, PARTIAL, Place, Step, digest},
     ssh::{Boxed, Link},
+    steady::Steady,
     tr,
     transfer::inside,
     vault,
 };
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use russh_sftp::{
     client::{Config, RawSftpSession, SftpSession, error::Error as SftpError, fs::File},
     protocol::{FileAttributes, OpenFlags, Packet, StatusCode},
@@ -637,10 +639,11 @@ impl Raw {
                 return Err(tr!("Il file sul server non è completo: copia annullata"));
             }
             off += n;
+            // After every piece, and not only at the end: a wait that long looks as if nothing happened any more.
+            if self.settles {
+                self.s.fsync(b.handle.clone()).await.map_err(say)?;
+            }
             done(off)
-        }
-        if self.settles {
-            self.s.fsync(b.handle.clone()).await.map_err(say)?;
         }
         self.s.close(b.handle).await.map_err(say)?;
         self.s.close(a.handle).await.map_err(say)?;
@@ -666,6 +669,29 @@ impl Sftp {
             w.close().await.map_err(written)?
         }
         Ok(())
+    }
+    /// Writes the open file `f`. Meanwhile the second channel has the server put on its disk what is there already: on the
+    /// first one everything would wait for that, also what is still to be written.
+    async fn fill(&self, f: &str, from: Src<'_>, to: &mut File) -> E<()> {
+        let twin = OnceCell::new();
+        let open = async || {
+            let x = self.second().await.filter(|x| x.settles).ok_or(())?;
+            let w = x.s.open(f, OpenFlags::WRITE, FileAttributes::empty()).await.map_err(drop)?;
+            Ok::<_, ()>((x, w.handle))
+        };
+        let settle = || -> BoxFuture<bool> {
+            Box::pin(async {
+                let Ok((x, w)) = twin.get_or_try_init(open).await else { return false };
+                x.s.fsync(w.clone()).await.is_ok()
+            })
+        };
+        let mut unfinished = Unfinished(self, true);
+        let r = copy(from, &mut Steady::new(to, settle)).await;
+        unfinished.1 = match twin.get() {
+            Some((x, w)) => x.s.close(w.clone()).await.is_err(),
+            None => false,
+        };
+        r
     }
     /// Permissions, times and owner go to the open file. A folder is opened like a file for this, and if in that moment
     /// somebody puts a link in its place, what is open doesn't look like what was there.
@@ -770,7 +796,7 @@ impl Remote for Sftp {
     async fn put(&self, f: &str, from: Src<'_>, _: u64, fresh: bool, mode: Option<u32>) -> E<()> {
         // `aside` has made this one, and nothing else can have its place.
         if let Some(mut w) = self.kept(f) {
-            copy(from, &mut w).await?;
+            self.fill(f, from, &mut w).await?;
             self.keep(f, w);
             return Ok(());
         }
@@ -778,7 +804,7 @@ impl Remote for Sftp {
         let a = FileAttributes { permissions: mode, ..FileAttributes::empty() };
         let flags = OpenFlags::WRITE | OpenFlags::CREATE | how;
         let mut w = self.s.open_with_flags_and_attributes(f, flags, a).await.map_err(say)?;
-        copy(from, &mut w).await?;
+        self.fill(f, from, &mut w).await?;
         w.close().await.map_err(written)
     }
     async fn size(&self, f: &str) -> E<Option<u64>> {
@@ -1615,6 +1641,8 @@ mod small_server {
         writing: Vec<Vec<u8>>,
         /// How many names have changed since the disk was last up to date.
         loose: usize,
+        /// How long the files were each time one was put on the disk.
+        settled: Vec<usize>,
         /// How often a file was replaced in one step.
         traded: usize,
         /// Some program on the server has the file with this content open: it can get a second name and lose none.
@@ -1946,8 +1974,11 @@ mod small_server {
                     return Ok(Packet::ExtendedReply(russh_sftp::protocol::ExtendedReply { id, data: vec![0; 32] }));
                 }
                 "fsync@openssh.com" => {
-                    drop(self.open_file(&parts[0])?);
+                    let t = self.open_file(&parts[0])?.lock().unwrap().clone();
                     let mut s = self.inner.lock().unwrap();
+                    if !t.dir {
+                        s.settled.push(t.text.len())
+                    }
                     if !self.ways.windows || s.writing.contains(&parts[0]) {
                         s.loose = 0
                     }
@@ -2284,6 +2315,62 @@ mod small_server {
         let s = server(&["/", "/c/"], Ways::default());
         let r = s.remote().await;
         assert_eq!((r.touched("/c").await, r.touched("/d").await), (Ok(Some(9)), Ok(Some(-1))))
+    }
+    /// A large file goes on the server's disk while it arrives, and however it ends nothing stays open.
+    #[tokio::test]
+    async fn large() {
+        const ALL: usize = 1_000_000;
+        for (windows, old) in [(false, false), (false, true), (true, false)] {
+            let there = if old { "/c/grande=vecchio" } else { "/c/" };
+            let s = server(&["/", "/c/", there], Ways { windows, ..Ways::default() });
+            let (r, d) = (s.remote().await, Desk::new());
+            std::fs::write(d.pc.0.join("grande"), vec![b'x'; ALL]).unwrap();
+            d.upload(&r, "grande", "/c").await.unwrap().unwrap();
+            let l = s.inner.lock().unwrap().settled.clone();
+            // This Windows opens nothing a second time: there it all comes at the end, as with a small file.
+            assert!(
+                l.last() == Some(&ALL) && if windows { l.len() == 1 } else { l.len() > 3 && l[0] < ALL / 2 },
+                "{l:?}"
+            );
+            assert!(s.at("/c/grande").text.len() == ALL && s.closed().await && !d.noted());
+        }
+        for n in 1.. {
+            let s = server(&["/", "/c/"], Ways::default());
+            let (r, d) = (s.remote().await, Desk::new());
+            std::fs::write(d.pc.0.join("grande"), vec![b'x'; ALL]).unwrap();
+            let press = async {
+                while s.inner.lock().unwrap().count < n {
+                    tokio::task::yield_now().await
+                }
+                d.stop.cancel();
+                std::future::pending::<()>().await
+            };
+            tokio::select! { _ = d.upload(&r, "grande", "/c") => {} () = press => {} }
+            assert!(s.closed().await && s.names().len() < 4, "{n}: {:?}", s.names());
+            if s.inner.lock().unwrap().count < n {
+                break;
+            }
+        }
+        // Nobody waits any more, in the middle of whatever it is. The first request opens the file: whoever leaves then
+        // never hears what the server has called it.
+        for n in 2.. {
+            let s = server(&["/", "/c/"], Ways::default());
+            let (r, text) = (s.remote().await, vec![b'x'; 300_000]);
+            let mut from = &text[..];
+            let reached = async {
+                while s.inner.lock().unwrap().count < n {
+                    tokio::task::yield_now().await
+                }
+            };
+            tokio::select! {
+                done = r.put("/c/grande", &mut from, 300_000, true, None) => {
+                    done.unwrap();
+                    break
+                }
+                () = reached => {}
+            }
+            assert!(s.closed().await, "{n}")
+        }
     }
     /// A server lets only so many files be open at once.
     #[tokio::test]

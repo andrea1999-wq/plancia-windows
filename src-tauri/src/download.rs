@@ -5,9 +5,11 @@ use crate::{
     clash::{Clash, Names, Side, Want, other_kind},
     files::{Remote, base, exists, full_here, safe_name, up, written},
     pending::{Op, PARTIAL, Pending, nowhere, settle_folder, settle_name},
+    steady::Steady,
     tr,
     transfer::{Job, Node, Outcome, Tree, WEIGHING, free_name, heap, inside, readable, walk},
 };
+use futures_util::future::BoxFuture;
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
@@ -427,12 +429,20 @@ async fn one(job: &Job<'_>, op: &Op, r: &dyn Remote, n: &Node<String>, way: Way,
     let done = async {
         let (w, id) = (way.clone(), op.id().to_string());
         let (f, named) = heavy(move || open(&w, &id)).await.map_err(why)?;
+        let twin = f.try_clone().map(Arc::new).ok();
+        let settle = || -> BoxFuture<bool> {
+            let twin = twin.clone();
+            Box::pin(heavy(move || twin.is_some_and(|f| f.sync_data().is_ok())))
+        };
         let mut f = tokio::fs::File::from_std(f);
         let get = async {
+            let mut f = Steady::new(&mut f, settle);
             r.get(&n.from, Some(&n.e), &mut gauge.through(&mut f)).await?;
             f.flush().await.map_err(why)
         };
         job.unless_stopped(get).await?;
+        // Windows doesn't rename what is still open.
+        drop(twin);
         // A channel cut halfway must not look like a complete file. A file that grows in the meantime is fine.
         if gauge.seen() < size {
             return Err(tr!("{0} è arrivato incompleto: riprova", name));

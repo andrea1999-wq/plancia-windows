@@ -34,6 +34,7 @@ mod rdp;
 mod relocate;
 mod s3;
 mod ssh;
+mod steady;
 mod stepca;
 mod term;
 mod trace;
