@@ -353,16 +353,6 @@ export function Settings({ vaults }: { vaults?: boolean }) {
             ))}
           </select>
         </Field>
-        <Field label={tr`Copia e incolla nel terminale`} hint={`${habits} ${tr`Ctrl+Maiusc+C e V valgono sempre.`}`}>
-          <select
-            value={s.terminalKeys}
-            onChange={e => save({ terminalKeys: e.currentTarget.value as typeof s.terminalKeys })}
-          >
-            <option value="mobaxterm">{tr`Come MobaXterm`}</option>
-            <option value="windows">{tr`Come Windows`}</option>
-            <option value="linux">{tr`Come Linux`}</option>
-          </select>
-        </Field>
         <Field label={tr`Desktop remoti`}>
           <select value={s.rdpTabs ? '1' : ''} onChange={e => save({ rdpTabs: !!e.currentTarget.value })}>
             <option value="">{tr`In una finestra propria`}</option>
@@ -373,6 +363,22 @@ export function Settings({ vaults }: { vaults?: boolean }) {
           <input value={s.shell} onChange={e => save({ shell: e.currentTarget.value.trim() })} />
         </Field>
       </div>
+      <label class="set">
+        <div>
+          <b>{tr`Copia e incolla nel terminale`}</b>
+          <p>
+            {habits} {tr`Ctrl+Maiusc+C e V valgono sempre.`}
+          </p>
+        </div>
+        <select
+          value={s.terminalKeys}
+          onChange={e => save({ terminalKeys: e.currentTarget.value as typeof s.terminalKeys })}
+        >
+          <option value="mobaxterm">{tr`Come MobaXterm`}</option>
+          <option value="windows">{tr`Come Windows`}</option>
+          <option value="linux">{tr`Come Linux`}</option>
+        </select>
+      </label>
       <label class="check">
         <input
           type="checkbox"
