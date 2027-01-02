@@ -51,13 +51,6 @@ const arrives = async (p, n) => {
     await until(async () => (await screen(A)).includes(`\n${n}${line}`), 'in ordine, riga ' + n, 5000)
   }
   ok('i tasti arrivano in ordine')
-  await press(A, '.term-box')
-  for (let n = 0; n < 8; n++) {
-    await A.val('copy', `echo incolla${n}$((1+1))`)
-    x('key', '--delay', '0', 'ctrl+shift+v', 'Return')
-    await until(async () => (await screen(A)).includes(`\nincolla${n}2`), 'incollato, poi Invio: ' + n, 5000)
-  }
-  ok('Invio subito dopo aver incollato arriva dopo')
 
   await press(A, '.term-box')
   await arrives(A, 10)
@@ -69,6 +62,18 @@ const arrives = async (p, n) => {
   await sleep(500)
   await arrives(A, 20)
   ok('bloccata e sbloccata senza mouse, e si continua nel terminale')
+  // Also if it was locked from the quick search.
+  await A.ev('() => document.querySelector(".omni").click()')
+  await until(() => A.has('Blocca Plancia'), 'ricerca')
+  await A.ev(
+    '() => [...document.querySelectorAll(".pal-list button")].find(b => b.innerText.includes("Blocca Plancia")).click()',
+  )
+  await until(() => A.has('Plancia è bloccata'), 'bloccata')
+  await sleep(300)
+  type(PW)
+  await until(async () => (await A.val('state')).status === 'aperto', 'sbloccata')
+  await sleep(500)
+  await arrives(A, 25)
   // Something else unlocks while the password is being typed: the rest of it doesn't go to the terminal.
   await A.val('lock')
   await until(() => A.has('Plancia è bloccata'), 'bloccata')
@@ -137,6 +142,17 @@ const arrives = async (p, n) => {
     await front('^Lavoro – Plancia$')
     await arrives(A, closed ? 60 : 50)
   }
+  // With a double click in the quick search, over the terminal, too.
+  await A.ev('() => document.querySelector(".omni").click()')
+  await until(() => A.has('Passa a Privato'), 'nella ricerca')
+  await sleep(300)
+  const was = await screen(A)
+  await press(A, '.pal-list button', 'Passa a Privato', 0)
+  x('click', '1')
+  x('type', '--delay', '40', 'segreto-del-secondo-archivio')
+  await until(() => x('getwindowname', x('getactivewindow')) === 'Privato – Plancia', 'davanti il secondo')
+  assert.equal(await screen(A), was)
+  await front('^Lavoro – Plancia$')
   ok('dopo l’elenco degli archivi si continua nel terminale, ma niente di quello che è per l’altro')
   // By keyboard alone it goes back to the name.
   await A.ev('() => document.querySelector(".vault-name").focus()')

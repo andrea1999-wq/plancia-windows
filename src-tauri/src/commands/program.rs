@@ -243,9 +243,10 @@ async fn sync_to(f: String) -> Result<(), String> {
         }
         app().store.welcome(who);
         heavy(|| app().store.sync()).await;
-        // Locked just now: the yes still holds, and the next sync after unlocking carries it out.
+        // Locked just now: nobody knows how far it got. The earlier place stays, and if the two are already one, this
+        // one can be chosen again without a question.
         if app().store.status() != "aperto" {
-            break;
+            return stay(f, false).await;
         }
     }
     // Nobody has looked into the file yet, because Plancia was locked at this very moment.

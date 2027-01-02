@@ -61,6 +61,57 @@ pub fn show(w: &WebviewWindow, color: Option<&str>) {
     let _ = w.set_icon(icon);
 }
 
+#[cfg(windows)]
+pub fn in_front(w: &WebviewWindow) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    // SAFETY: only asks for a number.
+    w.hwnd().is_ok_and(|h| h.0 as usize == unsafe { GetForegroundWindow() } as usize)
+}
+/// The window of a Plancia just started comes to the front. Windows leaves it behind if a key is pressed in the meantime,
+/// and the password typed for it would go nowhere. The program in front may hand its place over.
+#[cfg(windows)]
+pub fn bring(kid: &mut std::process::Child) {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::{
+        Foundation::{HWND, LPARAM},
+        UI::WindowsAndMessaging::{
+            EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow,
+        },
+    };
+    fn owner(h: HWND) -> u32 {
+        let mut p = 0;
+        // SAFETY: writes one number, here.
+        unsafe { GetWindowThreadProcessId(h, &mut p) };
+        p
+    }
+    /// `at` = whose window is looked for, and then the window.
+    unsafe extern "system" fn look(h: HWND, at: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `bring` gives the address of its own pair, and waits for the end of the search.
+        let at = unsafe { &mut *(at as *mut (u32, HWND)) };
+        let found = owner(h) == at.0 && unsafe { IsWindowVisible(h) } != 0;
+        if found {
+            at.1 = h
+        }
+        !found as _
+    }
+    let end = Instant::now() + Duration::from_secs(20);
+    // If that vault was open already, this one only tells the other, which comes by itself, and ends.
+    while Instant::now() < end && matches!(kid.try_wait(), Ok(None)) {
+        let mut at: (u32, HWND) = (kid.id(), std::ptr::null_mut());
+        // SAFETY: see `look`.
+        unsafe { EnumWindows(Some(look), &raw mut at as LPARAM) };
+        if !at.1.is_null() {
+            // SAFETY: only window numbers, which Windows checks. Not if the user has gone to another program.
+            unsafe {
+                if owner(GetForegroundWindow()) == std::process::id() {
+                    SetForegroundWindow(at.1);
+                }
+            }
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(30))
+    }
+}
 /// A taskbar that shows every window by itself takes the window's big icon instead: without the colour, because the mark
 /// is drawn over it.
 #[cfg(windows)]

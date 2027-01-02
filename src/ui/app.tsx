@@ -507,8 +507,13 @@ function App() {
   }, [app?.status])
   useEffect(() => {
     if (app?.status !== 'aperto') return
-    const free = !document.activeElement || document.activeElement === document.body
-    if (free && !lock.half && kept.current?.isConnected) kept.current.focus()
+    const free = !document.activeElement || document.activeElement === document.body,
+      e = kept.current
+    if (free && !lock.half && !ui.modal && !ui.asks.length) {
+      if (e?.isConnected && e !== document.body) e.focus()
+      // Locked from the quick search, for example, which is gone.
+      else (window as any).__terms?.[ui.active[ui.focus] ?? '']?.focus()
+    }
     lock.half = false
   }, [app?.status])
   const vaultHue = useVaultHue()

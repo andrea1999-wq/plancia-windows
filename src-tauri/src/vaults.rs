@@ -335,14 +335,17 @@ fn color(app: &App) -> Option<String> {
 /// The colour on the window's icon, and in the taskbar if no other vault's window is in front.
 pub fn mark(app: &App, w: &tauri::WebviewWindow) {
     badge::show(w, color(app).as_deref());
-    if w.is_focused().unwrap_or(false) || !list(app).iter().any(|v| v["open"] == true && v["me"] != true) {
-        ahead(app, w)
+    #[cfg(windows)]
+    if badge::in_front(w) || !list(app).iter().any(|v| v["open"] == true && v["me"] != true) {
+        badge::taskbar(w, color(app).as_deref())
     }
 }
-/// This window has come to the front.
+/// This window has the keyboard. While it is being made it hears that even if it stays behind the others.
 pub fn ahead(_app: &App, _w: &tauri::WebviewWindow) {
     #[cfg(windows)]
-    badge::taskbar(_w, color(_app).as_deref())
+    if badge::in_front(_w) {
+        badge::taskbar(_w, color(_app).as_deref())
+    }
 }
 /// The other vaults in use now, by name.
 pub fn also_open(app: &App) -> Vec<String> {
@@ -388,8 +391,12 @@ pub fn open(app: &App, id: &str) -> Result<(), String> {
     let mut c = Command::new(program());
     c.args([ARG, outside(id)]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut kid = c.spawn().map_err(|e| e.to_string())?;
-    // On Linux whoever started it has to collect it at the end.
-    std::thread::spawn(move || kid.wait());
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        badge::bring(&mut kid);
+        // On Linux whoever started it has to collect it at the end.
+        kid.wait()
+    });
     Ok(())
 }
 fn good_name(b: &Book, id: &str, name: &str) -> Result<String, String> {

@@ -25,38 +25,48 @@ export function useVaultHue() {
 
 /**
  * Until the other window is in front, what is typed may already be meant for it, its password above all: here it would
- * end up in a server's terminal. Returns how to end it.
+ * end up in a server's terminal. If that window never comes, a click gives the keyboard back. Returns how to end it.
  */
 function silence() {
-  const kinds = ['keydown', 'keypress', 'beforeinput', 'paste'],
+  const began = Date.now(),
+    keys = ['keydown', 'keypress', 'beforeinput', 'paste'],
     stop = (e: Event) => {
       e.preventDefault()
       e.stopImmediatePropagation()
     },
+    // The second half of a double click is no click here.
+    click = (e: MouseEvent) => (e.detail > 1 || Date.now() - began < 600 ? stop(e) : end()),
+    away = () => {
+      left = Date.now()
+      clearTimeout(timer)
+    },
+    // On the way to the other window this one can get the keyboard back for a moment.
+    here = () => {
+      if (Date.now() - left > 300) end()
+      else timer = window.setTimeout(end, 250)
+    },
     end = () => {
-      kinds.forEach(k => window.removeEventListener(k, stop, true))
-      window.removeEventListener('focus', here)
+      clearTimeout(timer)
+      keys.forEach(k => window.removeEventListener(k, stop, true))
+      window.removeEventListener('mousedown', click, true)
       window.removeEventListener('blur', away)
-      window.removeEventListener('mousedown', end, true)
+      window.removeEventListener('focus', here)
     }
-  // On the way to the other window this one can get the keyboard back for a moment.
-  let timer = 0
-  const here = () => (timer = window.setTimeout(end, 250)),
-    away = () => clearTimeout(timer)
-  kinds.forEach(k => window.addEventListener(k, stop, true))
-  window.addEventListener('focus', here)
+  let left = began,
+    timer = 0
+  keys.forEach(k => window.addEventListener(k, stop, true))
+  window.addEventListener('mousedown', click, true)
   window.addEventListener('blur', away)
-  // Or the user goes on here.
-  window.addEventListener('mousedown', end, true)
+  window.addEventListener('focus', here)
   return end
 }
+let silent = () => {}
 const openVault = (v: VaultEntry) =>
   attempt(async () => {
-    const end = silence()
+    silent()
+    const end = (silent = silence())
     try {
       await call('vaultOpen', v.id)
-      // If the system leaves it behind this window, the keys belong to this one again.
-      setTimeout(end, 5000)
     } catch (e) {
       end()
       throw e
