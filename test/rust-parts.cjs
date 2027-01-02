@@ -318,7 +318,7 @@ const STEPCA = process.env.STEPCA
         1,
       )
       await until(
-        () => fs.existsSync(T + '/salva/zeta/grande') && !fs.existsSync(T + '/salva/zeta/grande.parziale'),
+        () => fs.existsSync(T + '/salva/zeta/grande') && !fs.existsSync(T + '/salva/zeta/grande.part'),
         'scaricamento',
         60000,
       )
@@ -337,7 +337,7 @@ const STEPCA = process.env.STEPCA
       ok('file trascinato arrivato intero')
       // What was there stays whole until the new one is complete, and the new one takes its place with the same
       // permissions.
-      const parts = () => fs.readdirSync(F).filter(f => /\.(parziale|prima)$/.test(f)),
+      const parts = () => fs.readdirSync(F).filter(f => /\.(part|prima)$/.test(f)),
         five = Buffer.from(new Uint8Array(5 << 20).map((_, i) => i * 7)),
         piece = (k, n) => ev('async (k, n) => { await window.plancia.piece(k, new Uint8Array(n)) }', [k, n])
       let k = await val('sftpDropStart', a, F + '/trascinato', 5 << 20)

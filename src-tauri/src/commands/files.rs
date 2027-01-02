@@ -195,7 +195,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
         "DeleteMany" => {
             let turn = app.jobs.start(&[id]);
             let job = turn.job(&front);
-            json!(job.end(transfer::delete(&job, remote, &items(call.value(1))?).await)?)
+            json!(job.end(transfer::remove(&job, remote, &items(call.value(1))?, !call.flag(2)).await)?)
         }
         "Copy" => {
             let items = items(call.value(1))?;

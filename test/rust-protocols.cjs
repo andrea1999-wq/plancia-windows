@@ -357,7 +357,7 @@ const port = p =>
         litter = () =>
           [F, SHM]
             .flatMap(d => fs.readdirSync(d, { recursive: true }))
-            .filter(f => /\.(parziale|prima)$|\.bak-/.test(f)),
+            .filter(f => /\.(part|prima)$|\.bak-/.test(f)),
         /** Is an operation still written down that nobody has looked at yet? Those found after an interruption stay for
          * ten minutes more, and so does what the editor has saved over FTP. */
         noted = () => {

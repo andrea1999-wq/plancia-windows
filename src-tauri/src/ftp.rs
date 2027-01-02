@@ -1598,8 +1598,7 @@ mod tests {
             let mut now = s.files();
             assert_eq!(now.extract_if(.., |p, _| litter(p)).count(), left);
             assert_eq!(now, there(&["/", "/conf=nuovo", "/altro=nuovo"]));
-            let tried =
-                s.seen.lock().unwrap().iter().filter(|c| c.contains(".parziale") && c.starts_with("RNFR")).count();
+            let tried = s.seen.lock().unwrap().iter().filter(|c| c.contains(".part") && c.starts_with("RNFR")).count();
             assert_eq!(tried, asked)
         }
     }
@@ -1652,7 +1651,7 @@ mod tests {
         assert!(r.descend("/a").await.is_err(), "la prova non dice niente");
         let place = Place { folders: vec!["/a".into()], ..Place::default() };
         let id = d.run(async |_, books| books.open(&*r, Step::Copy, place).await.unwrap().id().to_string()).await;
-        s.files.lock().unwrap().insert(format!("/a/x.{id}.parziale"), "mezzo".into());
+        s.files.lock().unwrap().insert(format!("/a/x.{id}.part"), "mezzo".into());
         d.opened(&s).await;
         assert_eq!((s.files(), d.noted()), (there(&["/", "/a/", "/a/strana/"]), false))
     }
@@ -1694,7 +1693,7 @@ mod tests {
                 books.open(&*r, Step::Copy, place).await.unwrap().id().to_string()
             })
             .await;
-        s.files.lock().unwrap().insert(format!("/Müller/x.{id}.parziale"), "mezzo".into());
+        s.files.lock().unwrap().insert(format!("/Müller/x.{id}.part"), "mezzo".into());
         opened(&Pending::new(&d.data.0), &*s.open()).await;
         assert_eq!((s.files(), d.noted()), (there(&["/", "/Müller/"]), false))
     }

@@ -1190,7 +1190,9 @@ fn walk_here(files: Vec<PathBuf>) -> Tree<PathBuf> {
 // ---------- deleting ----------
 /// Deletes what was chosen, folders with their content. First everything is listed: the question says how much it is, and
 /// only what was counted is removed.
-pub async fn delete(job: &Job<'_>, r: &dyn Remote, items: &[Item]) -> E<Option<Outcome>> {
+///
+/// `ask` false: the user has said so with the key he has pressed. What is never deleted stays all the same.
+pub async fn remove(job: &Job<'_>, r: &dyn Remote, items: &[Item], ask: bool) -> E<Option<Outcome>> {
     let mut out = Outcome::default();
     let mut trees = vec![];
     for top in chosen(job, r, items, &mut out.skipped).await? {
@@ -1232,7 +1234,7 @@ pub async fn delete(job: &Job<'_>, r: &dyn Remote, items: &[Item]) -> E<Option<O
             danger: true,
         }
     };
-    if !job.front.ask(q).await? {
+    if ask && !job.front.ask(q).await? {
         return Ok(None);
     }
     let mut all = vec![];
@@ -1266,6 +1268,10 @@ pub async fn delete(job: &Job<'_>, r: &dyn Remote, items: &[Item]) -> E<Option<O
         }
     }
     Ok(Some(out))
+}
+#[cfg(test)]
+pub async fn delete(job: &Job<'_>, r: &dyn Remote, items: &[Item]) -> E<Option<Outcome>> {
+    remove(job, r, items, true).await
 }
 /// Names from the same folder, which is said only once.
 fn together(paths: &[String]) -> String {
@@ -2197,8 +2203,8 @@ mod tests {
         fn unwritten<'a>(_: &'a Job<'a>, _: &'a Books<'a>, r: &'a Arc<dyn Remote>) -> BoxFuture<'a, E<String>> {
             // Under a temporary name that nobody has written down.
             Box::pin(async move {
-                r.put("/c/uno.0000.parziale", &mut &b"1111"[..], 4, true, None).await?;
-                Ok(r.rename("/c/uno.0000.parziale", "/c/uno").await.map(|()| String::new())?)
+                r.put("/c/uno.0000.part", &mut &b"1111"[..], 4, true, None).await?;
+                Ok(r.rename("/c/uno.0000.part", "/c/uno").await.map(|()| String::new())?)
             })
         }
         fn empty_folder<'a>(_: &'a Job<'a>, _: &'a Books<'a>, r: &'a Arc<dyn Remote>) -> BoxFuture<'a, E<String>> {
@@ -2311,6 +2317,17 @@ mod tests {
             let l = [item("/a/sito", true), item("/a/uno", false), item("/a/collegamento", false)];
             delete(job, &**r, &l).await?.map(|o| format!("{o:?}")).ok_or_else(stopped)
         })
+    }
+    /// With the key for it nobody is asked. What is never deleted stays all the same.
+    #[tokio::test]
+    async fn deletes_without_a_question() {
+        let f = Fake::new(world(&["/", "/a/", "/a/sito/", "/a/sito/index=1", "/a/uno=1", "/a/due=2"]), ALL);
+        let yes = Yes::default();
+        let job = Job { front: &yes, stop: f.stop.clone() };
+        let l = [item("/a/sito", true), item("/a/uno", false)];
+        let o = remove(&job, &*f, &l, false).await.unwrap().unwrap();
+        assert!(o.done == 3 && o.skipped.is_empty() && yes.0.lock().unwrap().is_empty(), "{o:?}");
+        assert_eq!(f.world().into_keys().collect::<Vec<_>>(), ["/", "/a", "/a/due"])
     }
     #[tokio::test]
     async fn deletes_only_what_was_counted() {

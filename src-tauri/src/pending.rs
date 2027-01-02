@@ -31,7 +31,7 @@ use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 type E<T> = Result<T, String>;
 /// A file or folder that isn't complete yet.
-pub const PARTIAL: &str = ".parziale";
+pub const PARTIAL: &str = ".part";
 /// The file from before, moved aside while the new one takes its place. Only copies and uploads do that, whose content
 /// still exists elsewhere.
 pub const BEFORE: &str = ".prima";
@@ -1430,31 +1430,31 @@ mod tests {
         let pending = Pending::new(&data.0);
         let op = pending.open_local(vec![d.0.clone(), p("sotto")]).unwrap();
         let id = op.id().to_string();
-        fs::create_dir_all(p(&format!("cartella.{id}.parziale/dentro"))).unwrap();
+        fs::create_dir_all(p(&format!("cartella.{id}.part/dentro"))).unwrap();
         fs::create_dir(p("sotto")).unwrap();
-        fs::create_dir_all(p(&format!("altra/x.{id}.parziale"))).unwrap();
-        for n in ["mio", "mio.parziale", "mio.00000000.parziale", &format!("{id}.parziale.txt"), "sotto/mio"] {
+        fs::create_dir_all(p(&format!("altra/x.{id}.part"))).unwrap();
+        for n in ["mio", "mio.part", "mio.00000000.part", &format!("{id}.part.txt"), "sotto/mio"] {
             fs::write(p(n), "x").unwrap()
         }
-        for n in [format!("a.{id}.parziale"), format!("sotto/b.{id}.parziale"), format!("cartella.{id}.parziale/c")] {
+        for n in [format!("a.{id}.part"), format!("sotto/b.{id}.part"), format!("cartella.{id}.part/c")] {
             fs::write(p(&n), "x").unwrap()
         }
         #[cfg(unix)]
-        std::os::unix::fs::symlink(p("altra"), p(&format!("link.{id}.parziale"))).unwrap();
+        std::os::unix::fs::symlink(p("altra"), p(&format!("link.{id}.part"))).unwrap();
         // As long as it is under way nobody touches it.
         pending.clean_here();
-        assert!(p(&format!("a.{id}.parziale")).exists());
+        assert!(p(&format!("a.{id}.part")).exists());
         drop(op);
         drop(pending);
         fs::write(data.0.join(".in-corso.json.123.tmp"), "[").unwrap();
         let pending = Pending::new(&data.0);
         pending.clean_here();
-        let mine = format!("{id}.parziale.txt");
-        let mut want = vec!["altra", "mio", "mio.00000000.parziale", "mio.parziale", "sotto", &mine];
+        let mine = format!("{id}.part.txt");
+        let mut want = vec!["altra", "mio", "mio.00000000.part", "mio.part", "sotto", &mine];
         want.sort();
         assert_eq!(names(&d.0), want);
         assert_eq!(names(&p("sotto")), ["mio"]);
-        assert_eq!(names(&p("altra")), [format!("x.{id}.parziale")]);
+        assert_eq!(names(&p("altra")), [format!("x.{id}.part")]);
         // Plancia may be closed before anybody has read it.
         assert_eq!(names(&data.0), ["in-corso.json"]);
         assert_eq!(pending.news().len(), 1);
@@ -1469,11 +1469,11 @@ mod tests {
         pending.clean_here();
         assert_eq!(names(&data.0), ["in-corso.json"]);
         fs::create_dir(&usb).unwrap();
-        fs::write(usb.join(format!("x.{id}.parziale")), "x").unwrap();
+        fs::write(usb.join(format!("x.{id}.part")), "x").unwrap();
         pending.clean_here();
         assert!(names(&usb).is_empty() && pending.news().len() == 1 && names(&data.0).is_empty());
         // However long it takes, and whatever a PC with an empty battery believes the date is.
-        fs::write(usb.join("x.0123abcd.parziale"), "x").unwrap();
+        fs::write(usb.join("x.0123abcd.part"), "x").unwrap();
         let old = json!([{ "id": "0123abcd", "step": "copy", "since": 1_577_836_800_000i64, "local": [usb] }]);
         fs::write(data.0.join("in-corso.json"), old.to_string()).unwrap();
         drop(pending);
@@ -1487,7 +1487,7 @@ mod tests {
         let (d, data) = (Dir::new(), Dir::new());
         let notes = data.0.join("in-corso.json");
         let id = Pending::new(&data.0).open_local(vec![d.0.clone()]).unwrap().id().to_string();
-        fs::write(d.0.join(format!("film.{id}.parziale")), "x").unwrap();
+        fs::write(d.0.join(format!("film.{id}.part")), "x").unwrap();
         let mut v: Vec<Value> = serde_json::from_str(&fs::read_to_string(&notes).unwrap()).unwrap();
         let strange = json!({ "id": "11111111", "step": "stream", "since": 1, "nuovo": [1] });
         v.push(strange.clone());
@@ -1518,7 +1518,7 @@ mod tests {
         let (d, data) = (Dir::new(), Dir::new());
         let first = Pending::new(&data.0);
         let op = first.open_local(vec![d.0.clone()]).unwrap();
-        let f = d.0.join(format!("x.{}.parziale", op.id()));
+        let f = d.0.join(format!("x.{}.part", op.id()));
         fs::write(&f, "x").unwrap();
         let second = Pending::new(&data.0);
         second.clean_here();
@@ -1544,7 +1544,7 @@ mod tests {
         // Neither server nor file can be read from the disk.
         let t = fs::read_to_string(data.0.join("in-corso.json")).unwrap();
         assert!(!t.contains("a b") && !t.contains("la mia") && !t.contains("di altri"));
-        f.put(&format!("/a b/x.{id}.parziale"), &mut &b"mezzo"[..], 5, true, None).await.unwrap();
+        f.put(&format!("/a b/x.{id}.part"), &mut &b"mezzo"[..], 5, true, None).await.unwrap();
         let other = Unlocked::from_raw(&[9; 32], Kdf { salt: "BBBB".into(), ..key().unwrap().kdf.clone() });
         let exists = |s: &str| s != "sparita";
         let (told, gone) = (AtomicUsize::new(0), AtomicUsize::new(0));
@@ -1594,7 +1594,7 @@ mod tests {
             for pass in [None, Some(&pass)] {
                 let books = Books { pending: &pending, session: "s".into(), key: &key, pass };
                 let id = books.open(&*f, Step::Copy, place()).await.unwrap().id().to_string();
-                f.put(&format!("/a/y.{id}.parziale"), &mut &b"mezzo"[..], 5, true, None).await.unwrap()
+                f.put(&format!("/a/y.{id}.part"), &mut &b"mezzo"[..], 5, true, None).await.unwrap()
             }
             pending.foresee(&key().unwrap(), new).unwrap();
             let next = vault::derive(new, &vault::new_kdf().unwrap()).unwrap();
@@ -1617,11 +1617,11 @@ mod tests {
     #[tokio::test]
     async fn the_earlier_file_comes_back() {
         for (there, want, told) in [
-            (&["/a/x.#.prima=vecchio", "/a/x.#.parziale=nuovo"][..], &["/a/x=vecchio"][..], false),
+            (&["/a/x.#.prima=vecchio", "/a/x.#.part=nuovo"][..], &["/a/x=vecchio"][..], false),
             (&["/a/x=nuovo", "/a/x.#.prima=vecchio"], &["/a/x=nuovo"], false),
             // Somebody has put another file there. What is only temporary goes in any case.
             (
-                &["/a/x=altrui", "/a/x.#.prima=vecchio", "/a/x.#.parziale=nuovo", "/a/y.#.parziale=z"],
+                &["/a/x=altrui", "/a/x.#.prima=vecchio", "/a/x.#.part=nuovo", "/a/y.#.part=z"],
                 &["/a/x=altrui", "/a/x.#.prima=vecchio"],
                 true,
             ),
@@ -1654,7 +1654,7 @@ mod tests {
             assert_eq!((news.contains(".prima"), pending.count()), (told, 0), "{news}")
         }
         // A server that renames by linking and unlinking stops in between: both names are the same file.
-        for (twins, want) in [(["x", "x.#.prima"], "vecchio"), (["x", "x.#.parziale"], "nuovo")] {
+        for (twins, want) in [(["x", "x.#.prima"], "vecchio"), (["x", "x.#.part"], "nuovo")] {
             let data = Dir::new();
             let pending = Pending::new(&data.0);
             let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
@@ -1664,7 +1664,7 @@ mod tests {
             let at = |n: &str| format!("/a/{}", n.replace('#', &id));
             let mut w = world(&["/", "/a/", "/a/1=vecchio", "/a/2=nuovo"]);
             w.insert(at("x.#.prima"), w["/a/1"].clone());
-            w.insert(at("x.#.parziale"), w["/a/2"].clone());
+            w.insert(at("x.#.part"), w["/a/2"].clone());
             w.insert(at("x"), w[&at(twins[1])].clone());
             w.retain(|p, _| p != "/a/1" && p != "/a/2");
             f.set(w);
@@ -1895,7 +1895,7 @@ mod tests {
             let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
             let place = Place { folders: vec!["/b".into(), "/a".into()], ..Place::default() };
             let id = books.open(&*f, Step::Copy, place).await.unwrap().id().to_string();
-            let (left, back) = (format!("/a/y.{id}.parziale"), format!("/b/conf.{id}.prima"));
+            let (left, back) = (format!("/a/y.{id}.part"), format!("/b/conf.{id}.prima"));
             f.set(world(if empty { &["/", "/a/", "/b/"][..] } else { &["/", "/a/"] }));
             f.w.lock().unwrap().extend(world(&[&format!("{left}=mezzo")]));
             // A folder that is missing says enough, an empty one is on another disk than before.
@@ -1926,9 +1926,7 @@ mod tests {
                 let place = Place { folders: vec!["/a".into()], ..Place::default() };
                 books.open(&*f, Step::Copy, place).await.unwrap().id().to_string()
             };
-            f.w.lock()
-                .unwrap()
-                .extend(world(&[&format!("/a/film.{id}.parziale/"), &format!("/a/film.{id}.parziale/1=1")]));
+            f.w.lock().unwrap().extend(world(&[&format!("/a/film.{id}.part/"), &format!("/a/film.{id}.part/1=1")]));
             let base = f.steps();
             f.break_at(base + n, Way::Crash);
             let (said, k) = (Mutex::new(String::new()), key().unwrap());
@@ -2129,7 +2127,7 @@ mod tests {
             let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
             let place = Place { folders: vec!["/a".into()], ..Place::default() };
             let id = books.open(&*f, Step::Copy, place).await.unwrap().id().to_string();
-            f.w.lock().unwrap().extend(world(&[&format!("/a/x.{id}.parziale=mezzo")]))
+            f.w.lock().unwrap().extend(world(&[&format!("/a/x.{id}.part=mezzo")]))
         }
         put(&mut f.w.lock().unwrap(), "/a/conf", "d", 1002);
         let was = f.world();
@@ -2178,7 +2176,7 @@ mod tests {
             let books = Books { pending: &pending, session: "s".into(), key: &key, pass: None };
             let place = Place { folders: vec!["/a".into(), "/tolta".into()], ..Place::default() };
             let id = books.open(&*f, Step::Copy, place).await.unwrap().id().to_string();
-            let left = [format!("/a/x.{id}.prima=vecchio"), format!("/a/x.{id}.parziale=nuovo")];
+            let left = [format!("/a/x.{id}.prima=vecchio"), format!("/a/x.{id}.part=nuovo")];
             f.w.lock().unwrap().extend(world(&left.each_ref().map(|t| &**t)))
         }
         let told = looked(&Pending::new(&data.0), &*f).await;
@@ -2199,7 +2197,7 @@ mod tests {
         let place = Place { folders: vec!["/a".into()], ..Place::default() };
         let op = books.open(&*f, Step::Copy, place).await.unwrap();
         f.break_at(1, Way::Late);
-        f.put(&format!("/a/x.{}.parziale", op.id()), &mut &b"mezzo"[..], 5, true, None).await.unwrap_err();
+        f.put(&format!("/a/x.{}.part", op.id()), &mut &b"mezzo"[..], 5, true, None).await.unwrap_err();
         op.close(&*f, &[]).await;
         assert_eq!((&*looked(&pending, &*f).await, f.steps(), pending.count()), ("", 1, 1));
         f.repair();

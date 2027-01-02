@@ -380,7 +380,7 @@ export function Files({
       )
     },
     // A link to a folder goes as a link: what it leads to stays.
-    remove: l =>
+    remove: (l, unasked = false) =>
       many(
         dir,
         () =>
@@ -388,6 +388,7 @@ export function Files({
             'sftpDeleteMany',
             t.id,
             l.map(e => ({ path: join(dir, e.name), dir: e.dir && !e.link })),
+            ...(unasked ? [true] : []),
           ),
         // As many as were marked. If something is left, what counts is how much has gone.
         ({ done, skipped, note, hint }) => {
