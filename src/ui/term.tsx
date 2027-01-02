@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { stir } from './fresh'
 import { attempt, call, covered, toast } from './lib'
 import { Icon } from './icons'
+import { copyAndPaste } from './termkeys'
 import { tr } from '../shared/i18n'
 
 export const THEMES = {
@@ -84,6 +85,8 @@ export function TermView({
     [searching, setSearching] = useState(false),
     q = useRef<HTMLInputElement>(null)
   useEffect(() => {
+    /** The link under the mouse. */
+    let link = ''
     const term = new Terminal({
       fontFamily: '"Cascadia Code","JetBrains Mono","Fira Code",Consolas,"DejaVu Sans Mono",monospace',
       fontSize,
@@ -94,10 +97,10 @@ export function TermView({
       linkHandler: {
         activate: (e, u) => follow(e, u),
         hover: (_e, u) => {
-          box.current!.title = u
+          box.current!.title = link = u
         },
         leave: () => {
-          box.current!.title = ''
+          box.current!.title = link = ''
         },
       },
       allowProposedApi: true,
@@ -108,16 +111,21 @@ export function TermView({
       s = new SearchAddon()
     term.loadAddon(f)
     term.loadAddon(s)
-    term.loadAddon(new WebLinksAddon(follow))
+    term.loadAddon(
+      new WebLinksAddon(follow, {
+        hover: (_e, u) => {
+          link = u
+        },
+        leave: () => {
+          link = ''
+        },
+      }),
+    )
     term.open(box.current!)
     f.fit()
     t.current = term
     fit.current = f
     find.current = s
-    const copy = () => {
-      const x = term.getSelection()
-      if (x) void call('copy', x)
-    }
     // Keys pressed right after a paste wait for it, an Enter for example. Not for long: there may be a question, or a
     // program that doesn't hand over the clipboard, and the terminal's own answers to the server pass here too.
     let held: string | undefined
@@ -126,10 +134,10 @@ export function TermView({
       held = undefined
       if (d) type(d)
     }
-    const paste = async () => {
+    const paste = async (text?: string) => {
       held ??= ''
       const timer = setTimeout(release, 500)
-      const x = await attempt(() => call<string>('paste', term.modes.bracketedPasteMode))
+      const x = await attempt(() => call<string>('paste', term.modes.bracketedPasteMode, text))
       clearTimeout(timer)
       const after = held
       held = undefined
@@ -137,18 +145,14 @@ export function TermView({
       if (after) type(after)
       term.focus()
     }
+    const forProgram = copyAndPaste(term, box.current!, {
+      paste,
+      search: () => setSearching(true),
+      link: () => link,
+    })
     term.attachCustomKeyEventHandler(e => {
+      if (!forProgram(e)) return false
       if (e.type !== 'keydown') return true
-      if (e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
-        copy()
-        e.preventDefault()
-        return false
-      }
-      if (e.ctrlKey && e.shiftKey && e.code === 'KeyV') {
-        void paste()
-        e.preventDefault()
-        return false
-      }
       if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') {
         setSearching(true)
         e.preventDefault()
@@ -157,23 +161,6 @@ export function TermView({
       if (e.ctrlKey && e.shiftKey && ['KeyK', 'KeyD', 'KeyW', 'KeyA', 'KeyM'].includes(e.code)) return false
       if (e.ctrlKey && e.code === 'Tab') return false
       return true
-    })
-    // Like MobaXterm: selecting copies, the right button pastes.
-    term.element!.addEventListener('mouseup', e => {
-      if (e.button === 0) copy()
-    })
-    box.current!.addEventListener(
-      'paste',
-      e => {
-        e.preventDefault()
-        e.stopPropagation()
-        void paste()
-      },
-      true,
-    )
-    term.element!.addEventListener('contextmenu', e => {
-      e.preventDefault()
-      void paste()
     })
     // One call after the other: the engine handles them side by side, and two keys pressed quickly would swap. What is
     // typed while one is under way goes together in the next.

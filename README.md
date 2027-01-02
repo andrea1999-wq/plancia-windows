@@ -55,7 +55,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 | 📦 **Panels** | Proxmox machines and snapshots, Docker and Podman containers, disk health |
 | 🤖 **AI, if you want it** | Claude Code and Codex with your own account; they see only the sessions you allow and every command needs your approval |
 | 🔌 **MCP server** | read-only access to shared SSH terminals from local MCP clients ([how](MCP.md)) |
-| ⚡ **Everyday tools** | tunnels, Linux windows (X11), Wake-on-LAN, saved commands, also on several servers at once; import from MobaXterm |
+| ⚡ **Everyday tools** | tunnels, Linux windows (X11), Wake-on-LAN, saved commands, also on several servers at once; copy and paste in the terminal as in MobaXterm, Windows or Linux; import from MobaXterm |
 | 🔄 **PC and phone** | one vault synced through Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive and others, or any folder |
 | 🗂️ **Several vaults** | for example Work and Private, each with its own password, window and file on the drive, open side by side (Settings → Vaults) |
 
@@ -170,7 +170,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 | 📦 **Pannelli** | macchine e snapshot di Proxmox, container Docker e Podman, salute dei dischi |
 | 🤖 **AI, se la vuoi** | Claude Code e Codex con il tuo account; vedono solo le sessioni che permetti e ogni comando va approvato |
 | 🔌 **Server MCP** | accesso in sola lettura ai terminali SSH condivisi, da client MCP locali ([come si fa](MCP.md#italiano)) |
-| ⚡ **Strumenti di ogni giorno** | tunnel, finestre Linux (X11), accensione dalla rete, comandi salvati, anche su più server insieme; importa da MobaXterm |
+| ⚡ **Strumenti di ogni giorno** | tunnel, finestre Linux (X11), accensione dalla rete, comandi salvati, anche su più server insieme; copia e incolla nel terminale come in MobaXterm, Windows o Linux; importa da MobaXterm |
 | 🔄 **PC e telefono** | un solo archivio, sincronizzato con Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive e altri, o con una cartella qualsiasi |
 | 🗂️ **Più archivi** | per esempio Lavoro e Privato, ognuno con la sua password, la sua finestra e il suo file sul drive, aperti fianco a fianco (Impostazioni → Archivi) |
 

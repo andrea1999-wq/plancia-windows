@@ -13,6 +13,24 @@ pub fn with<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Err
     f(c.as_mut()?).ok()
 }
 
+#[cfg(target_os = "linux")]
+pub fn mark(text: String) {
+    use arboard::{LinuxClipboardKind::Primary, SetExtLinux};
+    with(|c| c.set().clipboard(Primary).text(text));
+}
+/// Marked last, here or in another program.
+#[cfg(target_os = "linux")]
+pub fn marked() -> Option<String> {
+    use arboard::{GetExtLinux, LinuxClipboardKind::Primary};
+    with(|c| c.get().clipboard(Primary).text())
+}
+#[cfg(not(target_os = "linux"))]
+pub fn mark(_: String) {}
+#[cfg(not(target_os = "linux"))]
+pub fn marked() -> Option<String> {
+    None
+}
+
 /// What there is to paste among files.
 pub enum Pasted {
     /// Copied in the file manager. Empty: something that isn't a file on this PC (from an archive, from the network).
