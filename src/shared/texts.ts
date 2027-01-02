@@ -508,7 +508,6 @@ export const TEXTS: Record<string, [string, string]> = {
     'Downloading {0}: {1}%. Plancia will then close and reopen by itself.',
     'Lade {0}: {1} %. Danach schließt sich Plancia und öffnet sich von selbst wieder.',
   ],
-  Aggiornamenti: ['Updates', 'Updates'],
   Aggiorna: ['Update', 'Aktualisieren'],
   'Cerca ora': ['Check now', 'Jetzt suchen'],
   'Apri la pagina': ['Open the page', 'Seite öffnen'],
@@ -555,13 +554,37 @@ export const TEXTS: Record<string, [string, string]> = {
   Scegli: ['Choose', 'Auswählen'],
   'Comando Claude Code': ['Claude Code command', 'Befehl für Claude Code'],
   'Comando Codex': ['Codex command', 'Befehl für Codex'],
-  'Aspetto e file': ['Appearance and files', 'Darstellung und Dateien'],
+  Generali: ['General', 'Allgemein'],
+  'Avvio e aggiornamenti': ['Startup and updates', 'Start und Updates'],
+  'per tutti gli archivi': ['for all vaults', 'für alle Tresore'],
+  'solo per {0}': ['only for {0}', 'nur für {0}'],
+  'I tuoi archivi': ['Your vaults', 'Deine Tresore'],
+  Blocco: ['Lock', 'Sperre'],
+  'Vale anche sul telefono e sugli altri PC.': [
+    'The same on your phone and your other PCs.',
+    'Gilt auch auf dem Handy und auf deinen anderen PCs.',
+  ],
+  'Chiavi e server': ['Keys and servers', 'Schlüssel und Server'],
+  Sessioni: ['Sessions', 'Sitzungen'],
+  Terminale: ['Terminal', 'Terminal'],
+  'Copia e incolla': ['Copy and paste', 'Kopieren und Einfügen'],
+  'Dimensione del carattere': ['Font size', 'Schriftgröße'],
+  'Stato del server sotto al terminale': ['Server status below the terminal', 'Serverstatus unter dem Terminal'],
+  'Processore, memoria, temperatura, dischi e rete.': [
+    'Processor, memory, temperature, disks and network.',
+    'Prozessor, Speicher, Temperatur, Datenträger und Netzwerk.',
+  ],
+  'Copia .bak quando modifico un file': ['.bak copy when I edit a file', '.bak-Kopie beim Bearbeiten einer Datei'],
+  'Lascia la versione di prima accanto al file, sul server.': [
+    'Leaves the earlier version next to the file, on the server.',
+    'Legt die vorige Fassung auf dem Server neben die Datei.',
+  ],
+  'Claude Code e Codex': ['Claude Code and Codex', 'Claude Code und Codex'],
+  'Apri Plancia ad altri programmi AI': ['Open Plancia to other AI programs', 'Plancia für andere KI-Programme öffnen'],
   Lingua: ['Language', 'Sprache'],
   Tema: ['Theme', 'Design'],
   Scuro: ['Dark', 'Dunkel'],
   Chiaro: ['Light', 'Hell'],
-  'Carattere del terminale': ['Terminal font size', 'Schriftgröße im Terminal'],
-  'Copia e incolla nel terminale': ['Copy and paste in the terminal', 'Kopieren und Einfügen im Terminal'],
   'Come MobaXterm': ['Like MobaXterm', 'Wie MobaXterm'],
   'Come Windows': ['Like Windows', 'Wie Windows'],
   'Come Linux': ['Like Linux', 'Wie Linux'],
@@ -591,10 +614,6 @@ export const TEXTS: Record<string, [string, string]> = {
   'Desktop remoti': ['Remote desktops', 'Remotedesktops'],
   'In una finestra propria': ['In their own window', 'In eigenem Fenster'],
   'In una scheda': ['In a tab', 'In einem Tab'],
-  'Quando modifico un file sul server, lascia accanto una copia .bak': [
-    'When I edit a file on the server, leave a .bak copy next to it',
-    'Beim Bearbeiten einer Datei auf dem Server eine .bak-Kopie daneben ablegen',
-  ],
   'Registro integro': ['Log intact', 'Protokoll unverändert'],
   'Registro alterato dalla riga {0}': ['Log altered from line {0} on', 'Protokoll ab Zeile {0} verändert'],
   'Registro esportato': ['Log exported', 'Protokoll exportiert'],
@@ -2390,10 +2409,6 @@ export const TEXTS: Record<string, [string, string]> = {
   'Leggo i processi…': ['Reading the processes…', 'Prozesse werden gelesen…'],
   'Schede di rete': ['Network cards', 'Netzwerkkarten'],
   'Vai al terminale': ['Go to the terminal', 'Zum Terminal'],
-  'Mostra sotto al terminale lo stato del server: processore, memoria, temperatura, dischi e rete': [
-    'Show the server status below the terminal: processor, memory, temperature, disks and network',
-    'Serverstatus unter dem Terminal anzeigen: Prozessor, Speicher, Temperatur, Datenträger und Netzwerk',
-  ],
   "Si usa e si modifica gratis, ma non per scopi commerciali (PolyForm Noncommercial 1.0.0). È fornita così com'è, senza garanzia.":
     [
       'Free to use and modify, but not for commercial purposes (PolyForm Noncommercial 1.0.0). Provided as is, without warranty.',
@@ -2462,15 +2477,6 @@ export const TEXTS: Record<string, [string, string]> = {
       'Connected programs can use the permissions set here without further confirmations. Only SSH sessions with AI enabled are available; terminals may include existing text.',
       'Verbundene Programme können die hier gesetzten Berechtigungen ohne weitere Bestätigung nutzen. Nur SSH-Sitzungen mit aktiver KI sind verfügbar; Terminals können vorhandenen Text enthalten.',
     ],
-  'Acceso: i programmi collegati usano direttamente le operazioni che abiliti qui.': [
-    'On: connected programs can directly use the operations you enable here.',
-    'An: Verbundene Programme können hier erlaubte Aktionen direkt nutzen.',
-  ],
-  'Spento: puoi scegliere i permessi prima di attivare MCP.': [
-    'Off: you can choose permissions before turning on MCP.',
-    'Aus: Du kannst Berechtigungen vor der Aktivierung von MCP auswählen.',
-  ],
-  'Permessi MCP': ['MCP permissions', 'MCP-Berechtigungen'],
   'Elencare le sessioni condivise': ['List shared sessions', 'Freigegebene Sitzungen auflisten'],
   'Leggere il terminale condiviso': ['Read the shared terminal', 'Freigegebenes Terminal lesen'],
   'Leggere le metriche già raccolte (CPU, memoria, uptime)': [
@@ -2521,8 +2527,8 @@ export const TEXTS: Record<string, [string, string]> = {
       'Mit Gesicht, Fingerabdruck oder Windows-PIN entsperren: Wer diese PIN kennt, kann Plancia öffnen. Das Passwort bleibt und wird alle 30 Tage abgefragt.',
     ],
   Avvio: ['Startup', 'Start'],
-  "Avvia all'avvio di Windows": ['Start when Windows starts', 'Beim Start von Windows starten'],
-  "Avvia all'accensione del PC": ['Start when the PC starts', 'Beim Start des PCs starten'],
+  "Avvia all'avvio di Windows": ['Start with Windows', 'Mit Windows starten'],
+  "Avvia all'accensione del PC": ['Start with the PC', 'Mit dem PC starten'],
   'Plancia parte da sola quando accedi al PC, ridotta a icona e bloccata.': [
     'Plancia starts by itself when you sign in to the PC, minimised and locked.',
     'Plancia startet von selbst, wenn du dich am PC anmeldest, minimiert und gesperrt.',
@@ -3085,11 +3091,6 @@ export const TEXTS: Record<string, [string, string]> = {
     'Opens the vault in a window of its own',
     'Öffnet den Tresor in einem eigenen Fenster',
   ],
-  'Lingua, tema e carattere valgono per tutti gli archivi. Tutto il resto qui vale solo per quello di questa finestra.':
-    [
-      'Language, theme and font size apply to all vaults. Everything else here applies only to the one of this window.',
-      'Sprache, Design und Schriftgröße gelten für alle Tresore. Alles andere hier gilt nur für den Tresor dieses Fensters.',
-    ],
   "Nome dell'archivio di questa finestra": ['Name of the vault in this window', 'Name des Tresors in diesem Fenster'],
   "In {0} c'è un archivio con un'altra password principale: non l'ho collegato. Plancia ora propone un posto solo per questo archivio":
     [

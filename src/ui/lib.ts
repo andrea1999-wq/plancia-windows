@@ -19,6 +19,7 @@ import { kindOf, target } from './kinds'
 import { folderColor } from '../shared/colors'
 import { getLang, setLang, tr } from '../shared/i18n'
 import { clear } from '../shared/names'
+import type { SettingsTab } from './settings'
 
 export interface AppState {
   status: 'nuovo' | 'bloccato' | 'aperto'
@@ -186,8 +187,8 @@ export const ui = {
     | null
     | { type: 'session'; session?: Partial<PublicSession> }
     | { type: 'group'; path: string; parent?: string }
-    /** `vaults`: to begin with that part. */
-    | { type: 'settings'; vaults?: boolean }
+    | { type: 'settings'; tab?: SettingsTab }
+    | { type: 'password' }
     | { type: 'info' }
     | { type: 'audit' }
     | { type: 'palette' }

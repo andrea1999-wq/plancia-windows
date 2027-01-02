@@ -114,6 +114,7 @@ const listed = async args => JSON.stringify(await ask(args, 'tools/call', { name
       '() => [...document.querySelectorAll("button")].find(b => /^Impostazioni/.test(b.title || b.innerText.trim())).click()',
     )
   await settings()
+  await A.click('Archivi')
   await until(() => A.has('Un altro archivio'), 'impostazioni')
   await A.click('Aggiungi')
   await A.fill('Nome', 'Privato')

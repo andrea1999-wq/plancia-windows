@@ -667,11 +667,13 @@ const STEPCA = process.env.STEPCA
       assert.match(await m.tool('list_sessions'), /Nessuna sessione/)
       assert.match(await m.tool('read_terminal', { session_id: a }), /^ERR/)
       await ev('() => { document.querySelector("[title^=Impostazioni]").click() }')
-      await until(() => has('Permessi MCP'), 'permessi MCP')
+      await until(() => ev('() => !!document.querySelector("#set-ai")'), 'impostazioni')
+      await ev('() => document.querySelector("#set-ai").click()')
+      await until(() => has('Leggere il terminale condiviso'), 'permessi MCP')
       shot('p-mcp')
       const toggleRead = () =>
         ev(
-          '() => [...document.querySelectorAll(".modal label")].find(l => l.innerText.trim() === "Leggere il terminale condiviso").querySelector("input").click()',
+          '() => [...document.querySelectorAll(".modal label")].find(l => l.innerText.trim() === "Leggere il terminale condiviso").querySelector("button").click()',
         )
       await toggleRead()
       await until(

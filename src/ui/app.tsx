@@ -9,6 +9,7 @@ import './styles/forms.css'
 import './styles/pages.css'
 import './styles/lists.css'
 import './styles/dashboard.css'
+import './styles/settings.css'
 import { render } from 'preact'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { tr } from '../shared/i18n'
@@ -51,6 +52,7 @@ import { Palette } from './palette'
 import { ProposalCard } from './proposal'
 import { GroupEditor, SessionEditor } from './session'
 import { Settings } from './settings'
+import { PasswordEditor } from './settings/security'
 import { Sidebar } from './sidebar'
 import { TermView } from './term'
 import { Menu } from './menu'
@@ -599,7 +601,7 @@ function App() {
                         await call('syncNow')
                         toast(tr`Sincronizzato`)
                       })
-                    : set({ modal: { type: 'settings' } })
+                    : set({ modal: { type: 'settings', tab: 'vaults' } })
                 }
               >
                 <Icon n={s === 'ok' ? 'cloud' : 'cloudOff'} />
@@ -660,7 +662,8 @@ function App() {
         )}
         {isOpen && u.modal?.type === 'session' && <SessionEditor session={u.modal.session} />}
         {isOpen && u.modal?.type === 'group' && <GroupEditor path={u.modal.path} parent={u.modal.parent} />}
-        {isOpen && u.modal?.type === 'settings' && <Settings vaults={u.modal.vaults} />}
+        {isOpen && u.modal?.type === 'settings' && <Settings tab={u.modal.tab} />}
+        {isOpen && u.modal?.type === 'password' && <PasswordEditor />}
         {isOpen && u.modal?.type === 'info' && <InfoView />}
         {isOpen && u.modal?.type === 'audit' && <AuditView />}
         {isOpen && u.modal?.type === 'tunnels' && <Tunnels />}

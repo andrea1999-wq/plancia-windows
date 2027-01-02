@@ -193,7 +193,8 @@ const PW = 'password-di-prova',
   x('key', 'ctrl+c')
 
   await A.click('Impostazioni')
-  await until(() => A.has('Copia e incolla nel terminale'), 'impostazioni')
+  await A.click('Sessioni')
+  await until(() => A.has('Copia e incolla'), 'impostazioni')
   await A.ev(
     '() => [...document.querySelectorAll("label")].find(l => l.innerText.startsWith("Copia e incolla")).scrollIntoView({ block: "center" })',
   )

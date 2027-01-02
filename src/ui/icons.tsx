@@ -1,6 +1,7 @@
 const P: Record<string, string> = {
   plug: 'M7 4v5M17 4v5M5 9h14v3a7 7 0 01-14 0zM12 19v3',
   terminal: 'M4 17l6-5-6-5M12 19h8',
+  sliders: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6',
   monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
   folder: 'M3 6a1 1 0 011-1h5l2 3h9a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1z',
   folderPlus: 'M3 6a1 1 0 011-1h5l2 3h9a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1zM12 11v5M9.500 13.500h5',
