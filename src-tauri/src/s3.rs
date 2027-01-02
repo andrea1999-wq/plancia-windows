@@ -675,6 +675,9 @@ impl Remote for S3 {
     fn owed(&self) -> usize {
         self.owed.load(SeqCst)
     }
+    fn is_store(&self, path: &str) -> bool {
+        split(path).is_ok_and(|(_, k)| k.is_empty())
+    }
     async fn remove(&self, f: &str, dir: bool) -> E<()> {
         let (b, k) = split(f)?;
         if !dir {
@@ -697,7 +700,7 @@ mod tests {
         fake::{Dir, Yes, key, opened},
         pending::{Books, Pending},
         relocate::relocate,
-        transfer::{Item, Job, copy, upload},
+        transfer::{Item, Job, copy, delete, upload},
     };
     use std::{collections::BTreeMap, sync::Mutex};
     use tokio_util::sync::CancellationToken;
@@ -859,6 +862,7 @@ mod tests {
                 }
                 String::new()
             }
+            "GET" if key == "/" => "<R><Bucket><Name>b</Name></Bucket></R>".into(),
             "GET" if query.contains("list-type") => {
                 let one = |(k, n): (&String, &usize)| {
                     let k = k.trim_start_matches("/b/");
@@ -1183,6 +1187,20 @@ mod tests {
         assert_eq!(s.open.lock().unwrap().len(), 1);
         opened(&Pending::new(&dir.0), &*r).await;
         assert!(s.open.lock().unwrap().is_empty() && !dir.0.join("in-corso.json").exists())
+    }
+    #[tokio::test]
+    async fn a_bucket_with_something_in_it_stays() {
+        let (s, r) = store().await;
+        s.objects.lock().unwrap().insert("/b/x".into(), 1);
+        let yes = Yes::default();
+        let job = Job { front: &yes, stop: Default::default() };
+        let gone = delete(&job, &*r, &[Item { path: "/b".into(), dir: true }]).await.unwrap().unwrap();
+        assert_eq!(gone.skipped, [("/b".to_string(), "La cartella non è vuota".to_string())]);
+        assert!(yes.0.lock().unwrap().is_empty());
+        assert!(!s.asked.lock().unwrap().iter().any(|a| a.starts_with("DELETE")));
+        // What is in it can still be deleted.
+        delete(&job, &*r, &[Item { path: "/b/x".into(), dir: false }]).await.unwrap().unwrap();
+        assert!(s.objects.lock().unwrap().is_empty())
     }
     /// Examples from the AWS documentation.
     #[test]

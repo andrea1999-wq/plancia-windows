@@ -1292,6 +1292,10 @@ async fn refuse_delete(r: &dyn Remote, tree: &Tree<String>) -> Option<String> {
     if let Some(n) = tree.leaves.iter().find(|n| unreadable(&n.e.name)) {
         return Some(tr!("Non elimino niente: {0} ha un nome che Plancia non sa leggere", n.from));
     }
+    // One "yes" must not cost a whole bucket.
+    if tree.leaves.len() + tree.folders.len() > 1 && tree.folders.iter().any(|n| r.is_store(&n.from)) {
+        return Some(tr!("La cartella non è vuota"));
+    }
     let mount = mounted(r, tree).await?;
     Some(tr!("In {0} è collegato un altro disco: si svuoterebbe. Scollegalo prima", mount))
 }

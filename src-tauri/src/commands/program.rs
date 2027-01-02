@@ -4,11 +4,11 @@ use super::{Answer, Call, NOTHING, dialogs::pick};
 use crate::{
     app,
     app::{defaults, heavy, test},
-    drive, explorer, mcp, tr,
+    drive, explorer, mcp, tr, vaults,
 };
 use serde_json::{Value, json};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::SeqCst},
     time::Duration,
 };
@@ -104,17 +104,50 @@ pub async fn run(call: &Call<'_>) -> Answer {
                 }
             })?;
             app.apply_lang();
+            let keys: Vec<String> = call.value(0).as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
+            heavy(move || vaults::share(app, &keys)).await;
+            app.push();
+            Value::Null
+        }
+        "vaultEdit" => {
+            let (id, name, color) = (id.to_string(), call.text(1).to_string(), call.text(2).to_string());
+            heavy(move || vaults::edit(app, &id, &name, &color)).await?;
+            app.push();
+            Value::Null
+        }
+        "vaultRemove" => {
+            let l = vaults::list(app);
+            let Some(v) = l.iter().find(|v| v["id"] == id) else { return NOTHING };
+            let name = v["name"].as_str().unwrap_or("");
+            if v["open"] == true {
+                return Err(tr!("Prima chiudi questo archivio"));
+            }
+            // The id comes from the list. If nothing was ever created there is nothing to explain.
+            if !vaults::untouched(&app.places.beside(id))
+                && !app
+                .confirm(
+                    tr!("Togliere {0} dall'elenco?", name),
+                    tr!("Il file sul drive e la copia su questo PC restano. Per riaverlo aggiungi un archivio con lo stesso nome, poi ricollega il drive."),
+                    tr!("Togli"),
+                    false,
+                )
+                .await
+            {
+                return NOTHING;
+            }
+            let id = id.to_string();
+            heavy(move || vaults::remove(app, &id)).await?;
             app.push();
             Value::Null
         }
         "syncPick" => {
             if let Some(f) = pick(tr!("Scegli una cartella dentro il tuo drive"), true, None).await {
-                sync_to(f.join("archivio.plancia").to_string_lossy().into_owned()).await?
+                sync_to(f.join(crate::places::VAULT).to_string_lossy().into_owned()).await?
             }
             Value::Null
         }
         "syncDrive" => {
-            let f = on_drive(call.text(0).to_string()).await?;
+            let f = offered(call.text(0).to_string(), false).await?;
             let g = f.clone();
             heavy(move || std::fs::create_dir_all(g.parent().unwrap())).await.map_err(|e| e.to_string())?;
             sync_to(f.to_string_lossy().into_owned()).await?;
@@ -125,7 +158,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
             Value::Null
         }
         "syncNow" => {
-            heavy(|| app.store.sync()).await;
+            heavy(|| vaults::sync(app)).await;
             app.push();
             Value::Null
         }
@@ -164,19 +197,83 @@ pub async fn run(call: &Call<'_>) -> Answer {
     }))
 }
 
-/// The interface can only point to a file inside one of the drives found, never to an arbitrary path.
-pub async fn on_drive(f: String) -> Result<PathBuf, String> {
-    heavy(move || drive::find(&home()).into_iter().map(|d| d.file()).find(|x| x.to_string_lossy() == f))
-        .await
-        .ok_or_else(|| tr!("Questo drive non c'è più"))
+/// The interface can only point to a file inside one of the drives found, never to an arbitrary path. `empty`: to start
+/// from a vault that another PC has put there.
+async fn offered(f: String, empty: bool) -> Result<PathBuf, String> {
+    heavy(move || {
+        let usual = drive::find(&home()).iter().map(|d| d.file()).collect();
+        let l = vaults::on_drives(&app().places, usual, empty).into_iter();
+        l.flat_map(|s| s.more.into_iter().map(|m| m.1).chain([s.file])).find(|x| x.to_string_lossy() == f)
+    })
+    .await
+    .ok_or_else(|| tr!("Questo drive non c'è più"))
+}
+pub async fn first_from(f: String) -> Result<PathBuf, String> {
+    offered(f, true).await
 }
 
-async fn sync_to(f: String) -> Result<(), String> {
-    app().set(|o| {
-        o.insert("syncFile".into(), json!(f));
-    })?;
+async fn connect(f: String) {
     app().store.set_sync_file(&f);
     heavy(|| app().store.sync()).await;
+}
+/// The earlier place stays. `refused`: from now on another one is offered instead of this.
+async fn stay(f: String, refused: bool) -> Result<(), String> {
+    let before = heavy(move || {
+        if refused {
+            vaults::decline(app(), &f)?
+        }
+        vaults::back(app())
+    })
+    .await?;
+    connect(before).await;
+    app().push();
+    Ok(())
+}
+async fn sync_to(f: String) -> Result<(), String> {
+    // A double click: the first one is already at it, and may be asking.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let Ok(_one) = ONE.try_lock() else { return Ok(()) };
+    let g = f.clone();
+    heavy(move || vaults::claim(app(), &g)).await?;
+    connect(f.clone()).await;
+    let state = || app().store.sync_state()["state"].clone();
+    let place = PathBuf::from(&f).parent().unwrap_or(Path::new("")).display().to_string();
+    // A drive may put yet another one there while the user is thinking: then it is asked again.
+    while state() == "estraneo"
+        && let Some(who) = app().store.stranger()
+    {
+        let what = tr!(
+            "In questo file c'è un archivio che non ha niente in comune con quello aperto: sembra un altro. Se unisci, i contenuti si mescolano qui e nel file."
+        );
+        let other = tr!("Se annulli, Plancia propone un posto solo per questo archivio.");
+        let text = format!("{place}\n\n{what}\n\n{other}");
+        let says = app().decide(tr!("Unire con questo file?"), text, tr!("Unisci")).await;
+        // Locked in the meantime: that is no answer, and nobody has refused this place.
+        if says != Some(true) || app().store.status() != "aperto" {
+            return stay(f, says == Some(false)).await;
+        }
+        app().store.welcome(who);
+        heavy(|| app().store.sync()).await;
+        // Locked just now: nobody knows how far it got. The earlier place stays, and if the two are already one, this
+        // one can be chosen again without a question.
+        if app().store.status() != "aperto" {
+            return stay(f, false).await;
+        }
+    }
+    // Nobody has looked into the file yet, because Plancia was locked at this very moment.
+    if state() == "off" && !f.is_empty() {
+        return stay(f, false).await;
+    }
+    // Somebody else's vault, most likely: each has a password of its own. Staying here would lead nowhere.
+    let g = f.clone();
+    if state() == "password" && !heavy(move || vaults::known(app(), &g)).await {
+        stay(f, true).await?;
+        return Err(tr!(
+            "In {0} c'è un archivio con un'altra password principale: non l'ho collegato. Plancia ora propone un posto solo per questo archivio",
+            place
+        ));
+    }
+    vaults::settle(app())?;
     app().push();
     Ok(())
 }

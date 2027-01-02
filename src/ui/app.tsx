@@ -10,7 +10,7 @@ import './styles/pages.css'
 import './styles/lists.css'
 import './styles/dashboard.css'
 import { render } from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { tr } from '../shared/i18n'
 import { DeskView, DeskWindow } from './desk'
 import { ClashDialog } from './clash'
@@ -29,6 +29,7 @@ import {
   closeTab,
   fullTab,
   getState,
+  lock,
   lockNow,
   moveTab,
   on,
@@ -44,6 +45,7 @@ import {
   useUi,
   wake,
 } from './lib'
+import { useVaultHue, VaultEditor, VaultName } from './vaults'
 import { Dashboard, MonBar, useWatched, whole } from './mon'
 import { Palette } from './palette'
 import { ProposalCard } from './proposal'
@@ -504,12 +506,27 @@ function App() {
   useEffect(() => {
     if (app) document.documentElement.dataset.theme = app.settings.theme
   }, [app?.settings.theme])
-  useEffect(() => {
-    if (app?.status !== 'aperto') {
-      ;(document.activeElement as HTMLElement)?.blur()
-      if (ui.full) fullTab(null)
-    }
+  // Before the lock screen takes the keyboard, otherwise it would lose it here. Whoever unlocks goes on where they
+  // were: in a server's terminal, or next to it with the AI.
+  const kept = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    if (app?.status === 'aperto') return
+    kept.current = document.activeElement as HTMLElement | null
+    kept.current?.blur()
+    if (ui.full) fullTab(null)
   }, [app?.status])
+  useEffect(() => {
+    if (app?.status !== 'aperto') return
+    const free = !document.activeElement || document.activeElement === document.body,
+      e = kept.current
+    if (free && !lock.half && !ui.modal && !ui.asks.length) {
+      if (e?.isConnected && e !== document.body) e.focus()
+      // Locked from the quick search, for example, which is gone.
+      else (window as any).__terms?.[ui.active[ui.focus] ?? '']?.focus()
+    }
+    lock.half = false
+  }, [app?.status])
+  const vaultHue = useVaultHue()
   if (!app) return null
   const isOpen = app.status === 'aperto',
     everOpen = isOpen || u.tabs.length > 0,
@@ -517,13 +534,20 @@ function App() {
     s = app.sync.state
   return (
     <>
-      <div class={'shell plat-' + app.platform} inert={!isOpen}>
-        <header class="bar">
-          <button class="ib" title={tr`Mostra o nascondi i server`} onClick={() => set({ sidebar: !u.sidebar })}>
+      <div class={'shell plat-' + app.platform}>
+        <header class="bar" style={vaultHue}>
+          <button
+            class="ib"
+            inert={!isOpen}
+            title={tr`Mostra o nascondi i server`}
+            onClick={() => set({ sidebar: !u.sidebar })}
+          >
             <Icon n="sidebar" />
           </button>
           <Logo s={22} />
           <b class="brand">Plancia</b>
+          {/* The only thing up here that works while Plancia is locked. */}
+          <VaultName />
           {isOpen && (
             <button
               class={'chip gaugeb' + (u.dash !== null ? ' on' : '')}
@@ -590,14 +614,15 @@ function App() {
               <button class="ib" title={tr`Impostazioni`} onClick={() => set({ modal: { type: 'settings' } })}>
                 <Icon n="gear" />
               </button>
-              <button class="ib" title={tr`Blocca`} onClick={lockNow}>
+              {/* The keyboard stays where it is, and is there again after unlocking. */}
+              <button class="ib" title={tr`Blocca`} onMouseDown={e => e.preventDefault()} onClick={lockNow}>
                 <Icon n="lock" />
               </button>
             </>
           )}
         </header>
         {everOpen && (
-          <main>
+          <main inert={!isOpen}>
             {u.sidebar && isOpen && <Sidebar />}
             <div
               class={'stage n' + n}
@@ -635,12 +660,13 @@ function App() {
         )}
         {isOpen && u.modal?.type === 'session' && <SessionEditor session={u.modal.session} />}
         {isOpen && u.modal?.type === 'group' && <GroupEditor path={u.modal.path} parent={u.modal.parent} />}
-        {isOpen && u.modal?.type === 'settings' && <Settings />}
+        {isOpen && u.modal?.type === 'settings' && <Settings vaults={u.modal.vaults} />}
         {isOpen && u.modal?.type === 'info' && <InfoView />}
         {isOpen && u.modal?.type === 'audit' && <AuditView />}
         {isOpen && u.modal?.type === 'tunnels' && <Tunnels />}
         {isOpen && u.modal?.type === 'vpn' && <VpnView />}
         {isOpen && u.modal?.type === 'hostca' && <HostCaView />}
+        {isOpen && u.modal?.type === 'vault' && <VaultEditor vault={u.modal.vault} gate={u.modal.gate} />}
         {isOpen && u.modal?.type === 'snippets' && <Snippets tabId={u.modal.tabId} />}
         {isOpen && u.modal?.type === 'multi' && <Multi command={u.modal.command} />}
         {isOpen && u.modal?.type === 'palette' && <Palette />}
@@ -656,6 +682,11 @@ function App() {
         {isOpen && u.menu && <Menu m={u.menu} />}
       </div>
       {!isOpen && <Gate />}
+      {!isOpen && u.modal?.type === 'vault' && u.modal.gate && (
+        <div class="on-gate">
+          <VaultEditor gate />
+        </div>
+      )}
       <div class="toasts" role="status">
         {u.toasts.map(t => (
           <div key={t.id} class={t.bad ? 'bad' : ''}>

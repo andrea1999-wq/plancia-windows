@@ -146,16 +146,22 @@ pub fn open(a: &'static App, id: &str) -> Result<(), String> {
         return Ok(());
     }
     let b = WebviewWindowBuilder::new(&a.h, &label, WebviewUrl::App(format!("index.html#desktop={id}").into()))
-        .title(format!("{} – Plancia", s(&x, "name")))
+        .title(format!("{} – {}", s(&x, "name"), crate::vaults::title(a)))
         .inner_size(1300., 820.)
         .min_inner_size(640., 420.)
         .decorations(false)
+        .background_color(crate::app::paper(&a.settings()))
         .disable_drag_drop_handler()
         .on_navigation(crate::at_home);
     // On Windows WebView2 would ask for permission to use the clipboard at the first connection.
     #[cfg(windows)]
     let b = b.enable_clipboard_access();
+    let b = match a.places.webview() {
+        Some(d) => b.data_directory(d),
+        None => b,
+    };
     let w = b.build().map_err(|e| e.to_string())?;
+    crate::vaults::mark(a, &w);
     a.desks.0.lock().unwrap().insert(id.into(), Desk::default());
     // The saved position counts only if it still falls on a screen that is on.
     if let Ok(b) = serde_json::from_value::<Rect>(a.settings()["desks"][id]["bounds"].clone())
@@ -200,9 +206,14 @@ pub fn open(a: &'static App, id: &str) -> Result<(), String> {
                 }
                 tell_minimised(a, &me, &low)
             }
-            // On several screens the window stays above the taskbar only while it is being used.
-            WindowEvent::Focused(on) if full(a).is_some_and(|f| f.len() > 1) => {
-                let _ = me.set_always_on_top(*on);
+            WindowEvent::Focused(on) => {
+                // On several screens the window stays above the taskbar only while it is being used.
+                if full(a).is_some_and(|f| f.len() > 1) {
+                    let _ = me.set_always_on_top(*on);
+                }
+                if *on {
+                    crate::vaults::ahead(a, &me)
+                }
             }
             _ => {}
         }

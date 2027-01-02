@@ -54,7 +54,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
             app.push();
             json!(on)
         }
-        "mcpSetup" => mcp::setup(),
+        "mcpSetup" => mcp::setup(app),
         "aiDirPick" => {
             if let Some(f) = pick(String::new(), true, None).await {
                 app.set(|o| {

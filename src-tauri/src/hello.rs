@@ -3,6 +3,7 @@
 //! recognising the user: without it the file is of no use.
 use crate::{
     app::test,
+    places::Places,
     store::write_atomic,
     tr,
     vault::{self, Fail, Kdf, Unlocked},
@@ -14,10 +15,7 @@ use aes_gcm::{
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    path::{Path, PathBuf},
-    sync::OnceLock,
-};
+use std::{path::PathBuf, sync::OnceLock};
 use zeroize::Zeroizing;
 
 #[derive(Serialize, Deserialize)]
@@ -64,8 +62,8 @@ fn aad(k: &Kdf) -> String {
     serde_json::to_string(k).unwrap()
 }
 impl Hello {
-    pub fn new(dir: &Path) -> Self {
-        Self { file: dir.join("sblocco-hello.json"), can: OnceLock::new() }
+    pub fn new(places: &Places) -> Self {
+        Self { file: places.hello(), can: OnceLock::new() }
     }
     /// Asks Windows whether Hello is ready. It may take a moment: it is done only once, away from the window.
     pub fn look(&self) -> bool {
@@ -272,7 +270,7 @@ mod tests {
         // SAFETY: no other test reads or writes this variable.
         unsafe { std::env::set_var("PLANCIA_HELLO", d.join("windows")) }
         say("uno");
-        let (h, a) = (Hello::new(&d), Store::new(&d).unwrap());
+        let (h, a) = (Hello::new(&Places::new(d.clone())), Store::new(&d).unwrap());
         assert_eq!(h.state(), "no");
         assert!(h.look());
         assert_eq!(h.state(), "spento");
@@ -297,7 +295,7 @@ mod tests {
         a.put(vec![json!({ "id": "2", "type": "session" })]).unwrap();
         a.sync();
         assert_eq!(a.sync_state()["state"], "ok");
-        // A file on kDrive created with another salt: without typing the password it can't be read, and this is said.
+        // A file on kDrive with the same vault but another salt: without typing the password it can't be read, and this is said.
         let other = Store::new(&{
             let o = d.join("altro");
             std::fs::create_dir(&o).unwrap();
@@ -305,6 +303,7 @@ mod tests {
         })
         .unwrap();
         other.create("cavallo blu tranquillo").unwrap();
+        other.put(a.items("session")).unwrap();
         let mine = std::fs::read(&f).unwrap();
         std::fs::copy(&other.file, &f).unwrap();
         a.sync();

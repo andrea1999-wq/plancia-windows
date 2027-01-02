@@ -97,12 +97,12 @@ pub async fn open(app: &'static App, id: String, which: &str, cols: u16, rows: u
         (if claude { "Claude Code" } else { "Codex" }, vault::hex::<32>()?, format!("http://127.0.0.1:{port}/mcp"));
     let dir = Some(s(&set, "aiDir"))
         .filter(|d| !d.is_empty() && Path::new(d).is_dir())
-        .map_or_else(|| app.dir.join("lavoro-ai"), PathBuf::from);
+        .map_or_else(|| app.places.ai_work(), PathBuf::from);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut args: Vec<String> = words.map(String::from).collect();
     if claude {
         // The token stays in the process's environment: only its name ends up on disk.
-        let cfg = app.dir.join("claude-mcp.json");
+        let cfg = app.places.claude_mcp();
         std::fs::write(&cfg, json!({
             "mcpServers": {
                 "plancia": { "type": "http", "url": url, "headers": { "Authorization": "Bearer ${PLANCIA_TOKEN}" } },

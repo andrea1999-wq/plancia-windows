@@ -132,6 +132,10 @@ pub trait Remote: Send + Sync {
     fn whole(&self) -> bool {
         false
     }
+    /// A store of its own, like an S3 bucket: it is only deleted when it is empty.
+    fn is_store(&self, _path: &str) -> bool {
+        false
+    }
     /// Size of a file just written; None = the server doesn't say it.
     async fn size(&self, f: &str) -> E<Option<u64>> {
         Ok(self.stat(f).await?.map(|e| e.size))

@@ -8,6 +8,7 @@ use crate::{
     i18n,
     jobs::{Held, Jobs},
     pending::Pending,
+    places::Places,
     rdp::Bridge,
     ssh::s,
     stepca,
@@ -18,13 +19,13 @@ use crate::{
     tunnels::Tunnels,
     update::Updater,
     vault,
+    vaults::{self, Vaults},
     vpn::{self, Vpns},
     x11,
 };
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
-    path::PathBuf,
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicI64, Ordering::SeqCst},
@@ -49,7 +50,10 @@ pub struct Q {
 type Asks = HashMap<String, (oneshot::Sender<Option<Vec<String>>>, String)>;
 pub struct App {
     pub h: AppHandle,
-    pub dir: PathBuf,
+    pub places: Places,
+    /** See `vaults::take`: nobody else is at work in the vault's folder until the end of the program. */
+    _hold: Option<std::fs::File>,
+    pub vaults: Vaults,
     pub store: Store,
     settings: RwLock<Map<String, Value>>,
     asks: Mutex<Asks>,
@@ -115,22 +119,25 @@ impl Drop for Asked<'_> {
     }
 }
 impl App {
-    pub fn new(h: AppHandle, dir: PathBuf) -> Result<Self, String> {
-        vpn::clean(&dir);
-        let audit = Audit::new(&dir);
-        let pending = Pending::new(&dir);
-        let store = Store::new(&dir).map_err(|e| e.to_string())?;
+    /// `hold` comes from `vaults::take`.
+    pub fn new(h: AppHandle, places: Places, hold: Option<std::fs::File>) -> Result<Self, String> {
+        vpn::clean(places.vault_dir());
+        let audit = Audit::new(&places);
+        let pending = Pending::new(places.vault_dir());
+        let store = Store::new(places.vault_dir()).map_err(|e| e.to_string())?;
         let mut set = defaults();
         if let Some(Value::Object(o)) =
-            std::fs::read_to_string(dir.join("impostazioni.json")).ok().and_then(|t| serde_json::from_str(&t).ok())
+            std::fs::read_to_string(places.settings()).ok().and_then(|t| serde_json::from_str(&t).ok())
         {
             set.extend(o)
         }
         store.set_sync_file(set["syncFile"].as_str().unwrap_or(""));
-        let hello = Hello::new(&dir);
+        let hello = Hello::new(&places);
         let a = Self {
             h,
-            dir,
+            places,
+            _hold: hold,
+            vaults: Default::default(),
             store,
             hello,
             settings: RwLock::new(set),
@@ -165,8 +172,7 @@ impl App {
     pub fn set(&self, f: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
         let mut w = self.settings.write().unwrap();
         f(&mut w);
-        write_atomic(&self.dir.join("impostazioni.json"), &serde_json::to_string_pretty(&*w).unwrap())
-            .map_err(|e| e.to_string())
+        write_atomic(&self.places.settings(), &serde_json::to_string_pretty(&*w).unwrap()).map_err(|e| e.to_string())
     }
     pub fn apply_lang(&self) {
         i18n::set(&language(&self.settings()))
@@ -214,6 +220,11 @@ impl App {
         }
         tokio::time::timeout(patience, rx).await.map_err(|_| ())?.map_err(|_| ())
     }
+    /// For a "no" with consequences: None = nobody has answered.
+    pub async fn decide(&self, title: String, text: String, ok: String) -> Option<bool> {
+        let q = Q { title, text: Some(text), ok, danger: true, ..Q::default() };
+        self.ask_within("main", q, PATIENCE).await.ok().map(|a| a.is_some())
+    }
     pub async fn confirm(&self, title: String, text: String, ok: String, danger: bool) -> bool {
         self.confirm_in("main", title, text, ok, danger).await
     }
@@ -259,6 +270,7 @@ impl App {
             "explorer": explorer::ready(),
             "lang": i18n::get(),
             "version": env!("CARGO_PKG_VERSION"),
+            "vaults": vaults::list(self),
             "hello": self.hello.state(),
             "autostart": autostart,
             "quiet": crate::quiet(),
@@ -353,6 +365,14 @@ impl App {
     }
     pub fn touch(&self) {
         self.last.store(vault::now(), SeqCst)
+    }
+}
+/// What a window shows before its page is there: the page's own background, see `--bg` in src/ui/styles/base.css.
+pub fn paper(set: &Value) -> tauri::window::Color {
+    if s(set, "theme") == "chiaro" {
+        tauri::window::Color(0xf4, 0xf5, 0xf8, 255)
+    } else {
+        tauri::window::Color(0x0c, 0x0e, 0x14, 255)
     }
 }
 pub fn language(set: &Value) -> String {

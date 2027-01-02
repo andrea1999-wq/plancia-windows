@@ -1580,6 +1580,8 @@ export const TEXTS: Record<string, [string, string]> = {
     'An item with this name already exists',
     'Ein Element mit diesem Namen existiert bereits',
   ],
+  'Eliminare {0}?': ['Delete {0}?', '{0} löschen?'],
+  'Nome non valido': ['Invalid name', 'Ungültiger Name'],
   'La cartella non è vuota': ['The folder is not empty', 'Der Ordner ist nicht leer'],
   'ATTENZIONE: {0} di {1} è cambiata': ['WARNING: {0} of {1} has changed', 'ACHTUNG: {0} von {1} hat sich geändert'],
   'Accetta la nuova identità': ['Accept the new identity', 'Neue Identität akzeptieren'],
@@ -2866,4 +2868,182 @@ export const TEXTS: Record<string, [string, string]> = {
     'The Headscale server must use https: with http, anyone in between can impersonate it',
     'Der Headscale-Server muss https verwenden: Mit http kann sich jemand dazwischen für ihn ausgeben',
   ],
+  Principale: ['Main', 'Haupttresor'],
+  'Archivio {0}': ['Vault {0}', 'Tresor {0}'],
+  Archivi: ['Vaults', 'Tresore'],
+  'Altri archivi': ['Other vaults', 'Andere Tresore'],
+  'già aperto': ['open', 'offen'],
+  'Nome del nuovo archivio': ['Name of the new vault', 'Name des neuen Tresors'],
+  'Archivio di questa finestra': ['The vault of this window', 'Tresor dieses Fensters'],
+  'Questa finestra': ['This window', 'Dieses Fenster'],
+  "Aperto in un'altra finestra": ['Open in another window', 'In einem anderen Fenster offen'],
+  'Un altro archivio': ['Another vault', 'Weiterer Tresor'],
+  'Per esempio Lavoro e Privato. Ognuno ha la sua password, la sua finestra e il suo file sul drive: restano separati e possono stare aperti insieme.':
+    [
+      'For example Work and Private. Each has its own password, its own window and its own file on the drive: they stay separate and can be open together.',
+      'Zum Beispiel Arbeit und Privat. Jeder hat sein eigenes Passwort, sein eigenes Fenster und seine eigene Datei im Cloudspeicher: Sie bleiben getrennt und können gleichzeitig offen sein.',
+    ],
+  'Modifica archivio': ['Edit vault', 'Tresor bearbeiten'],
+  'Nuovo archivio': ['New vault', 'Neuer Tresor'],
+  'Nuovo archivio: {0}': ['New vault: {0}', 'Neuer Tresor: {0}'],
+  '{0} è bloccato': ['{0} is locked', '{0} ist gesperrt'],
+  'Aggiungi e apri': ['Add and open', 'Hinzufügen und öffnen'],
+  "Togli dall'elenco": ['Remove from the list', 'Aus der Liste nehmen'],
+  'es. Lavoro, Privato': ['e.g. Work, Private', 'z. B. Arbeit, Privat'],
+  'Nome e colore sono gli stessi su tutti i tuoi dispositivi e si leggono anche con Plancia bloccata. Il nome può diventare quello di una cartella nel tuo drive.':
+    [
+      'Name and colour are the same on all your devices and can be read with Plancia locked too. The name may become that of a folder in your drive.',
+      'Name und Farbe sind auf allen deinen Geräten gleich und auch bei gesperrtem Plancia zu sehen. Der Name kann auch als Ordnername in deinem Cloudspeicher stehen.',
+    ],
+  "Si apre una finestra nuova: lì scegli se creare l'archivio o aprire il file di uno che hai già.": [
+    'A new window opens: there you choose whether to create the vault or open the file of one you already have.',
+    'Ein neues Fenster geht auf: Dort legst du den Tresor an oder öffnest die Datei eines vorhandenen.',
+  ],
+  "Questo archivio non è più nell'elenco": [
+    'This vault is no longer on the list',
+    'Dieser Tresor steht nicht mehr in der Liste',
+  ],
+  "Scrivi un nome per l'archivio, fino a 40 caratteri": [
+    'Type a name for the vault, up to 40 characters',
+    'Gib einen Namen für den Tresor ein, höchstens 40 Zeichen',
+  ],
+  "C'è già un archivio che si chiama così": [
+    'There is already a vault with this name',
+    'Es gibt schon einen Tresor mit diesem Namen',
+  ],
+  'Prima chiudi questo archivio': ['Close this vault first', 'Schließe zuerst diesen Tresor'],
+  'Prima chiudi gli altri archivi aperti: {0}': [
+    'Close the other open vaults first: {0}',
+    'Schließe zuerst die anderen offenen Tresore: {0}',
+  ],
+  'Questo file è già dell\'archivio "{0}": due archivi nello stesso file si mescolerebbero': [
+    'This file already belongs to the vault "{0}": two vaults in the same file would mix',
+    'Diese Datei gehört schon zum Tresor „{0}“: Zwei Tresore in derselben Datei würden sich vermischen',
+  ],
+  "Togliere {0} dall'elenco?": ['Remove {0} from the list?', '{0} aus der Liste nehmen?'],
+  'Il file sul drive e la copia su questo PC restano. Per riaverlo aggiungi un archivio con lo stesso nome, poi ricollega il drive.':
+    [
+      'The file on the drive and the copy on this PC stay. To get it back, add a vault with the same name, then connect the drive again.',
+      'Die Datei im Cloudspeicher und die Kopie auf diesem PC bleiben. Um ihn zurückzuholen, füge einen Tresor mit demselben Namen hinzu und verbinde den Cloudspeicher neu.',
+    ],
+  Chiuso: ['Closed', 'Geschlossen'],
+  Mostra: ['Show', 'Anzeigen'],
+  Aggiungi: ['Add', 'Hinzufügen'],
+  'Sul telefono si apre un archivio creato sul PC: poi scrivi la sua password e scegli il suo file.': [
+    'The phone opens a vault created on the PC: next, type its password and choose its file.',
+    'Das Telefon öffnet einen Tresor, der am PC angelegt wurde: Gib danach sein Passwort ein und wähle seine Datei.',
+  ],
+  'Scrivi la password principale di questo archivio, poi scegli il suo file archivio.plancia nel tuo drive.': [
+    'Type the main password of this vault, then choose its file archivio.plancia in your drive.',
+    'Gib das Hauptpasswort dieses Tresors ein und wähle dann seine Datei archivio.plancia in deinem Cloudspeicher.',
+  ],
+  'Nome e colore sono gli stessi su tutti i tuoi dispositivi e si leggono anche con Plancia bloccata.': [
+    'Name and colour are the same on all your devices and can be read with Plancia locked too.',
+    'Name und Farbe sind auf allen deinen Geräten gleich und auch bei gesperrtem Plancia zu sehen.',
+  ],
+  'Apri un altro archivio': ['Open another vault', 'Weiteren Tresor öffnen'],
+  "Apri l'archivio {0}": ['Open the vault {0}', 'Tresor „{0}“ öffnen'],
+  "Nome dell'archivio": ['Name of the vault', 'Name des Tresors'],
+  'Aprire {0}?': ['Open {0}?', '{0} öffnen?'],
+  'Sul telefono è aperto un archivio alla volta. Quello che in questo è ancora collegato si chiude: sessioni, trasferimenti e VPN.':
+    [
+      'On the phone one vault is open at a time. Whatever is still connected in this one gets closed: sessions, transfers and VPNs.',
+      'Auf dem Telefon ist immer nur ein Tresor offen. Was in diesem noch verbunden ist, wird geschlossen: Sitzungen, Übertragungen und VPNs.',
+    ],
+  'Chiudi e apri': ['Close and open', 'Schließen und öffnen'],
+  'Aperto adesso': ['Open now', 'Jetzt offen'],
+  'Un colore a scelta': ['A colour of your own', 'Eigene Farbe'],
+  "Nome dell'archivio che hai già": ['Name of the vault you already have', 'Name deines bisherigen Tresors'],
+  "Impronta, CA dei server e sincronizzazione valgono per l'archivio aperto, il resto per tutti.": [
+    'Fingerprint, server CAs and sync belong to the open vault, everything else here applies to all of them.',
+    'Fingerabdruck, Server-CAs und Synchronisierung gehören zum offenen Tresor, alles andere hier gilt für alle.',
+  ],
+  'Il file sul drive e la copia su questo telefono restano. Per riaverlo aggiungi un archivio con lo stesso nome, poi ricollega il drive.':
+    [
+      'The file on the drive and the copy on this phone stay. To get it back, add a vault with the same name, then connect the drive again.',
+      'Die Datei im Cloudspeicher und die Kopie auf diesem Telefon bleiben. Um ihn zurückzuholen, füge einen Tresor mit demselben Namen hinzu und verbinde den Cloudspeicher neu.',
+    ],
+  "Un archivio con questo nome è stato tolto dall'elenco. Puoi riprenderlo con la password che aveva, poi ricolleghi il suo file. Per un altro archivio scegli un altro nome.":
+    [
+      'A vault with this name was removed from the list. You can bring it back with the password it had, then connect its file again. For a different vault choose another name.',
+      'Ein Tresor mit diesem Namen wurde aus der Liste genommen. Du kannst ihn mit seinem damaligen Passwort zurückholen und danach seine Datei neu wählen. Für einen anderen Tresor nimm einen anderen Namen.',
+    ],
+  Riprendi: ['Bring back', 'Zurückholen'],
+  "Il primo archivio resta sempre nell'elenco: lo usano anche le versioni precedenti di Plancia.": [
+    'The first vault always stays on the list: earlier versions of Plancia use it too.',
+    'Der erste Tresor bleibt immer in der Liste: Auch ältere Versionen von Plancia benutzen ihn.',
+  ],
+  "Per toglierlo dall'elenco apri prima un altro archivio.": [
+    'To remove it from the list, open another vault first.',
+    'Um ihn aus der Liste zu nehmen, öffne zuerst einen anderen Tresor.',
+  ],
+  'Nessun file scelto sul drive.': ['No file chosen on the drive.', 'Keine Datei im Cloudspeicher gewählt.'],
+  'Apri da {0}: {1}': ['Open from {0}: {1}', 'Aus {0} öffnen: {1}'],
+  "Questo archivio è già aperto in un'altra Plancia": [
+    'This vault is already open in another Plancia',
+    'Dieser Tresor ist schon in einem anderen Plancia geöffnet',
+  ],
+  "Un'altra finestra di Plancia è occupata: riprova tra poco": [
+    'Another Plancia window is busy: try again shortly',
+    'Ein anderes Plancia-Fenster ist beschäftigt: Versuch es gleich noch einmal',
+  ],
+  'Plancia si sta aggiornando: riprova tra poco': [
+    'Plancia is updating: try again shortly',
+    'Plancia wird gerade aktualisiert: Versuch es gleich noch einmal',
+  ],
+  "Questo nome è di un archivio tolto dall'elenco: scegline un altro": [
+    'This name belongs to a vault that was removed from the list: choose another',
+    'So heißt ein Tresor, der aus der Liste genommen wurde: Wähle einen anderen Namen',
+  ],
+  'Accanto al file dell\'archivio "{0}" questo passerebbe per una sua copia in conflitto: spostalo in un\'altra cartella':
+    [
+      'Next to the file of the vault "{0}" this one would pass for a conflicting copy of it: move it to another folder',
+      'Neben der Datei des Tresors „{0}“ würde diese als dessen Konfliktkopie gelten: Verschiebe sie in einen anderen Ordner',
+    ],
+  'Questa è la cartella di Plancia: scegline una dentro il tuo drive': [
+    "This is Plancia's own folder: choose one inside your drive",
+    'Das ist der Ordner von Plancia selbst: Wähle einen in deinem Cloudspeicher',
+  ],
+  'Unire con questo file?': ['Merge with this file?', 'Mit dieser Datei zusammenführen?'],
+  "una dell'archivio {0}": ['one of the vault {0}', 'eines aus dem Tresor {0}'],
+  'In questo file c\'è l\'archivio "{0}", che hai già qui. Se ne vuoi una copia separata, cambia prima la password principale di uno dei due':
+    [
+      'This file holds the vault "{0}", which you already have here. If you want a separate copy, first change the main password of one of the two',
+      'In dieser Datei steckt der Tresor „{0}“, den du hier schon hast. Willst du eine getrennte Kopie, ändere zuerst das Hauptpasswort von einem der beiden',
+    ],
+  "In questo file c'è un archivio che non ha niente in comune con quello aperto: sembra un altro. Se unisci, i contenuti si mescolano qui e nel file.":
+    [
+      'This file holds a vault that has nothing in common with the open one: it seems to be another. If you merge, the contents mix here and in the file.',
+      'In dieser Datei liegt ein Tresor, der mit dem offenen nichts gemeinsam hat: Es scheint ein anderer zu sein. Führst du sie zusammen, vermischen sich die Inhalte hier und in der Datei.',
+    ],
+  "Nel file sul drive c'è un altro archivio, che non ha niente in comune con questo: non ho unito niente": [
+    'The file on the drive holds another vault, which has nothing in common with this one: nothing was merged',
+    'In der Datei im Cloudspeicher liegt ein anderer Tresor, der mit diesem nichts gemeinsam hat: Ich habe nichts zusammengeführt',
+  ],
+  'Scegli un altro posto in Impostazioni → Sincronizzazione.': [
+    'Choose another place in Settings → Sync.',
+    'Wähle unter Einstellungen → Synchronisierung einen anderen Ort.',
+  ],
+  'Se annulli, Plancia propone un posto solo per questo archivio.': [
+    'If you cancel, Plancia offers a place just for this vault.',
+    'Wenn du abbrichst, schlägt Plancia einen eigenen Ort für diesen Tresor vor.',
+  ],
+  'Gestisci gli archivi': ['Manage vaults', 'Tresore verwalten'],
+  'Passa a {0}': ['Switch to {0}', 'Zu {0} wechseln'],
+  "Archivio aperto in un'altra finestra": ['Vault open in another window', 'Tresor in einem anderen Fenster offen'],
+  "Apre l'archivio in una finestra sua": [
+    'Opens the vault in a window of its own',
+    'Öffnet den Tresor in einem eigenen Fenster',
+  ],
+  'Lingua, tema e carattere valgono per tutti gli archivi. Tutto il resto qui vale solo per quello di questa finestra.':
+    [
+      'Language, theme and font size apply to all vaults. Everything else here applies only to the one of this window.',
+      'Sprache, Design und Schriftgröße gelten für alle Tresore. Alles andere hier gilt nur für den Tresor dieses Fensters.',
+    ],
+  "Nome dell'archivio di questa finestra": ['Name of the vault in this window', 'Name des Tresors in diesem Fenster'],
+  "In {0} c'è un archivio con un'altra password principale: non l'ho collegato. Plancia ora propone un posto solo per questo archivio":
+    [
+      'In {0} there is a vault with another main password: I did not connect it. Plancia now offers a place just for this vault',
+      'In {0} liegt ein Tresor mit einem anderen Hauptpasswort: Ich habe ihn nicht verbunden. Plancia schlägt jetzt einen eigenen Ort für diesen Tresor vor',
+    ],
 }

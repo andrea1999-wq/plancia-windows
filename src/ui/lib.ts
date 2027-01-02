@@ -12,6 +12,7 @@ import type {
   Settings,
   Snippet,
   UpdateState,
+  VaultEntry,
 } from '../shared/types'
 import type { Clash } from '../shared/clash'
 import { kindOf, target } from './kinds'
@@ -21,7 +22,10 @@ import { clear } from '../shared/names'
 
 export interface AppState {
   status: 'nuovo' | 'bloccato' | 'aperto'
-  sync: { state: 'off' | 'ok' | 'errore' | 'password'; message?: string }
+  sync: {
+    state: 'off' | 'ok' | 'errore' | 'password' | /** The file holds another vault. */ 'estraneo'
+    message?: string
+  }
   settings: Settings
   platform: string
   /** Plancia can drag files out to Explorer. */ explorer?: boolean
@@ -29,6 +33,7 @@ export interface AppState {
   /** Unlocking with Windows Hello: "no" = it isn't there. */ hello?: 'no' | 'spento' | 'acceso' | 'scaduto'
   /** Starts together with the PC. */ autostart: boolean
   /** This time it started together with the PC, minimised. */ quiet: boolean
+  /** The vaults of this PC, this one included. */ vaults: VaultEntry[]
   groups: string[]
   /** Colour of the groups that have one. */ colors: Record<string, string>
   version: string
@@ -179,13 +184,15 @@ export const ui = {
     | null
     | { type: 'session'; session?: Partial<PublicSession> }
     | { type: 'group'; path: string; parent?: string }
-    | { type: 'settings' }
+    /** `vaults`: to begin with that part. */
+    | { type: 'settings'; vaults?: boolean }
     | { type: 'info' }
     | { type: 'audit' }
     | { type: 'palette' }
     | { type: 'tunnels' }
     | { type: 'vpn' }
     | { type: 'hostca' }
+    | { type: 'vault'; vault?: VaultEntry; gate?: boolean }
     | { type: 'snippets'; tabId?: string }
     | { type: 'multi'; command?: string }
     | { type: 'file'; tabId: string; path: string; text: string; mtime: number; dirty?: boolean },
@@ -330,8 +337,11 @@ export function patchTab(id: string, p: Partial<TabUi>) {
 }
 export const jobOf = (tab: string) => ui.tabs.find(t => t.id === tab)?.job
 
-/** Lock asked for by hand: whoever asked for it doesn't want to be offered the unlock straight away. */
-export const lock = { hand: false, first: true }
+/**
+ * `hand`: lock asked for by hand, whoever asked for it doesn't want to be offered the unlock straight away. `half`: the
+ * password is being typed, and the rest of it must not end up elsewhere if something else unlocks.
+ */
+export const lock = { hand: false, first: true, half: false }
 export const lockNow = () => {
   lock.hand = true
   void call('lock').catch(() => {})

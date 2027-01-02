@@ -4,13 +4,12 @@ mod headscale;
 mod openvpn;
 mod wireguard;
 
-pub use headscale::mesh_dir;
 pub use openvpn::program;
 
 use crate::{
     app::{App, Q},
     ssh::s,
-    tr, trace, vault,
+    tr, trace, vault, vaults,
 };
 use headscale::{Mesh, headscale};
 use openvpn::openvpn;
@@ -63,23 +62,46 @@ pub struct Vpns {
     m: Mutex<HashMap<String, Live>>,
     one: tokio::sync::Mutex<()>,
     alive: watch::Sender<(usize, usize)>,
+    /** How many want it, and the lock that tells the other vaults. */
+    whole_pc: Mutex<(usize, Option<std::fs::File>)>,
+}
+/// An OpenVPN of this vault is on, or about to be: the other vaults see it, and ask before turning on theirs.
+struct WholePc(&'static App);
+impl WholePc {
+    fn new(app: &'static App) -> Self {
+        let mut w = app.vpns.whole_pc.lock().unwrap();
+        w.0 += 1;
+        if w.1.is_none() {
+            w.1 = vaults::hold_openvpn(&app.places)
+        }
+        Self(app)
+    }
+}
+impl Drop for WholePc {
+    fn drop(&mut self) {
+        let mut w = self.0.vpns.whole_pc.lock().unwrap();
+        w.0 -= 1;
+        if w.0 == 0 {
+            w.1 = None
+        }
+    }
 }
 /// Lives as long as the VPN's program, including the time it takes to close.
-struct Alive(&'static App, bool);
+struct Alive(&'static App, Option<WholePc>);
 impl Alive {
     fn new(app: &'static App, system: bool) -> Self {
         app.vpns.alive.send_modify(|n| {
             n.0 += 1;
             n.1 += usize::from(system)
         });
-        Self(app, system)
+        Self(app, system.then(|| WholePc::new(app)))
     }
 }
 impl Drop for Alive {
     fn drop(&mut self) {
         self.0.vpns.alive.send_modify(|n| {
             n.0 -= 1;
-            n.1 -= usize::from(self.1)
+            n.1 -= usize::from(self.1.is_some())
         })
     }
 }
@@ -256,6 +278,8 @@ async fn engine(app: &'static App, win: &str, id: &str, manual: bool) -> Result<
                     x = app.vpns.one.lock() => x,
                     () = slot.stop.cancelled() => return Err(cancelled())
                 };
+                // First it is said, then it is asked: if two vaults start together at least one notices.
+                let _mine = WholePc::new(app);
                 tokio::select! {
                     r = only_one_openvpn(app, win, id, s(&v, "name")) => r?,
                     () = slot.stop.cancelled() => return Err(cancelled())
@@ -298,12 +322,14 @@ async fn engine(app: &'static App, win: &str, id: &str, manual: bool) -> Result<
 async fn only_one_openvpn(app: &'static App, win: &str, id: &str, name: &str) -> Result<(), String> {
     let busy = app.vpns.others(app, id);
     app.vpns.wait_until(|n| n.1 <= busy.len()).await;
-    if busy.is_empty() {
+    let far = vaults::with_openvpn(&app.places);
+    if busy.is_empty() && far.is_empty() {
         return Ok(());
     }
     let names = busy
         .iter()
         .map(|k| app.store.get(k).map_or_else(|| k.clone(), |v| s(&v, "name").into()))
+        .chain(far.iter().map(|n| tr!("una dell'archivio {0}", n)))
         .collect::<Vec<String>>()
         .join(", ");
     app.ask(
@@ -333,12 +359,12 @@ impl Drop for Temp {
     }
 }
 fn write_temp(app: &App, text: &str) -> Result<Temp, String> {
-    let t = Temp(app.dir.join(format!("vpn-{}.conf", vault::hex::<6>()?)));
+    let t = Temp(app.places.vpn_conf(&vault::hex::<6>()?));
     crate::store::write_private(&t.0, text.as_bytes()).map_err(|e| e.to_string())?;
     Ok(t)
 }
 fn note(app: &App, pid: u32) -> Temp {
-    let t = Temp(app.dir.join(format!("vpn-{pid}.pid")));
+    let t = Temp(app.places.vpn_pid(pid));
     let _ = std::fs::write(&t.0, "");
     t
 }

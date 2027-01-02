@@ -15,10 +15,10 @@ mod terminals;
 use crate::{
     app,
     app::{heavy, invalid, test},
-    audit, drive, store, term, tr, trace, tunnels,
+    audit, drive, store, term, tr, trace, tunnels, vaults,
 };
 use dialogs::{pick, save_as};
-use program::{home, on_drive};
+use program::{first_from, home};
 pub use program::{quit, running};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -124,6 +124,25 @@ async fn locked(call: &Call<'_>) -> Answer {
                 settings.insert("lang".into(), json!(language));
             })?;
             app.apply_lang();
+            heavy(|| vaults::share(app, &["lang".into()])).await;
+            app.push();
+            Value::Null
+        }
+        "vaultOpen" => {
+            let id = call.text(0).to_string();
+            heavy(move || vaults::open(app, &id)).await?;
+            Value::Null
+        }
+        // Also from the lock screen: what is made is empty, and the others stay as they are. Only the one that was alone
+        // until now gets a name.
+        "vaultAdd" => {
+            let t = |i: usize| call.text(i).to_string();
+            let (name, color, first) = (t(0), t(1), (t(2), t(3)));
+            heavy(move || {
+                let first = (!first.0.is_empty()).then_some((&*first.0, &*first.1));
+                vaults::open(app, &vaults::add(app, &name, &color, first)?)
+            })
+            .await?;
             app.push();
             Value::Null
         }
@@ -157,11 +176,16 @@ async fn locked(call: &Call<'_>) -> Answer {
         }
         "drives" => {
             let l = heavy(|| {
-                drive::find(&home())
-                    .into_iter()
-                    .map(|d| {
-                        let f = d.file();
-                        json!({ "name": d.name, "file": f.to_string_lossy(), "here": f.is_file() })
+                let l = drive::find(&home());
+                let empty = app.store.status() == "nuovo";
+                let spots = vaults::on_drives(&app.places, l.iter().map(|d| d.file()).collect(), empty);
+                l.iter()
+                    .zip(spots)
+                    .map(|(d, s)| {
+                        let more: Vec<Value> =
+                            s.more.iter().map(|(n, f)| json!({ "name": n, "file": f.to_string_lossy() })).collect();
+                        let here = s.file.is_file();
+                        json!({ "name": d.name, "file": s.file.to_string_lossy(), "here": here, "more": more })
                     })
                     .collect::<Vec<_>>()
             })
@@ -177,16 +201,30 @@ async fn locked(call: &Call<'_>) -> Answer {
                 )
                 .await
             } else {
-                Some(on_drive(call.text(1).to_string()).await?)
+                Some(first_from(call.text(1).to_string()).await?)
             };
             let Some(f) = f else { return NOTHING };
-            let g = f.to_string_lossy().into_owned();
             let password = call.text(0).to_string();
-            heavy(move || app.store.adopt(&f, &password)).await?;
-            app.set(|o| {
-                o.insert("syncFile".into(), json!(g));
-            })?;
-            app.store.set_sync_file(&g);
+            heavy(move || {
+                let g = f.to_string_lossy();
+                if !vaults::free(&app.places, &f)? {
+                    app.store.adopt(&f, &password)?;
+                    // A vault of its own from now on, not the one the copy is of. If it fails it is only a little harder
+                    // to tell the two apart.
+                    let _ = app.store.change_password(&password, &password);
+                    return Ok(());
+                }
+                // First the place: if another window takes it, nothing was created here yet.
+                vaults::claim(app, &g)?;
+                if let Err(e) = app.store.adopt(&f, &password) {
+                    let _ = vaults::back(app);
+                    return Err(e.into());
+                }
+                app.store.set_sync_file(&g);
+                vaults::settle(app)?;
+                Ok::<_, String>(())
+            })
+            .await?;
             opened().await?
         }
         _ => return Ok(None),
@@ -202,7 +240,7 @@ async fn opened() -> R {
         Duration::from_secs(10),
         tokio::spawn(heavy(|| {
             audit::seal(app(), true);
-            if app().store.sync() {
+            if vaults::sync(app()) {
                 app().push()
             }
         })),

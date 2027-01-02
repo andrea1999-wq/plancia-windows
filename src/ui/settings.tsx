@@ -1,9 +1,10 @@
 /** The settings, the updates and the assistants outside Plancia. */
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { getLang, LANGS, tr } from '../shared/i18n'
 import { Field, Modal } from './dialogs'
 import { useDrives } from './gate'
 import { attempt, call, getState, set, toast, useUi } from './lib'
+import { VaultSettings } from './vaults'
 
 function Updates() {
   const { app } = useUi(),
@@ -134,12 +135,27 @@ function Mcp() {
     </>
   )
 }
-export function Settings() {
+export function Settings({ vaults }: { vaults?: boolean }) {
   const { app } = useUi(),
     s = app!.settings,
     save = (p: any) => attempt(() => call('settings', p)),
     [pw, setPw] = useState(['', '', ''])
-  const drives = useDrives()
+  const [joining, setJoining] = useState(false),
+    /** One at a time: reading the file takes a moment, and there may be a question. */
+    join = async (...a: [string, string?]) => {
+      pressed.current = document.activeElement as HTMLElement | null
+      setJoining(true)
+      await attempt(() => call(...a))
+      setJoining(false)
+    },
+    pressed = useRef<HTMLElement | null>(null)
+  // A button that is off loses the keyboard, and then Esc no longer closes the settings.
+  useEffect(() => {
+    if (joining || !pressed.current || (document.activeElement ?? document.body) !== document.body) return
+    ;(pressed.current.isConnected ? pressed.current : document.querySelector<HTMLElement>('.modal'))?.focus()
+  }, [joining])
+  const drives = useDrives(),
+    where = app!.vaults.length > 1 || !!s.syncNo?.length || new Set(drives.map(d => d.name)).size < drives.length
   // Starting with the PC can be changed outside Plancia, for example from Task Manager.
   useEffect(() => {
     void getState().then(
@@ -163,6 +179,7 @@ export function Settings() {
           {app!.autostart ? tr`Spegni` : tr`Accendi`}
         </button>
       </div>
+      <VaultSettings first={vaults} />
       <h3>{tr`Sincronizzazione`}</h3>
       <div class="set">
         <div>
@@ -174,10 +191,11 @@ export function Settings() {
           {app!.sync.message && <p class="err">{app!.sync.message}</p>}
         </div>
         <div class="inline">
-          {s.syncFile && <button class="btn" onClick={() => attempt(() => call('syncOff'))}>{tr`Spegni`}</button>}
+          {s.syncFile && <button class="btn" disabled={joining} onClick={() => join('syncOff')}>{tr`Spegni`}</button>}
           <button
             class={drives.length && !s.syncFile ? 'btn' : 'btn main'}
-            onClick={() => attempt(() => call('syncPick'))}
+            disabled={joining}
+            onClick={() => join('syncPick')}
           >
             {s.syncFile ? tr`Cambia` : drives.length ? tr`Altra cartella` : tr`Scegli cartella`}
           </button>
@@ -188,11 +206,16 @@ export function Settings() {
           {drives
             .filter(d => d.file !== s.syncFile)
             .map(d => (
-              <button
-                class="btn"
-                title={d.file}
-                onClick={() => attempt(() => call('syncDrive', d.file))}
-              >{tr`Usa ${d.name}`}</button>
+              <div>
+                <button
+                  class="btn"
+                  title={d.file}
+                  disabled={joining}
+                  onClick={() => join('syncDrive', d.file)}
+                >{tr`Usa ${d.name}`}</button>
+                {/* With several vaults, or two drives of the same kind, the name alone doesn't say where it leads. */}
+                {where && <small>{d.file.replace(/[\\/][^\\/]*$/, '')}</small>}
+              </div>
             ))}
         </div>
       )}

@@ -270,7 +270,7 @@ impl X11 {
             t.insert(d);
             d
         };
-        let file = self.app.dir.join(format!("x11-{mark}"));
+        let file = self.app.places.x11_auth(&mark);
         let mut c = Command::new(exe);
         c.arg(format!(":{display}"))
             .arg("-auth")

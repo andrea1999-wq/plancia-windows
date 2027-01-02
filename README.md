@@ -57,6 +57,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 | 🔌 **MCP server** | read-only access to shared SSH terminals from local MCP clients ([how](MCP.md)) |
 | ⚡ **Everyday tools** | tunnels, Linux windows (X11), Wake-on-LAN, saved commands, also on several servers at once; import from MobaXterm |
 | 🔄 **PC and phone** | one vault synced through Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive and others, or any folder |
+| 🗂️ **Several vaults** | for example Work and Private, each with its own password, window and file on the drive, open side by side (Settings → Vaults) |
 
 - **Encrypted**: servers, passwords and keys are in one file (scrypt + AES-256-GCM), with a daily copy kept for the last 14 days of use.
 - **Private**: no account and no telemetry.
@@ -69,6 +70,7 @@ At the first start choose a main password. Nobody can recover it, so keep it saf
 - While files are on their way, `in-corso.json` in the program's folder notes what isn't finished yet. After a crash Plancia removes exactly that: on the PC at the next start, on a server when you open its files again, and once more ten minutes later. What a server can't promise to have on its disk (FTP) waits next to it for as long: the earlier text of a file you have edited. That text is encrypted, and so are the names of servers and their folders.
 - OpenVPN works for the whole PC, WireGuard and Headscale only for Plancia.
 - Headscale: VPN → "Add Headscale", then your server's `https` address and an optional access key. The engine is Tailscale's own open source library, without logging or telemetry; it only talks to the server you choose and to the relays that server lists.
+- Several vaults: if the usual place on your drive is taken, the next vault gets a folder with its name. Updates are installed when the other vaults are closed. Removing a vault from the list deletes nothing you created. **Before creating a second vault, update Plancia on every PC and phone that uses the same drive**: earlier versions only open the first one, and can merge two vaults that have the same main password.
 - How Plancia protects your servers, and what it does not protect from: [SECURITY.md](SECURITY.md).
 
 ## Building your own
@@ -170,6 +172,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 | 🔌 **Server MCP** | accesso in sola lettura ai terminali SSH condivisi, da client MCP locali ([come si fa](MCP.md#italiano)) |
 | ⚡ **Strumenti di ogni giorno** | tunnel, finestre Linux (X11), accensione dalla rete, comandi salvati, anche su più server insieme; importa da MobaXterm |
 | 🔄 **PC e telefono** | un solo archivio, sincronizzato con Google Drive, OneDrive, Dropbox, iCloud Drive, Nextcloud, kDrive e altri, o con una cartella qualsiasi |
+| 🗂️ **Più archivi** | per esempio Lavoro e Privato, ognuno con la sua password, la sua finestra e il suo file sul drive, aperti fianco a fianco (Impostazioni → Archivi) |
 
 - **Cifrata**: server, password e chiavi stanno in un solo file (scrypt + AES-256-GCM), con una copia al giorno per gli ultimi 14 giorni d'uso.
 - **Privata**: nessun account e nessuna telemetria.
@@ -182,6 +185,7 @@ Al primo avvio si sceglie una password principale. Nessuno può recuperarla: con
 - Mentre i file sono in viaggio, `in-corso.json` nella cartella del programma tiene nota di ciò che non è finito. Dopo un blocco Plancia toglie proprio quello: sul PC al prossimo avvio, su un server quando ne riapri i file, e ancora una volta dieci minuti dopo. Quello che un server non sa garantire di avere sul disco (FTP) aspetta lì accanto altrettanto: il testo di prima di un file che hai modificato. Quel testo è cifrato, e così i nomi dei server e delle loro cartelle.
 - OpenVPN vale per tutto il PC, WireGuard e Headscale solo per Plancia.
 - Headscale: VPN → "Aggiungi Headscale", poi l'indirizzo `https` del tuo server e, se vuoi, una chiave di accesso. Il motore è la libreria open source di Tailscale, senza registri né telemetria; parla solo con il server che scegli e con i ponti che quel server elenca.
+- Più archivi: se il posto solito sul drive è occupato, il prossimo archivio ha una cartella con il suo nome. Gli aggiornamenti si installano quando gli altri archivi sono chiusi. Togliere un archivio dall'elenco non cancella niente di quello che hai creato. **Prima di creare un secondo archivio aggiorna Plancia su tutti i PC e i telefoni che usano lo stesso drive**: le versioni precedenti aprono solo il primo, e possono unire due archivi che hanno la stessa password principale.
 - Come Plancia protegge i tuoi server, e da che cosa non protegge: [SECURITY.md](SECURITY.md#italiano).
 
 ## Compilarla da sé

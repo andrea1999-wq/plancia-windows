@@ -108,7 +108,7 @@ pub async fn run(call: &Call<'_>) -> Answer {
             app.remove(id)?;
             if mesh {
                 app.vpns.wait_all_closed().await;
-                let _ = std::fs::remove_dir_all(vpn::mesh_dir(app, id));
+                let _ = std::fs::remove_dir_all(app.places.headscale(id));
             }
             Value::Null
         }

@@ -23,6 +23,8 @@ External MCP clients on the same PC have **read-only** access to SSH terminals t
    tool_timeout_sec = 120
    ```
    On Windows the path is that of `plancia.exe`; in JSON and TOML each `\` is written `\\`.
+
+   With several vaults each one is a server of its own: turn MCP on in every vault that needs it. Plancia shows the right text there, for example `plancia-3f0a` with the arguments `mcp 3f0af773d1bf`. Without the second argument it is the first vault.
 3. Open an SSH session yourself and turn on its **AI** switch. Sessions without the switch stay invisible.
 
 | Tool | What it does |
@@ -44,7 +46,7 @@ Each permission is independent and revocation takes effect on new requests. A cl
 I client MCP esterni sullo stesso PC hanno accesso **in sola lettura** ai terminali SSH che condividi. Via MCP non si possono aprire connessioni, eseguire comandi (neanche come root o con sudo), scrivere file o cambiare configurazioni. Non esiste un profilo di accesso completo per i client esterni.
 
 1. In Plancia apri **Impostazioni → AI → Altri programmi (MCP)** e scegli i permessi, poi accendilo. All'inizio è spento. Le operazioni abilitate partono senza conferme per ogni chiamata.
-2. Collega il programma con il testo che Plancia mostra lì, già pronto con il percorso giusto: un comando per Claude Code, un pezzo di configurazione per Claude Desktop e Codex (gli esempi sono qui sopra).
+2. Collega il programma con il testo che Plancia mostra lì, già pronto con il percorso giusto: un comando per Claude Code, un pezzo di configurazione per Claude Desktop e Codex (gli esempi sono qui sopra). Con più archivi ognuno è un server a sé: accendi MCP in quelli che servono e usa il testo che mostra ciascuno.
 3. Apri tu una sessione SSH e accendi il suo interruttore **AI**. Le sessioni senza interruttore restano invisibili.
 
 | Strumento | Cosa fa |

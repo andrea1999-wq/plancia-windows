@@ -1,8 +1,9 @@
 //! New versions from GitHub's releases. Only what is signed with Plancia's key counts.
 use crate::{
     app::{App, test},
+    places::Places,
     ssh::s,
-    tr, vault,
+    tr, vault, vaults,
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use reqwest::{Client, Response, redirect::Policy};
@@ -86,6 +87,8 @@ pub struct Updater {
     state: Mutex<Value>,
     found: Mutex<Option<Found>>,
     busy: AtomicBool,
+    /** From the download on: until it is over no other vault is opened, the program is about to be replaced. */
+    installing: AtomicBool,
     last: AtomicI64,
 }
 impl Default for Updater {
@@ -94,6 +97,7 @@ impl Default for Updater {
             state: Mutex::new(json!({ "state": "spento" })),
             found: Mutex::new(None),
             busy: false.into(),
+            installing: false.into(),
             last: 0.into(),
         }
     }
@@ -200,6 +204,9 @@ async fn card(kind: Kind, me: &str) -> Result<(Option<Found>, String), String> {
     Ok((newer(&m.version, me).then_some(m), day))
 }
 impl Updater {
+    pub fn installing(&self) -> bool {
+        self.installing.load(SeqCst)
+    }
     pub fn state(&self) -> Value {
         self.state.lock().unwrap().clone()
     }
@@ -239,7 +246,7 @@ impl Updater {
     /// Downloads and checks. Returns the path only if the file is identical to the signed one.
     async fn download(&self, a: &'static App, f: &Found) -> Result<PathBuf, String> {
         let e = |e: std::io::Error| e.to_string();
-        let dir = a.dir.join("aggiornamenti");
+        let dir = a.places.updates();
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(e)?;
         let to = dir.join(&f.file);
@@ -278,24 +285,33 @@ impl Updater {
             tr!("Questa copia non si aggiorna da sola: scarica la versione nuova dalla pagina di Plancia")
         })?;
         let f = self.found.lock().unwrap().clone().ok_or_else(|| tr!("Nessun aggiornamento da installare"))?;
+        alone(a)?;
         if self.busy.swap(true, SeqCst) {
             return Err(tr!("Nessun aggiornamento da installare"));
         }
-        let note = a.dir.join("aggiornamento-atteso");
+        self.installing.store(true, SeqCst);
+        let note = a.places.expected_update();
         let r = async {
             let file = self.download(a, &f).await?;
-            keep(&a.dir)?;
+            // One may have been opened during the download.
+            alone(a)?;
+            for p in vaults::all(&a.places) {
+                keep(&p)?
+            }
+            // The new version opens this vault again.
+            vaults::last(a);
             std::fs::write(&note, &f.version).map_err(|e| e.to_string())?;
             // The Windows installer closes Plancia by itself: the VPNs must be turned off first.
             if kind == Kind::Exe {
                 a.vpns.stop_all();
                 a.vpns.wait_all_closed().await
             }
-            apply(kind, file, &f.sha).await
+            apply(kind, file, &f.sha, a.places.id()).await
         }
         .await;
         self.busy.store(false, SeqCst);
         if let Err(e) = &r {
+            self.installing.store(false, SeqCst);
             let _ = std::fs::remove_file(&note);
             let mut v = ready(&f);
             v["message"] = json!(e);
@@ -304,13 +320,17 @@ impl Updater {
         r
     }
 }
+/// The program is replaced for every vault, and the Windows installer closes them all: the others are closed by the user,
+/// who knows what is running in them.
+fn alone(a: &App) -> Result<(), String> {
+    match &vaults::also_open(a)[..] {
+        [] => Ok(()),
+        l => Err(tr!("Prima chiudi gli altri archivi aperti: {0}", l.join(", "))),
+    }
+}
 /// A copy of the vault to go back to, read again and compared. Without the copy nothing is installed.
-fn keep(dir: &Path) -> Result<(), String> {
-    let (from, to, tmp) = (
-        dir.join("archivio.plancia"),
-        dir.join("archivio.prima-dell-aggiornamento.plancia"),
-        dir.join("archivio.prima-dell-aggiornamento.tmp"),
-    );
+fn keep(places: &Places) -> Result<(), String> {
+    let (from, to, tmp) = (places.vault_file(), places.before_update(), places.before_update_tmp());
     if !from.exists() {
         return Ok(());
     }
@@ -340,7 +360,7 @@ fn ready(f: &Found) -> Value {
 const DEB: &str = "set -e; umask 077; d=$(mktemp -d /var/tmp/plancia.XXXXXXXX); trap 'rm -rf \"$d\"' EXIT; cat -- \"$1\" > \"$d/plancia.deb\"; echo \"$2  $d/plancia.deb\" | sha256sum -c --status; umask 022; dpkg -i \"$d/plancia.deb\"";
 /// Windows: silent installer, which then reopens Plancia. Linux: the file is replaced, or the package is installed with
 /// the administrator's password.
-async fn apply(kind: Kind, file: PathBuf, sha: &str) -> Result<(), String> {
+async fn apply(kind: Kind, file: PathBuf, sha: &str, vault: &str) -> Result<(), String> {
     match kind {
         Kind::Exe => {
             std::process::Command::new(file).args(["/S", "/R", "/UPDATE"]).spawn().map_err(|e| e.to_string())?;
@@ -353,7 +373,7 @@ async fn apply(kind: Kind, file: PathBuf, sha: &str) -> Result<(), String> {
                 let _ = e;
                 return Err(tr!("Non posso sostituire {0}: controlla i permessi della cartella", at.display()));
             }
-            again(&at)
+            again(&at, vault)
         }
         Kind::Deb => {
             let c = tokio::process::Command::new("pkexec")
@@ -371,22 +391,23 @@ async fn apply(kind: Kind, file: PathBuf, sha: &str) -> Result<(), String> {
             if c != 0 {
                 return Err(tr!("Installazione non riuscita (codice {0})", c));
             }
-            again(Path::new("/usr/bin/plancia"))
+            again(Path::new("/usr/bin/plancia"), vault)
         }
     }
     Ok(())
 }
-/// Reopens Plancia after this copy has closed: turning off a VPN may take a few seconds.
-fn again(p: &Path) {
+/// Reopens Plancia on the same vault after this copy has closed: turning off a VPN may take a few seconds.
+fn again(p: &Path, vault: &str) {
     let _ = std::process::Command::new("/bin/sh")
-        .args(["-c", "n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 150 ]; do sleep 0.1; n=$((n+1)); done; sleep 1; exec \"$0\""])
+        .args(["-c", "n=0; while kill -0 \"$1\" 2>/dev/null && [ $n -lt 150 ]; do sleep 0.1; n=$((n+1)); done; sleep 1; exec \"$0\" \"$2\" \"$3\""])
         .arg(p)
         .arg(std::process::id().to_string())
+        .args([vaults::ARG, vaults::outside(vault)])
         .spawn();
 }
 /// After the restart: the outcome, and the downloaded file is removed.
 pub fn outcome(a: &'static App) {
-    let f = a.dir.join("aggiornamento-atteso");
+    let f = a.places.expected_update();
     let v = std::fs::read_to_string(&f).ok();
     let _ = std::fs::remove_file(f);
     let me = env!("CARGO_PKG_VERSION");
@@ -408,7 +429,7 @@ pub fn outcome(a: &'static App) {
         }
         tokio::time::sleep(Duration::from_secs(56)).await;
         if !a.updater.busy.load(SeqCst) {
-            let _ = std::fs::remove_dir_all(a.dir.join("aggiornamenti"));
+            let _ = std::fs::remove_dir_all(a.places.updates());
         }
     });
 }
@@ -421,15 +442,16 @@ mod tests {
     fn copy_before_installing() {
         let d = std::env::temp_dir().join(format!("plancia-copia-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
-        let to = d.join("archivio.prima-dell-aggiornamento.plancia");
-        assert!(keep(&d).is_ok() && !to.exists());
-        std::fs::write(d.join("archivio.plancia"), "uno").unwrap();
-        keep(&d).unwrap();
+        let p = Places::new(d.clone());
+        let to = p.before_update();
+        assert!(keep(&p).is_ok() && !to.exists());
+        std::fs::write(p.vault_file(), "uno").unwrap();
+        keep(&p).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"uno");
         std::fs::remove_file(&to).unwrap();
         std::fs::create_dir(&to).unwrap();
         std::fs::write(to.join("x"), "").unwrap();
-        assert!(keep(&d).is_err());
+        assert!(keep(&p).is_err());
         std::fs::remove_dir_all(d).unwrap()
     }
     #[test]

@@ -223,9 +223,19 @@ export interface AuditRow {
   hash: string
   mac?: string
 }
+/** A vault of this PC. */
+export interface VaultEntry {
+  /** Empty = the first one. */ id: string
+  name: string
+  /** Name of the colour (src/shared/colors.ts). */ color: string
+  /** The one of this window. */ me: boolean
+  open: boolean
+}
 export interface Settings {
   lang: 'auto' | 'it' | 'en' | 'de'
   syncFile: string
+  /** Files of other vaults that aren't offered again. */
+  syncNo?: { file: string; salt: string }[]
   lockMinutes: number
   theme: 'scuro' | 'chiaro'
   fontSize: number

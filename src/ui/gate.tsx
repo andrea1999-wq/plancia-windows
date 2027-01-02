@@ -3,36 +3,46 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { LANGS, tr } from '../shared/i18n'
 import { Icon, Logo } from './icons'
 import { attempt, call, lock, useUi } from './lib'
+import { GateVaults, useVault } from './vaults'
 
 /** The drives installed on this PC, with the place of Plancia's vault and whether it is already there. */
 interface Drive {
   name: string
   file: string
   here: boolean
+  /** Other vaults in the same place, by the name of their folder. Only for a vault that is still empty. */
+  more: { name: string; file: string }[]
 }
 export function useDrives() {
-  const [l, setL] = useState<Drive[]>([])
+  const [l, setL] = useState<Drive[]>([]),
+    s = useUi().app!.settings
   useEffect(() => {
     void call<Drive[]>('drives').then(setL, () => {})
-  }, [])
+    // After a file was refused another place is offered.
+  }, [s.syncFile, JSON.stringify(s.syncNo)])
   return l
 }
 
 export function Gate() {
   const { app } = useUi(),
     fresh = app!.status === 'nuovo',
+    vault = useVault(),
     [mode, setMode] = useState<'crea' | 'apri'>('crea'),
     [a, setA] = useState(''),
     [b, setB] = useState(''),
     [err, setErr] = useState(''),
     [busy, setBusy] = useState(false)
-  const drives = useDrives().filter(d => d.here),
+  const drives = useDrives().flatMap(d => [
+      ...(d.here ? [{ label: tr`Apri da ${d.name}`, file: d.file }] : []),
+      ...d.more.map(m => ({ label: tr`Apri da ${d.name}: ${m.name}`, file: m.file })),
+    ]),
     creating = fresh && mode === 'crea',
     first = useRef<HTMLInputElement>(null)
   // As soon as the window is in front the password can already be typed.
   useEffect(() => {
     const f = () => {
-      if (!document.activeElement || document.activeElement === document.body) first.current?.focus()
+      const e = document.activeElement
+      if (!e || e === document.body || e.closest('[inert]')) first.current?.focus()
     }
     f()
     window.addEventListener('focus', f)
@@ -75,6 +85,7 @@ export function Gate() {
     setErr('')
     if (creating && a !== b) return setErr(tr`Le due password non coincidono`)
     setBusy(true)
+    lock.half = false
     try {
       await call(!fresh ? 'unlock' : mode === 'crea' ? 'create' : 'adopt', a, file)
     } catch (x: any) {
@@ -86,7 +97,15 @@ export function Gate() {
     <div class="gate">
       <form onSubmit={go}>
         <Logo s={56} />
-        <h1>{fresh ? tr`Benvenuto in Plancia` : tr`Plancia è bloccata`}</h1>
+        <h1>
+          {vault
+            ? fresh
+              ? tr`Nuovo archivio: ${vault.name}`
+              : tr`${vault.name} è bloccato`
+            : fresh
+              ? tr`Benvenuto in Plancia`
+              : tr`Plancia è bloccata`}
+        </h1>
         <p>
           {creating
             ? tr`Scegli la password principale. Protegge server, password e chiavi. Se la perdi non posso recuperarli.`
@@ -100,7 +119,10 @@ export function Gate() {
           placeholder={tr`Password principale`}
           aria-label={tr`Password principale`}
           value={a}
-          onInput={e => setA(e.currentTarget.value)}
+          onInput={e => {
+            setA(e.currentTarget.value)
+            lock.half = !!e.currentTarget.value
+          }}
         />
         {creating && (
           <input
@@ -135,7 +157,7 @@ export function Gate() {
               onClick={e => void go(e, d.file)}
             >
               <Icon n="cloud" />
-              {tr`Apri da ${d.name}`}
+              {d.label}
             </button>
           ))}
         {creating && a.length > 0 && a.length < 10 && <small>{tr`Almeno 10 caratteri`}</small>}
@@ -172,6 +194,8 @@ export function Gate() {
           </label>
         )}
       </form>
+      {/* The desktops' windows belong to this vault: from there no other is opened. */}
+      {!location.hash && <GateVaults />}
     </div>
   )
 }

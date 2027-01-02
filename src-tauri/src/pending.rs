@@ -39,7 +39,7 @@ pub const BEFORE: &str = ".prima";
 /// given only in its memory. After this time neither is likely any more.
 const OVER: Duration = Duration::from_secs(600);
 /// The list of what is under way, in the app's folder.
-const LIST: &str = "in-corso.json";
+pub const LIST: &str = "in-corso.json";
 
 /// How far an operation is: it decides what the clean-up may do.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
